@@ -1,0 +1,28 @@
+# Context limits
+
+WHAT: Keep each turn inside the configured context budget: estimate usage, tell the model how much room is left, and bound large tool outputs.
+HOW: A baseline from the last reported usage plus a local character estimate drives the compaction trigger, a context marker, and the per-result output bound; large results spill to files.
+
+## Scope
+Usage estimate, context marker, tool-output bound, per-transport thresholds.
+
+## Requirements
+
+### [X] Estimate and context marker
+After each response with usage the runtime keeps a baseline in memory (prompt tokens, sent payload, tool definitions, session message count). Before each call the estimate is baseline tokens + ceil(chars/3) of messages added since (text, text parts, reasoning, tool-call names and arguments; images excluded). No baseline (new or resumed session, after compaction, model change, reset, shorter session) means no estimate. When an estimate exists and no compaction ran, `\n\n[context: ~Nk/Mk tokens used, ~F KB free]` is appended and persisted to the last message if it is user or tool; F = max(0, threshold − estimate) × 3 bytes, rounded to the nearest KB.
+Rationale: reported usage lags one call (it excludes the previous answer), and persisting the marker keeps the request prefix stable for prompt caching.
+Sources: `internal/runtime/runtime.go` (`appendContextMarker`)
+
+### [X] Output bound
+After each tool call (not `worker_done`) plain-string results are bounded, in bytes: free = max(0, threshold − estimate) × 3 (no estimate: threshold × 3), total = threshold × 3, max = 200000.
+- A result passes unchanged when at most 4000 bytes or at most min(max, 90% of free).
+- Otherwise it is refused, with guidance chosen by whether it fits after compaction (at most min(max, 90% of total)): fits → call `compact`, then read it whole, or extract what is needed; does not fit → "Too large to read whole, even after compaction", extract what is needed.
+- `read_file` refusal: `file too large for the free context: …` with size, lines, free KB, path, and the guidance (no copy).
+- Other tools: the full result goes to `<session>/outputs/NNN-<tool>.txt` (0600) and the model gets `output too large: <N> KB, <L> lines, saved to <path>. Last lines:`, the last 20 lines (at most the final 1500 bytes), and the guidance.
+- Image and structured content passes unchanged. Transports show a `LARGE` warning with only the size (`⚠️ N KB → saved to file` / `not read`), never an error; the worker delegation hint appears only for agents with `worker`. The prompts (`prompts/sysprompt.md`, `prompts/worker.md`) state the limits and tell the model to check sizes against the marker first.
+Rationale: a fixed 16 KB cap spilled results that fit easily in large contexts, costing extra calls to read them back; whole results are read when they fit and compaction follows later. The 200 KB cap stops one result from filling a very large context; the tail usually holds errors or a summary. The after-compaction check ignores the prompt and summary size, so a "compact, then read" advice can still be refused after compaction near the limit.
+Sources: `internal/runtime/output_bound.go`, `prompts/sysprompt.md`, `prompts/worker.md`
+
+### [X] Per-transport thresholds
+Console, Telegram, and daemons can run different models, so each supplies its own required positive threshold; workers inherit it ([compaction](compaction.md)). Console `/ctx [n|nk]` and Telegram `/ctx` change it live.
+Sources: `internal/console/console.go`, `internal/telegram/commands.go`

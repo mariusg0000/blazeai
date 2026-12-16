@@ -1,0 +1,92 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func runFetch(t *testing.T, url string) string {
+	t.Helper()
+	args, _ := json.Marshal(map[string]string{"purpose": "test", "url": url})
+	return NewFetchTool().Execute(context.Background(), args)
+}
+
+func TestFetchHTML(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><head><title>My Title</title><style>.x{color:red}</style></head><body>
+<nav>NAVTEXT</nav><script>var SCRIPTTEXT=1;</script>
+<h2>Heading</h2><p>Some   paragraph <a href="/rel">link</a>.</p>
+<ul><li>item one</li></ul>
+<table><tr><td>a</td><td>b</td></tr></table>
+<div hidden>HIDDENTEXT</div></body></html>`)
+	}))
+	defer srv.Close()
+	out := runFetch(t, srv.URL+"/page")
+	for _, want := range []string{"url: " + srv.URL + "/page", "title: My Title", "## Heading", "Some paragraph link (" + srv.URL + "/rel).", "- item one", "a | b"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"NAVTEXT", "SCRIPTTEXT", "color:red", "HIDDENTEXT"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("output contains %q:\n%s", bad, out)
+		}
+	}
+}
+
+func TestFetchTypesAndErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/txt":
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprint(w, "plain  body")
+		case "/pdf":
+			w.Header().Set("Content-Type", "application/pdf")
+			fmt.Fprint(w, "%PDF")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if out := runFetch(t, srv.URL+"/txt"); !strings.HasSuffix(out, "\n\nplain  body") {
+		t.Errorf("text/plain = %q", out)
+	}
+	if out := runFetch(t, srv.URL+"/pdf"); out != "error: unsupported content type application/pdf" {
+		t.Errorf("pdf = %q", out)
+	}
+	if out := runFetch(t, srv.URL+"/missing"); out != "error: HTTP 404 for "+srv.URL+"/missing" {
+		t.Errorf("404 = %q", out)
+	}
+	if out := runFetch(t, "ftp://example.com/x"); !strings.HasPrefix(out, "error: ") {
+		t.Errorf("ftp = %q", out)
+	}
+}
+
+func TestFetchLongBodyCompleteAndRedirects(t *testing.T) {
+	body := strings.Repeat("é", 20000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/big", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<html><body><p>"+body+"</p></body></html>")
+	}))
+	defer srv.Close()
+	out := runFetch(t, srv.URL+"/start")
+	if !strings.HasPrefix(out, "url: "+srv.URL+"/big\n") {
+		t.Errorf("final url missing: %.80q", out)
+	}
+	if !strings.HasSuffix(out, "\n\n"+body) {
+		t.Errorf("long body not returned complete: len %d", len(out))
+	}
+	if strings.Contains(out, "[truncated:") {
+		t.Errorf("truncation line present")
+	}
+}

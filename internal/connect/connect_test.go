@@ -1,0 +1,333 @@
+// connect_test.go — tests of the connect flow's local server path.
+// Purpose: scripted prompts against httptest servers imitating each preset.
+package connect
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/mariusg0000/blazeai/internal/config"
+	"github.com/mariusg0000/blazeai/internal/provider"
+)
+
+// TestMain isolates HOME so Save never touches the real app home.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "blazeai-connect-tests-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
+type scripted struct {
+	answers []string
+	prompts []string
+	printed []string
+}
+
+func (s *scripted) Print(text string) { s.printed = append(s.printed, text) }
+func (s *scripted) ReadLine(prompt string) (string, error) {
+	s.prompts = append(s.prompts, prompt)
+	if len(s.answers) == 0 {
+		return "", errors.New("canceled")
+	}
+	a := s.answers[0]
+	s.answers = s.answers[1:]
+	return a, nil
+}
+func (s *scripted) ReadSecret(prompt string) (string, error) { return s.ReadLine(prompt) }
+
+type serverOpts struct {
+	nCtx      int
+	noUsage   bool
+	toolsFail bool
+	maxLen    int
+}
+
+func newServer(t *testing.T, o serverOpts) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected Authorization header")
+		}
+		fmt.Fprintf(w, `{"data":[{"id":"m1","max_model_len":%d}]}`, o.maxLen)
+	})
+	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"default_generation_settings":{"n_ctx":%d}}`, o.nCtx)
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"capabilities":["completion","tools"]}`)
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		body := make([]byte, 1<<16)
+		n, _ := r.Body.Read(body)
+		if o.toolsFail && strings.Contains(string(body[:n]), `"tools"`) {
+			http.Error(w, "tools not supported", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n")
+		if !o.noUsage {
+			fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\n")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// local menu index: catalog hidden when RemoteCatalog is nil, so Local server is "1".
+func run(t *testing.T, cfg *config.Config, answers ...string) (string, *scripted, error) {
+	t.Helper()
+	p := &scripted{answers: answers}
+	id, err := Run(context.Background(), cfg, p)
+	return id, p, err
+}
+
+func TestLlamaCppSaved(t *testing.T) {
+	srv := newServer(t, serverOpts{nCtx: 200000})
+	cfg := config.Default()
+	id, _, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "y", "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "llamacpp/m1" {
+		t.Fatalf("id = %q", id)
+	}
+	p := cfg.ProviderByName("llamacpp")
+	if p == nil || p.AuthType != config.NoAuthType || p.APIKey != "" {
+		t.Fatalf("provider = %+v", p)
+	}
+	def := cfg.AdapterCatalog.Adapters["llamacpp/m1"]
+	if def.Protocol != config.ProtocolOpenAIChat || !def.Capabilities.Tools || def.Capabilities.Reasoning ||
+		def.OpenAIChat == nil || !def.OpenAIChat.IncludeStreamUsage || def.OpenAIChat.IncludeReasoningContent ||
+		def.IdleTimeoutSeconds != 600 {
+		t.Fatalf("adapter = %+v", def)
+	}
+	if len(cfg.FavoriteModels) != 1 || cfg.FavoriteModels[0] != "llamacpp/m1" {
+		t.Fatalf("favorites = %v", cfg.FavoriteModels)
+	}
+}
+
+func TestOllamaCapabilitiesAndContext(t *testing.T) {
+	srv := newServer(t, serverOpts{})
+	cfg := config.Default()
+	_, p, err := run(t, cfg, "1", "2", srv.URL+"/v1", "1", "131072")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AdapterCatalog.Adapters["ollama/m1"].Capabilities.Tools || cfg.AdapterCatalog.Adapters["ollama/m1"].Capabilities.Reasoning {
+		t.Fatalf("capabilities = %+v", cfg.AdapterCatalog.Adapters["ollama/m1"].Capabilities)
+	}
+	last := p.prompts[len(p.prompts)-1]
+	if !strings.Contains(last, "OLLAMA_CONTEXT_LENGTH") {
+		t.Fatalf("context prompt = %q", last)
+	}
+	for _, q := range p.prompts {
+		if strings.Contains(q, "Tools?") {
+			t.Fatal("Ollama must not ask capabilities")
+		}
+	}
+}
+
+func TestContextBelowThreshold(t *testing.T) {
+	srv := newServer(t, serverOpts{nCtx: 4096})
+	cfg := config.Default()
+	_, _, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "y", "n")
+	if err == nil || !strings.Contains(err.Error(), "4096") || !strings.Contains(err.Error(), "100000") || !strings.Contains(err.Error(), "/ctx") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(cfg.Providers) != 0 || len(cfg.AdapterCatalog.Adapters) != 0 {
+		t.Fatal("config changed")
+	}
+}
+
+func TestStreamWithoutUsage(t *testing.T) {
+	srv := newServer(t, serverOpts{nCtx: 200000, noUsage: true})
+	cfg := config.Default()
+	_, _, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "y", "n")
+	if err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(cfg.Providers) != 0 || len(cfg.AdapterCatalog.Adapters) != 0 {
+		t.Fatal("config changed")
+	}
+}
+
+func TestToolsRejected(t *testing.T) {
+	srv := newServer(t, serverOpts{nCtx: 200000, toolsFail: true})
+	cfg := config.Default()
+	_, _, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "y", "n")
+	if err == nil || !strings.Contains(err.Error(), "--jinja") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(cfg.Providers) != 0 || len(cfg.AdapterCatalog.Adapters) != 0 {
+		t.Fatal("config changed")
+	}
+}
+
+func TestExistingProviderReusedOrRenamed(t *testing.T) {
+	srv := newServer(t, serverOpts{nCtx: 200000})
+	cfg := config.Default()
+	cfg.Providers = []config.Provider{{Name: "llamacpp", Endpoint: srv.URL + "/v1", AuthType: config.NoAuthType}}
+	if _, _, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "y", "n"); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Providers) != 1 {
+		t.Fatalf("providers = %+v", cfg.Providers)
+	}
+
+	cfg = config.Default()
+	cfg.Providers = []config.Provider{{Name: "llamacpp", Endpoint: "http://other:1/v1", AuthType: config.NoAuthType}}
+	id, p, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "llama2", "y", "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "llama2/m1" || len(cfg.Providers) != 2 || cfg.ProviderByName("llama2") == nil {
+		t.Fatalf("id=%q providers=%+v", id, cfg.Providers)
+	}
+	if !strings.Contains(strings.Join(p.printed, "\n"), "new name") {
+		t.Fatalf("printed = %v", p.printed)
+	}
+}
+
+func TestNilCatalogMenu(t *testing.T) {
+	cfg := config.Default()
+	_, p, _ := run(t, cfg)
+	out := strings.Join(p.printed, "\n")
+	if !strings.Contains(out, "Catalog unavailable (offline): catalog providers are hidden") {
+		t.Fatalf("printed = %q", out)
+	}
+	if strings.Contains(out, "catalog\n") || strings.Contains(out, "from the catalog") {
+		t.Fatalf("catalog entry shown: %q", out)
+	}
+}
+
+// keyServer serves /v1/models and requires the given bearer key.
+func keyServer(t *testing.T, key string) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+key {
+			http.Error(w, "bad key", http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"zeta"},{"id":"alpha"}]}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func catalogConfig(endpoint string) *config.Config {
+	cfg := config.Default()
+	cfg.RemoteCatalog = &config.RemoteModelCatalog{Providers: map[string]config.CatalogProvider{
+		"acme": {Endpoints: map[string]string{"openai-chat": endpoint}, DefaultProtocol: "openai-chat", AuthType: "api_key"},
+	}}
+	return cfg
+}
+
+func TestCatalogAPIKeyNewAndReplace(t *testing.T) {
+	srv := keyServer(t, "k1")
+	cfg := catalogConfig(srv.URL + "/v1")
+	id, _, err := run(t, cfg, "1", "1", "k1", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "acme/alpha" {
+		t.Fatalf("id = %q", id)
+	}
+	if p := cfg.ProviderByName("acme"); p == nil || p.APIKey != "k1" {
+		t.Fatalf("provider = %+v", p)
+	}
+	if len(cfg.FavoriteModels) != 1 || cfg.FavoriteModels[0] != "acme/alpha" {
+		t.Fatalf("favorites = %v", cfg.FavoriteModels)
+	}
+
+	// Declined replacement leaves the config unchanged.
+	_, _, err = run(t, cfg, "1", "1", "n")
+	if err == nil || cfg.ProviderByName("acme").APIKey != "k1" || len(cfg.Providers) != 1 {
+		t.Fatalf("err=%v providers=%+v", err, cfg.Providers)
+	}
+	// Accepted replacement stores the new key.
+	srv2 := keyServer(t, "k2")
+	cfg.ProviderByName("acme").Endpoint = srv2.URL + "/v1"
+	cfg.RemoteCatalog.Providers["acme"] = config.CatalogProvider{Endpoints: map[string]string{"openai-chat": srv2.URL + "/v1"}, DefaultProtocol: "openai-chat", AuthType: "api_key"}
+	if _, _, err = run(t, cfg, "1", "1", "y", "k2", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ProviderByName("acme").APIKey != "k2" || len(cfg.Providers) != 1 {
+		t.Fatalf("providers = %+v", cfg.Providers)
+	}
+}
+
+func TestCatalogEmptyKey(t *testing.T) {
+	cfg := catalogConfig("http://127.0.0.1:1/v1")
+	if _, _, err := run(t, cfg, "1", "1", ""); err == nil || len(cfg.Providers) != 0 {
+		t.Fatalf("err=%v providers=%+v", err, cfg.Providers)
+	}
+}
+
+func TestCustomSavesProviderAndWildcard(t *testing.T) {
+	srv := keyServer(t, "kc")
+	cfg := config.Default()
+	id, _, err := run(t, cfg, "2", "mine", srv.URL+"/v1/", "kc", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "mine/alpha" {
+		t.Fatalf("id = %q", id)
+	}
+	if p := cfg.ProviderByName("mine"); p == nil || p.APIKey != "kc" || p.Endpoint != srv.URL+"/v1" {
+		t.Fatalf("provider = %+v", p)
+	}
+	def := cfg.AdapterCatalog.Adapters["mine/*"]
+	if def.Protocol != config.ProtocolOpenAIChat || !def.Capabilities.Tools || def.Capabilities.Reasoning ||
+		def.OpenAIChat == nil || !def.OpenAIChat.IncludeStreamUsage || def.OpenAIChat.IncludeReasoningContent ||
+		def.IdleTimeoutSeconds != 600 {
+		t.Fatalf("adapter = %+v", def)
+	}
+}
+
+func TestChatGPTAccountTargeting(t *testing.T) {
+	oauth := func(name, upstream string) config.Provider {
+		return config.Provider{Name: name, Upstream: upstream, AuthType: config.OAuthAuthType}
+	}
+	cfg := config.Default()
+	if got, err := selectChatGPTAccount(cfg, &scripted{}); err != nil || got != provider.ChatGPTOAuthProviderName {
+		t.Fatalf("none: %q, %v", got, err)
+	}
+	cfg.Providers = []config.Provider{oauth(provider.ChatGPTOAuthProviderName, "")}
+	if got, err := selectChatGPTAccount(cfg, &scripted{answers: []string{""}}); err != nil || got != provider.ChatGPTOAuthProviderName {
+		t.Fatalf("one default: %q, %v", got, err)
+	}
+	if got, err := selectChatGPTAccount(cfg, &scripted{answers: []string{"2", "codex02"}}); err != nil || got != "codex02" {
+		t.Fatalf("one register: %q, %v", got, err)
+	}
+	cfg.Providers = append(cfg.Providers, oauth("codex02", provider.ChatGPTOAuthProviderName))
+	if got, err := selectChatGPTAccount(cfg, &scripted{answers: []string{"2"}}); err != nil || got != "codex02" {
+		t.Fatalf("several pick: %q, %v", got, err)
+	}
+	if _, err := selectChatGPTAccount(cfg, &scripted{answers: []string{""}}); err == nil {
+		t.Fatal("several: empty choice must fail")
+	}
+	if got, err := selectChatGPTAccount(cfg, &scripted{answers: []string{"3", "work"}}); err != nil || got != "work" {
+		t.Fatalf("several register: %q, %v", got, err)
+	}
+	for _, bad := range []string{"", "a b", "a/b", "a|b", "a*", provider.ChatGPTOAuthProviderName, "codex02"} {
+		if got, err := registerChatGPTAccount(cfg, &scripted{answers: []string{bad}}); err == nil {
+			t.Fatalf("register %q accepted as %q", bad, got)
+		}
+	}
+}

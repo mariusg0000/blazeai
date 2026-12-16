@@ -1,0 +1,39 @@
+# Platform and config
+
+WHAT: Bootstrap the host and load validated explicit provider/model configuration; first-run setup.
+HOW: User adapters resolve before the validated remote catalog; protocol options are declared, never guessed. Missing or invalid required configuration stops with an explicit error (no fallbacks).
+
+## Scope
+Host bootstrap, `config/` files, validation, first-run. Catalog parsing, sync, and cache: [catalog](../catalog/catalog.md). Provider aliases: [aliases](../providers/aliases.md).
+
+## Requirements
+
+### [X] Platform bootstrap and project scoping
+- App home `$HOME/blazeai`. `Bootstrap()` creates 0755 subfolders `skills/`, `scripts/`, `backups/`, `projects/`, `config/`, `telegram/`, `user/`; `scripts/venv/` is created lazily with user approval; the legacy `sessions/` folder is removed. No README files are written. `daemons/` is read by the scheduler, not created.
+- Project scoping: `ProjectFolderName(workDir)` = slash-normalized, `/` and `:` → `_`, lowercased, trimmed; `ProjectDir` = `app_home/projects/<name>`; `EnsureProjectDir` creates `sessions/` and `skills/`.
+- OS and shell: see [linux-only](linux-only.md).
+Sources: `internal/platform/platform.go`
+
+### [X] Config files (`app_home/config/`)
+- `config.json` (0600, atomic write): `providers` [{name, alias?, upstream?, endpoint, api_key?, auth_type?, oauth?}], `catalog_url?`, `favorite_models`, `roles` {`default` required (main and compaction calls); `worker` optional, absent inherits the main agent's current model}, `compaction`, `helperSetup` {dismissed, declined}, `worker_max_turns` (default 60, ≥ 1), `max_image_long_size` (default 1024, ≥ 1, longest-side bound for incoming images), `debugPrompt`. The obsolete `models_dev_provider` provider field is tolerated on parse and omitted on save.
+- `model_adapters.json` (0600, atomic write): user adapter overrides `{"adapters": {...}}`. Each entry declares a protocol (`openai-chat` | `openai-responses` | `openai-responses-api` | `anthropic-messages` | `google-generate-content`) and `capabilities` {tools, reasoning}. Variants: `openai_chat` {include_stream_usage, include_reasoning_content}, `responses` {lite}, or `anthropic` {max_tokens}; only the matching dialect's variant is permitted (API-key Responses and Google permit none). Optional `endpoint` (absolute https URL, optional `{model}`), `session_header`, and `idle_timeout_seconds` (positive; user adapters only; replaces the header wait and stream idle limits; `0` equals omitted). Empty endpoint keeps the local provider endpoint. Patterns: `provider/model` with at most one trailing `*`, including `provider/*`.
+- `model_catalog_cache.json` (0600): validated remote catalog snapshot; see [catalog](../catalog/catalog.md).
+Sources: `internal/config/config.go`
+
+### [X] Validation
+- `Roles.Default` required (`ErrDefaultRoleUnassigned`); providers need unique non-empty names and endpoints; API-key providers need `api_key`; OAuth providers need `auth_type: "oauth"` and a non-empty `refresh_token`; aliases may not contain whitespace, `/`, `|`, `*`.
+- Model IDs are `provider/model_name`; `|` is rejected (`ErrReasoningSuffix`).
+- Adapter rules: `openai-chat` needs a non-OAuth provider and the chat variant; `openai-responses` needs an OAuth provider and the responses variant; `openai-responses-api` needs a non-OAuth provider and no variants; `anthropic-messages` needs API-key auth and an explicit positive `anthropic.max_tokens`, prohibits OpenAI variants, and may declare `reasoning_levels`; `google-generate-content` needs API-key auth and no variants. Contradictions and unknown protocols or options are explicit errors.
+- Roles and favourites must resolve through a user adapter or the validated catalog; missing metadata is `ModelCatalogEntryMissingError`.
+- Resolution order (`ResolveModelAdapter`): user exact → user longest trailing-wildcard prefix (model entries beat `provider/*`) → remote catalog exact (canonical provider name + exact model) → error.
+Sources: `internal/config/config.go`, `internal/config/model_catalog.go`
+
+### [X] First-run
+- Trigger: config missing or `Roles.Default` empty; malformed config JSON stops with an error.
+- Flow: load the validated catalog (unavailable stops first-run; no builtin list) → provider choice from catalog providers sorted by name plus a final Custom option (manual name/endpoint) → auth (API key, or OAuth browser login when the catalog `auth_type` is `oauth`) → model list (`/v1/models`, sorted; Codex entitlement catalog for OAuth) → default model → `config.Default()` with single provider, `FavoriteModels=[model]`, `Roles.Default=model`.
+- Listing endpoint of a catalog provider: its default-protocol endpoint when free of `{model}`, else the first templating-free endpoint in sorted protocol order; none is an explicit error. The catalog `oauth` provider keeps the `openai-gpt` alias identity.
+- Custom provider: a minimal user adapter `<name>/*` is added: `openai-chat`, tools=true, reasoning=false, `include_stream_usage`=true (compaction needs reported usage), `include_reasoning_content`=false, `idle_timeout_seconds`=600 (self-hosted prompt processing can take minutes), no endpoint. Catalog providers get no invented adapters.
+- The selected model must resolve through a user adapter or the catalog, else first-run stops (`cannot define first-run model`) before saving. Then `Validate()` and `Save()`.
+- `blazeai -auth-openai`: one-shot ChatGPT OAuth authorization replacing/creating the `openai-chatgpt-oauth` credential in an existing valid config; binds `127.0.0.1:1455`; prints the URL and the SSH forwarding hint; does not change roles or favourites.
+- Reconfiguration: builtin `blazeai-help-config` skill.
+Sources: `firstrun.go`, `main.go`

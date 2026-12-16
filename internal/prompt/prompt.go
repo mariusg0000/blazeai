@@ -1,0 +1,450 @@
+// prompt.go — prompt assembly from embedded and disk sources on every LLM call.
+// Rebuilds the runtime prompt part with explicit policy, context, and capability
+// content before appending session history. Dynamic values are raw content;
+// templates own all headings and delimiters.
+// Replaces {VARIABLE_NAME} placeholders at build time.
+// The conversation part (session message history) is appended after the runtime part.
+// Layer: prompt construction. Dependencies: internal/skills, internal/platform.
+package prompt
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/mariusg0000/blazeai/internal/config"
+	"github.com/mariusg0000/blazeai/internal/helpers"
+	"github.com/mariusg0000/blazeai/internal/platform"
+	"github.com/mariusg0000/blazeai/internal/session"
+	"github.com/mariusg0000/blazeai/internal/skills"
+)
+
+// ErrUniversalPromptMissing is returned when the universal system prompt file does not exist.
+var ErrUniversalPromptMissing = fmt.Errorf("universal system prompt missing")
+
+// ErrTransportNameMissing is returned when the transport prompt name is not configured.
+var ErrTransportNameMissing = fmt.Errorf("transport prompt name is required")
+
+// ErrTransportPromptMissing is returned when the transport-specific prompt file does not exist.
+var ErrTransportPromptMissing = fmt.Errorf("transport system prompt missing")
+
+// ErrWorkDirMissing is returned when runtime prompt context has no work directory.
+var ErrWorkDirMissing = fmt.Errorf("work directory is required")
+
+// ErrOSInfoMissing is returned when runtime prompt context has no OS description.
+var ErrOSInfoMissing = fmt.Errorf("OS info is required")
+
+// variablePattern matches {VARIABLE_NAME} placeholders in prompt and skill text.
+var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
+
+// Builder assembles the full prompt from embedded prompt assets and disk project context.
+//
+// WHAT:  Holds configuration for prompt building and assembles prompts on every LLM call.
+// WHY:   The prompt is rebuilt fresh from disk every time per spec — nothing is reused.
+// PARAMS: PromptsFS — embedded read-only filesystem containing sysprompt and transport templates;
+//
+//	BuiltinSkillsFS — embedded read-only filesystem containing builtin skills;
+//	WorkDir — current work folder for AGENTS.md and disk skill discovery;
+//	OS — the detected operating system injected as {OS};
+//	OSInfo — human-readable OS description injected as {OS_INFO};
+//	TransportName — required transport prompt selector for prompts/transport.<name>.md;
+//	Worker — renders the embedded worker prompt (prompts/worker.md) instead of the main prompt;
+//	Request — worker task text substituted for {REQUEST} in worker mode;
+//	HelperSetup — user UX preferences for host helper installation prompts;
+//	HelperLookup — binary lookup function for helper detection (injectable for tests).
+//
+// Dynamic template values are raw content only; templates own headings and delimiters.
+type Builder struct {
+	PromptsFS       fs.FS
+	BuiltinSkillsFS fs.FS
+	WorkDir         string
+	OS              platform.OS
+	OSInfo          string
+	TransportName   string
+	Worker          bool
+	Request         string
+	HelperSetup     config.HelperSetup
+	HelperLookup    helpers.LookupFunc
+}
+
+// injectVariables replaces known variable placeholders in text with resolved values.
+func (b *Builder) injectVariables(text string) (string, error) {
+	return b.injectTemplateVariables(text, nil, "")
+}
+
+// injectVariablesForSkill replaces known placeholders with optional SKILL_DIR resolution.
+func (b *Builder) injectVariablesForSkill(text, skillDir string) (string, error) {
+	return b.injectTemplateVariables(text, nil, skillDir)
+}
+
+// injectTemplateVariables replaces built-in and template-specific placeholders in text.
+// Escaped braces and brackets remain literal in the rendered prompt text.
+func (b *Builder) injectTemplateVariables(text string, extra map[string]string, skillDir string) (string, error) {
+	home, err := platform.AppHome()
+	if err != nil {
+		return "", err
+	}
+	const (
+		leftBraceEscape    = "__BLAZEAI_ESC_LBRACE__"
+		rightBraceEscape   = "__BLAZEAI_ESC_RBRACE__"
+		leftBracketEscape  = "__BLAZEAI_ESC_LBRACKET__"
+		rightBracketEscape = "__BLAZEAI_ESC_RBRACKET__"
+	)
+	text = strings.NewReplacer(
+		`\{`, leftBraceEscape,
+		`\}`, rightBraceEscape,
+		`\[`, leftBracketEscape,
+		`\]`, rightBracketEscape,
+	).Replace(text)
+	projectDir := ""
+	if strings.Contains(text, "{PROJECT_SKILLS_DIR}") {
+		projectDir, err = platform.ProjectDir(b.WorkDir)
+		if err != nil {
+			return "", err
+		}
+	}
+	result := variablePattern.ReplaceAllStringFunc(text, func(match string) string {
+		name := match[1 : len(match)-1]
+		if extra != nil {
+			if value, ok := extra[name]; ok {
+				return value
+			}
+		}
+		switch name {
+		case "APP_HOME":
+			if home == "" {
+				return "NULL"
+			}
+			return home
+		case "GLOBAL_SKILLS_DIR":
+			return filepath.Join(home, "skills")
+		case "PROJECT_SKILLS_DIR":
+			return filepath.Join(projectDir, "skills")
+		case "WORK_DIR":
+			if b.WorkDir == "" {
+				return "NULL"
+			}
+			return b.WorkDir
+		case "OS_INFO":
+			return b.OSInfo
+		case "OS":
+			return string(b.OS)
+		case "TRANSPORT_PROMPT":
+			return match
+		case "SKILL_DIR":
+			if skillDir != "" {
+				return skillDir
+			}
+			return ""
+		default:
+			return match
+		}
+	})
+	result = strings.NewReplacer(
+		leftBraceEscape, `{`,
+		rightBraceEscape, `}`,
+		leftBracketEscape, `[`,
+		rightBracketEscape, `]`,
+	).Replace(result)
+	return result, nil
+}
+
+// readFileRequiredFS reads a file from an fs.FS. Missing files return the given error.
+func readFileRequiredFS(fsys fs.FS, name string, missingErr error) (string, error) {
+	data, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", missingErr
+		}
+		return "", fmt.Errorf("cannot read %s: %w", name, err)
+	}
+	return string(data), nil
+}
+
+// readFileOptional reads a file from disk. Missing files return empty string.
+func readFileOptional(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	return string(data), nil
+}
+
+// readProjectFileOptional reads one project file without treating its name casing as significant.
+// WHAT: Finds and reads a case-insensitive filename in the target directory.
+// HOW: Lists the directory, matches names with EqualFold, and rejects ambiguous duplicates.
+func readProjectFileOptional(dir, filename string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("cannot inspect project directory %s: %w", dir, err)
+	}
+	var matches []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(entry.Name(), filename) {
+			continue
+		}
+		matches = append(matches, entry.Name())
+	}
+	if len(matches) == 0 {
+		return "", nil
+	}
+	if len(matches) > 1 {
+		return "", fmt.Errorf("ambiguous project file %q: matches %s", filename, strings.Join(matches, ", "))
+	}
+	return readFileOptional(filepath.Join(dir, matches[0]))
+}
+
+// buildSkillsSection assembles the loadable skill name list.
+// Empty disk skills that could not be parsed are surfaced as compatibility
+// diagnostics so the LLM sees the file path and can load skill-crud for
+// remediation. Fatal discovery errors are still propagated.
+func (b *Builder) buildSkillsSection() (string, error) {
+	discovered, diags, err := skills.DiscoverAll(b.WorkDir, b.BuiltinSkillsFS)
+	if err != nil {
+		return "", fmt.Errorf("skills discovery: %w", err)
+	}
+
+	var section strings.Builder
+
+	// Surface compatibility diagnostics first, before any valid skills.
+	if len(diags) > 0 {
+		section.WriteString("\n[SKILL COMPATIBILITY DIAGNOSTICS]\n\n")
+		section.WriteString("Unparseable legacy skills found. Use `load_skill skill-crud` to fix them.\n\n")
+		for _, d := range diags {
+			section.WriteString(fmt.Sprintf("- %s: %s\n", d.Path, d.Err))
+		}
+		section.WriteString("\n")
+	}
+
+	if len(discovered) == 0 {
+		if section.Len() > 0 {
+			return section.String(), nil
+		}
+		return "", nil
+	}
+
+	// Available loadable skills listed by name only; the template owns the heading.
+	for _, id := range skills.SortedNames(discovered) {
+		displayName := displaySkillName(id)
+		section.WriteString(fmt.Sprintf("- %s\n", displayName))
+	}
+	return section.String(), nil
+}
+
+// displaySkillName strips builtin/ and global/ scope prefixes for prompt display.
+func displaySkillName(id string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(id, "builtin/"), "global/")
+}
+
+// RenderSkillBody expands variables in a parsed skill body for tool loading.
+func (b *Builder) RenderSkillBody(skill *skills.Skill) (string, error) {
+	if skill == nil {
+		return "", fmt.Errorf("skill is nil")
+	}
+	body, err := b.injectVariablesForSkill(skill.Body, skill.Dir)
+	if err != nil {
+		return "", fmt.Errorf("render skill body: %w", err)
+	}
+	return body, nil
+}
+
+// buildHostHelpersSection assembles the host helpers data from live detection.
+// Returns raw comma-joined helper names for injection into the prompt template;
+// templates own the installed/not-installed labels.
+func (b *Builder) buildHostHelpersSection(statuses []helpers.Status) (string, string, error) {
+	available := helpers.Available(statuses, b.WorkDir)
+	missingCore := helpers.MissingCore(statuses, b.HelperSetup)
+
+	if len(available) == 0 && len(missingCore) == 0 {
+		return "", "", nil
+	}
+	if len(available) == 0 && b.HelperSetup.Dismissed {
+		return "", "", nil
+	}
+
+	optionalSection := ""
+	if len(missingCore) > 0 && !b.HelperSetup.Dismissed {
+		names := make([]string, len(missingCore))
+		for i, s := range missingCore {
+			names[i] = s.Name
+		}
+		optionalSection = strings.Join(names, ", ") + "\nhelper would materially help → explain benefit + ask user before install\ninstall guidance → load_skill blazeai-help-config"
+	}
+	if len(available) == 0 {
+		if optionalSection == "" {
+			return "", "", nil
+		}
+		return "", optionalSection, nil
+	}
+
+	names := make([]string, len(available))
+	for i, s := range available {
+		names[i] = s.Name
+	}
+	return strings.Join(names, ", "), optionalSection, nil
+}
+
+// splitUserInfoSections splits user-info.md content at exact [USER INFO] /
+// [USER RULES] marker lines (trimmed line equality). Content before the first
+// marker is ignored; a repeated marker continues that section.
+func splitUserInfoSections(content string) (info, rules string) {
+	var infoLines, rulesLines []string
+	section := ""
+	for _, line := range strings.Split(content, "\n") {
+		switch strings.TrimSpace(line) {
+		case "[USER INFO]":
+			section = "info"
+			continue
+		case "[USER RULES]":
+			section = "rules"
+			continue
+		}
+		switch section {
+		case "info":
+			infoLines = append(infoLines, line)
+		case "rules":
+			rulesLines = append(rulesLines, line)
+		}
+	}
+	return strings.Join(infoLines, "\n"), strings.Join(rulesLines, "\n")
+}
+
+// BuildRuntimePart assembles the runtime prompt part from all disk sources.
+// Dynamic values are raw content; templates own headings and delimiters.
+// Main prompts also include optional user information; child prompts
+// deliberately do not inspect that app-home source.
+func (b *Builder) BuildRuntimePart() (string, error) {
+	if strings.TrimSpace(b.WorkDir) == "" {
+		return "", ErrWorkDirMissing
+	}
+	if strings.TrimSpace(b.OSInfo) == "" {
+		return "", ErrOSInfoMissing
+	}
+	// 1. Universal system prompt (required): worker.md in worker mode, sysprompt.md otherwise.
+	worker := b.Worker
+	systemPromptName := "sysprompt.md"
+	if worker {
+		systemPromptName = "worker.md"
+	}
+	universal, err := readFileRequiredFS(b.PromptsFS, systemPromptName, ErrUniversalPromptMissing)
+	if err != nil {
+		return "", err
+	}
+
+	// 2. Transport-specific prompt (required for the main runtime only).
+	transportPrompt := ""
+	if !worker {
+		transportName := strings.TrimSpace(b.TransportName)
+		if transportName == "" {
+			return "", ErrTransportNameMissing
+		}
+		transportPromptName := fmt.Sprintf("transport.%s.md", transportName)
+		transportPrompt, err = readFileRequiredFS(b.PromptsFS, transportPromptName, ErrTransportPromptMissing)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	// 3. Host helpers (optional).
+	lookup := b.HelperLookup
+	if lookup == nil {
+		lookup = helpers.DefaultLookup
+	}
+	helperStatuses := helpers.Detect(lookup)
+	helperAvailable, helperOptional, err := b.buildHostHelpersSection(helperStatuses)
+	if err != nil {
+		return "", err
+	}
+
+	// 4. Skills section (optional, includes project-scoped).
+	skillsAvailable := ""
+	if !worker {
+		skillsAvailable, err = b.buildSkillsSection()
+		if err != nil {
+			return "", err
+		}
+	}
+
+	// 5. AGENTS.md from work folder (optional).
+	agents := ""
+	if !worker {
+		agents, err = readProjectFileOptional(b.WorkDir, "AGENTS.md")
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(agents) != "" {
+			agents, err = b.injectVariables(agents)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+
+	// 6. Main-runtime user information (optional), split by section.
+	userInfo := ""
+	userRules := ""
+	if !worker {
+		appHome, err := platform.AppHome()
+		if err != nil {
+			return "", err
+		}
+
+		userInfoContent, err := readFileOptional(filepath.Join(appHome, "user", "user-info.md"))
+		if err != nil {
+			return "", err
+		}
+		infoPart, rulesPart := splitUserInfoSections(userInfoContent)
+		userInfo = strings.TrimSpace(infoPart)
+		userRules = strings.TrimSpace(rulesPart)
+	}
+
+	templateValues := map[string]string{
+		"HOST_HELPERS_AVAILABLE": helperAvailable,
+		"HOST_HELPERS_OPTIONAL":  helperOptional,
+		"SKILLS_AVAILABLE":       skillsAvailable,
+		"OS":                     string(b.OS),
+		"TRANSPORT_NAME":         strings.TrimSpace(b.TransportName),
+		"AGENTS_CONTENT":         agents,
+		"USER_INFO":              userInfo,
+		"USER_RULES":             userRules,
+		"REQUEST":                strings.TrimSpace(b.Request),
+	}
+	transportPrompt, err = b.injectTemplateVariables(transportPrompt, templateValues, "")
+	if err != nil {
+		return "", err
+	}
+	templateValues["TRANSPORT_PROMPT"] = strings.TrimSpace(transportPrompt)
+
+	rendered, err := b.injectTemplateVariables(universal, templateValues, "")
+	if err != nil {
+		return "", err
+	}
+	return rendered, nil
+}
+
+// Build assembles the full prompt: runtime part + conversation part from the session.
+func (b *Builder) Build(sess *session.Session) ([]session.Message, error) {
+	runtimePart, err := b.BuildRuntimePart()
+	if err != nil {
+		return nil, err
+	}
+
+	messages := make([]session.Message, 0, len(sess.Messages)+1)
+	messages = append(messages, session.Message{
+		Role:    "system",
+		Content: runtimePart,
+	})
+	messages = append(messages, sess.Messages...)
+
+	return messages, nil
+}

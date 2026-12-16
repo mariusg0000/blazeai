@@ -1,0 +1,50 @@
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor state
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Go build output
+/bin/
+/dist/
+/blazeai
+/blazeai-desktop-backend
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.coverprofile
+coverage.out
+
+# Go workspace and local module cache
+go.work
+go.work.sum
+
+# Environment and secrets
+.env
+.env.*
+.direnv/
+
+# Logs and temp files
+*.log
+tmp/
+temp/
+
+# Local runtime data
+app_home/
+
+# Investigation artifacts and local agent state
+.agents/
+.claude/
+/need_compaction.md
+
+# Local scripts (not versioned)
+/deploy_nas.sh
+/CLAUDE.md

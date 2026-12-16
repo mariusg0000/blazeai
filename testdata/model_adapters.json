@@ -1,0 +1,1891 @@
+{
+  "schema_version": 1,
+  "revision": 37,
+  "providers": {
+    "openai-chatgpt-oauth": {
+      "auth_type": "oauth",
+      "default_protocol": "openai-responses",
+      "title": "Codex (ChatGPT)",
+      "endpoints": {
+        "openai-responses": "https://chatgpt.com/backend-api/codex"
+      },
+      "responses": {
+        "lite": false
+      },
+      "models": {
+        "gpt-5.5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "gpt-6-astra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "gpt-6-luna": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-6-sol": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "gpt-6.1-sol": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "gpt-6.1-terra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "gpt-6.2-astra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "gpt-6.2-sol": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "gpt-6.3-astra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      }
+    },
+    "opencode-go": {
+      "auth_type": "api_key",
+      "default_protocol": "openai-chat",
+      "title": "OpenCode Go",
+      "endpoints": {
+        "openai-chat": "https://opencode.ai/zen/go/v1",
+        "openai-responses-api": "https://opencode.ai/zen/go/v1",
+        "anthropic-messages": "https://opencode.ai/zen/go/v1",
+        "google-generate-content": "https://opencode.ai/inference/go/google/v1beta"
+      },
+      "session_header": "x-opencode-session",
+      "openai_chat": {
+        "include_stream_usage": true,
+        "include_reasoning_content": true
+      },
+      "models": {
+        "beam-contributor": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "beam-free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "cat-jam-free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "claude-haiku-5-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "crouton-alpha-free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "deepseek-v4-pro": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high",
+            "max"
+          ]
+        },
+        "deepseek-v4.1-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "deepseek-v4.1-flash-fast": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "gemini-4-argon": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ],
+          "protocol": "google-generate-content"
+        },
+        "gemini-4-argon-contributor": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "protocol": "google-generate-content"
+        },
+        "glm-5.2": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high",
+            "max"
+          ]
+        },
+        "glm-5.3": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "glm-5.3-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "glm-5.4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "gpt-5.6-luna": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "gpt-6-luna": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "grok-4.7": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "hungerg-free": {
+          "tools": true,
+          "reasoning": true
+        },
+        "hy3": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "low",
+            "high"
+          ]
+        },
+        "hy4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "high"
+          ]
+        },
+        "hy4-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "high"
+          ]
+        },
+        "hy4-preview": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "high"
+          ]
+        },
+        "iceman-contributor-free": {
+          "tools": true,
+          "reasoning": true
+        },
+        "kimi-k3": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "max"
+          ]
+        },
+        "kimi-k3.1-pro": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "longcat-2.0": {
+          "tools": true,
+          "reasoning": true
+        },
+        "longcat-2.5": {
+          "tools": true,
+          "reasoning": true
+        },
+        "longcat-2.5-free": {
+          "tools": true,
+          "reasoning": true
+        },
+        "longcat-2.5-preview-free": {
+          "tools": true,
+          "reasoning": true
+        },
+        "mimo-v2.5": {
+          "tools": true,
+          "reasoning": true
+        },
+        "mimo-v2.5-pro": {
+          "tools": true,
+          "reasoning": true
+        },
+        "mimo-v2.6-flash": {
+          "tools": true,
+          "reasoning": true
+        },
+        "mimo-v2.6-pro": {
+          "tools": true,
+          "reasoning": true
+        },
+        "minimax-m2.7": {
+          "tools": true,
+          "reasoning": true,
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 131072
+          }
+        },
+        "minimax-m3": {
+          "tools": true,
+          "reasoning": true,
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 131072
+          }
+        },
+        "minimax-m3.1-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "minimax-m3.1-flash-free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "minimax-m4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "muse-ember-1.1": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "muse-ember-1.1-free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "muse-spark-1.2-contributor": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "muse-spark-1.3-contributor": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "qwen3.7-plus": {
+          "tools": true,
+          "reasoning": true,
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 65536
+          }
+        },
+        "qwen3.8-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 131072
+          }
+        },
+        "qwen3.8-max": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 131072
+          }
+        },
+        "qwen4-max": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "xhigh"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 262144
+          }
+        },
+        "space-bunny": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "step-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "step-5-preview": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "step-5-preview-free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "subq-savant-1.4-free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ],
+          "protocol": "openai-responses-api"
+        }
+      }
+    },
+    "openrouter": {
+      "auth_type": "api_key",
+      "default_protocol": "openai-chat",
+      "title": "OpenRouter",
+      "endpoints": {
+        "openai-chat": "https://openrouter.ai/api/v1"
+      },
+      "openai_chat": {
+        "include_stream_usage": false,
+        "include_reasoning_content": false
+      },
+      "models": {
+        "@preset/deepseek-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "@preset/hydrogen": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "deepseek/deepseek-v4.1-flash-1017": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "google/gemini-3.8-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-4-hydrogen": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "google/gemini-nano-banana-2.1": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "minimal",
+            "high"
+          ]
+        },
+        "meta/muse-ember-1.1:free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "~typesafe/jev-latest": {
+          "tools": true,
+          "reasoning": true
+        }
+      }
+    },
+    "deepseek": {
+      "auth_type": "api_key",
+      "default_protocol": "openai-chat",
+      "title": "DeepSeek",
+      "endpoints": {
+        "openai-chat": "https://api.deepseek.com"
+      },
+      "openai_chat": {
+        "include_stream_usage": true,
+        "include_reasoning_content": true
+      },
+      "models": {
+        "deepseek-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "deepseek-v4-pro": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        }
+      }
+    },
+    "commandcode": {
+      "auth_type": "api_key",
+      "default_protocol": "openai-chat",
+      "title": "Command Code",
+      "endpoints": {
+        "openai-chat": "https://api.commandcode.ai/provider/v1",
+        "anthropic-messages": "https://api.commandcode.ai/provider/v1"
+      },
+      "openai_chat": {
+        "include_stream_usage": true,
+        "include_reasoning_content": true
+      },
+      "models": {
+        "MiniMaxAI/MiniMax-M2.5": {
+          "tools": true,
+          "reasoning": true
+        },
+        "MiniMaxAI/MiniMax-M2.7": {
+          "tools": true,
+          "reasoning": true
+        },
+        "MiniMaxAI/MiniMax-M3": {
+          "tools": true,
+          "reasoning": true
+        },
+        "Qwen/Qwen3.6-Max-Preview": {
+          "tools": true,
+          "reasoning": true
+        },
+        "Qwen/Qwen3.6-Plus": {
+          "tools": true,
+          "reasoning": true
+        },
+        "Qwen/Qwen3.7-Flash": {
+          "tools": true,
+          "reasoning": true
+        },
+        "Qwen/Qwen3.7-Max": {
+          "tools": true,
+          "reasoning": true
+        },
+        "Qwen/Qwen3.7-Plus": {
+          "tools": true,
+          "reasoning": true
+        },
+        "Qwen/Qwen3.8-27B": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ]
+        },
+        "Qwen/Qwen3.8-Flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ]
+        },
+        "Qwen/Qwen3.8-Max": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ]
+        },
+        "Qwen/Qwen3.8-Max-0902": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ]
+        },
+        "Qwen/Qwen3.8-Max-Prime": {
+          "tools": true,
+          "reasoning": true
+        },
+        "Qwen/Qwen3.8-Omni-Flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ]
+        },
+        "Qwen/Qwen4-Max": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "xhigh"
+          ]
+        },
+        "amazon/ergo-1.0": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "claude-fable-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-fable-5-1": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-fable-5-2": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-haiku-4-5-20251001": {
+          "tools": true,
+          "reasoning": true,
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 64000
+          }
+        },
+        "claude-haiku-5-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-opus-4-7": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-opus-4-8": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-opus-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-opus-5-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-sonnet-4-6": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-sonnet-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "claude-sonnet-5-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "anthropic-messages",
+          "anthropic": {
+            "max_tokens": 128000
+          }
+        },
+        "deepseek/deepseek-v4-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "deepseek/deepseek-v4-flash-fast": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "deepseek/deepseek-v4-flash-vision-exp": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "deepseek/deepseek-v4-pro": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "deepseek/deepseek-v4.1-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "deepseek/deepseek-v4.1-flash-fast": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "deepseek/deepseek-v4.1-flash-ultrafast": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "google/gemini-3.1-flash-lite": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-3.5-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-3.5-flash-lite": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-3.6-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-3.7-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-3.8-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-4-argon": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-4-carbon": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "google/gemini-4-neon": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "gpt-5.3-codex": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "gpt-5.4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "gpt-5.4-mini": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "gpt-5.5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "gpt-5.6-luna": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-5.6-sol": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-5.6-terra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-6-astra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-6-luna": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-6-sol": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-6.1-sol": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-6.1-terra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-6.2-astra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "gpt-6.2-sol": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "inclusionai/ling-3.1-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "inclusionai/ling-3.1-flash-1019": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "meituan/LongCat-2.0": {
+          "tools": true,
+          "reasoning": true
+        },
+        "meta/muse-ember": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "meta/muse-ember-1.1": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "meta/muse-ember-1.1:free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "meta/muse-spark-1.1": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "meta/muse-spark-1.2": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "meta/muse-spark-1.2-contributor": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "meta/muse-spark-1.3": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "meta/muse-spark-1.3-contributor": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "meta/muse-spark-open": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "meta/muse-wonder-1.0": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "minimax/minimax-m3.1-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "minimax/minimax-m4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "mistral/mistral-large-4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high"
+          ]
+        },
+        "moonshotai/Kimi-K2.5": {
+          "tools": true,
+          "reasoning": true
+        },
+        "moonshotai/Kimi-K2.6": {
+          "tools": true,
+          "reasoning": true
+        },
+        "moonshotai/Kimi-K2.7-Code": {
+          "tools": true,
+          "reasoning": true
+        },
+        "moonshotai/Kimi-K2.7-Code-Highspeed": {
+          "tools": true,
+          "reasoning": true
+        },
+        "moonshotai/Kimi-K3": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "moonshotai/Kimi-K3.1-Pro": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "nvidia/nemotron-3-ultra-550b-a55b": {
+          "tools": true,
+          "reasoning": true
+        },
+        "nvidia/nemotron-3.5-super-vl": {
+          "tools": true,
+          "reasoning": true
+        },
+        "ornith/ornith-1.5-122b": {
+          "tools": true,
+          "reasoning": true
+        },
+        "recursive/flint-v1.0:free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "recursive/flint-v1.1:free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "reflection/beam-contributor:free": {
+          "tools": true,
+          "reasoning": true
+        },
+        "sakana/fugu-ultra": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high",
+            "xhigh"
+          ]
+        },
+        "stealth/crux-alpha:free": {
+          "tools": true,
+          "reasoning": true
+        },
+        "stealth/glyph-cluster:free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "stepfun/Step-3.5-Flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high"
+          ]
+        },
+        "stepfun/Step-3.7-Flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "stepfun/Step-5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "stepfun/Step-5-Preview": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "subquadratic/subq-savant-1.4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "subquadratic/subq-savant-1.4:free": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "tencent/hy3-paid": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high"
+          ]
+        },
+        "tencent/hy4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high"
+          ]
+        },
+        "tencent/hy4-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high"
+          ]
+        },
+        "tencent/hy4-preview": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high"
+          ]
+        },
+        "thinkingmachines/inkling": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ]
+        },
+        "thinkingmachines/inkling-2-mini": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ]
+        },
+        "thinkingmachines/inkling-2-small": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ]
+        },
+        "thinkingmachines/inkling-small": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ]
+        },
+        "xai/grok-4.5": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "xai/grok-4.6": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "xai/grok-4.7": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "xiaomi/mimo-v2.6-flash": {
+          "tools": true,
+          "reasoning": true
+        },
+        "xiaomi/mimo-v2.6-pro": {
+          "tools": true,
+          "reasoning": true
+        },
+        "xiaomi/mimo-v2.6-pro-ultraspeed": {
+          "tools": true,
+          "reasoning": true
+        },
+        "z-ai/glm-5.3-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "z-ai/glm-5.3-flashx": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "zai-org/GLM-5": {
+          "tools": true,
+          "reasoning": true
+        },
+        "zai-org/GLM-5.1": {
+          "tools": true,
+          "reasoning": true
+        },
+        "zai-org/GLM-5.2": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high",
+            "max"
+          ]
+        },
+        "zai-org/GLM-5.2-Fast": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "high",
+            "max"
+          ]
+        },
+        "zai-org/GLM-5.3": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "zai-org/GLM-5.4": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high",
+            "max"
+          ]
+        }
+      }
+    },
+    "kie": {
+      "auth_type": "api_key",
+      "default_protocol": "openai-chat",
+      "title": "Kie.ai",
+      "endpoints": {
+        "openai-chat": "https://api.kie.ai/{model}-openai/v1",
+        "openai-responses-api": "https://api.kie.ai/openai/v1"
+      },
+      "openai_chat": {
+        "include_stream_usage": false,
+        "include_reasoning_content": false
+      },
+      "models": {
+        "deepseek-v4-1-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "protocol": "openai-responses-api"
+        },
+        "gemini-4-argon": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "high"
+          ]
+        },
+        "gemini-4-carbon": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "gemini-4-hydrogen": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "gemini-4-neon": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        }
+      }
+    },
+    "google": {
+      "auth_type": "api_key",
+      "default_protocol": "google-generate-content",
+      "title": "Gemini",
+      "endpoints": {
+        "google-generate-content": "https://generativelanguage.googleapis.com/v1beta"
+      },
+      "models": {
+        "gemini-3.5-flash-lite": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "gemini-3.8-flash": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "gemini-4-hydrogen": {
+          "tools": true,
+          "reasoning": true,
+          "reasoning_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "gemma-4-26b-a4b-it": {
+          "tools": true,
+          "reasoning": true
+        },
+        "gemma-4-31b-it": {
+          "tools": true,
+          "reasoning": true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,352 @@
+// status_test.go — tests for fixed-bottom status-bar placement (editor lane,
+// DECSTBM pin), switch confirmation suppression, and the plain fallback.
+// Layer: console transport tests. Dependencies: console_test.go helpers.
+package console
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/mariusg0000/blazeai/internal/platform"
+)
+
+// statusBarBG is the dark background escape that starts every status bar.
+const statusBarBG = "\x1b[48;5;236m"
+
+// TestStartupSplashHasNoStatusBar verifies the splash prints no bar; the bar
+// appears only with the first prompt lane.
+func TestStartupSplashHasNoStatusBar(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.showStartupSplash()
+	if strings.Contains(out.String(), statusBarBG) {
+		t.Fatalf("splash printed a status bar:\n%q", out.String())
+	}
+	if !strings.Contains(out.String(), "Session") {
+		t.Fatal("splash missing Session section")
+	}
+}
+
+// TestStatusPinSequences verifies the exact DECSTBM pin/refresh/unpin bytes.
+func TestStatusPinSequences(t *testing.T) {
+	if got, want := statusPinSequence("BAR", 24), "\x1b7\x1b[1;23r\x1b[24;1H\x1b[2K"+"BAR"+"\x1b8"; got != want {
+		t.Fatalf("pin sequence = %q, want %q", got, want)
+	}
+	if got, want := statusRefreshSequence("BAR", 24), "\x1b7\x1b[24;1H\x1b[2K"+"BAR"+"\x1b8"; got != want {
+		t.Fatalf("refresh sequence = %q, want %q", got, want)
+	}
+	if got, want := statusUnpinSequence(24), "\x1b7\x1b[r\x1b[24;1H\x1b[2K\x1b8"; got != want {
+		t.Fatalf("unpin sequence = %q, want %q", got, want)
+	}
+}
+
+// TestPinRefreshFinishStatusBar verifies a pinned turn: pin paints the bar on
+// the last row, a phase change repaints it, finish tears the region down and
+// prints no plain bar line afterwards.
+func TestPinRefreshFinishStatusBar(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+
+	c.pinStatusBar()
+	if !c.barPinned || c.barHeight != 24 {
+		t.Fatalf("pin state = pinned:%v height:%d, want true/24", c.barPinned, c.barHeight)
+	}
+	if !strings.Contains(out.String(), "\x1b[1;23r") || !strings.Contains(out.String(), "\x1b[24;1H") {
+		t.Fatalf("pin output missing scroll region / last row: %q", out.String())
+	}
+
+	c.outMu.Lock()
+	c.setStatusPhaseLocked("Tool", "shell", 0)
+	c.outMu.Unlock()
+	if n := strings.Count(out.String(), "\x1b[24;1H"); n != 2 {
+		t.Fatalf("bar painted %d times after pin+refresh, want 2: %q", n, out.String())
+	}
+
+	out.Reset()
+	c.finishStatusBar()
+	if c.barPinned {
+		t.Fatal("finish left the bar pinned")
+	}
+	if got := out.String(); got != statusUnpinSequence(24) {
+		t.Fatalf("finish output = %q, want unpin sequence only", got)
+	}
+}
+
+// TestSwitchCommandsShowNoBarOrConfirmation verifies /mode switches print
+// neither a confirmation nor a bar line; the updated bar is visible in the next
+// prompt lane (buildStatusBar).
+func TestSwitchCommandsShowNoBarOrConfirmation(t *testing.T) {
+	t.Run("mode", func(t *testing.T) {
+		c, out := newConsole(mockAgent(t))
+		if _, _, err := c.handleCommand("/mode planning"); err != nil {
+			t.Fatalf("/mode error: %v", err)
+		}
+		if strings.Contains(out.String(), "Agent set to") {
+			t.Fatalf("mode switch kept confirmation: %q", out.String())
+		}
+		if strings.Contains(out.String(), statusBarBG) {
+			t.Fatalf("mode switch printed a bar line: %q", out.String())
+		}
+	})
+}
+
+// laneEditor wires a raw line editor with the console status lane for tests.
+func laneEditor(c *Console, out *bytes.Buffer) *LineEditor {
+	e := NewLineEditor(out, nil, nil)
+	e.SetStatusLine(c.buildStatusBar)
+	e.raw = true
+	c.editor = e
+	return e
+}
+
+// TestShortcutSwitchesUpdateLane verifies keyboard shortcuts repaint the
+// editor frame so the lane shows the switched state, while favorites-only
+// shortcuts keep the notify lane.
+func TestShortcutSwitchesUpdateLane(t *testing.T) {
+	t.Run("next favorite model", func(t *testing.T) {
+		c, out := newConsole(mockAgent(t))
+		laneEditor(c, out)
+		c.shortcutNextFavoriteModel()
+		if !strings.Contains(out.String(), statusBarBG) {
+			t.Fatalf("lane missing after Ctrl+\\: %q", out.String())
+		}
+		if c.Agent.Config.Roles.Default != "test/other-model" {
+			t.Errorf("Roles.Default = %q, want test/other-model", c.Agent.Config.Roles.Default)
+		}
+		appHome, err := platform.AppHome()
+		if err != nil {
+			t.Fatalf("platform.AppHome() error: %v", err)
+		}
+		saved, err := os.ReadFile(filepath.Join(appHome, "config", "config.json"))
+		if err != nil {
+			t.Fatalf("read saved config: %v", err)
+		}
+		if !strings.Contains(string(saved), `"default": "test/other-model"`) {
+			t.Errorf("saved config missing default test/other-model: %s", saved)
+		}
+	})
+	t.Run("cycle reasoning", func(t *testing.T) {
+		c, out := newConsole(mockReasoningAgent(t))
+		laneEditor(c, out)
+		c.shortcutCycleReasoning()
+		if c.Agent.ReasoningLevel == "" {
+			t.Fatal("Ctrl+] did not set a reasoning level")
+		}
+		if !strings.Contains(out.String(), statusBarBG) {
+			t.Fatalf("lane missing after Ctrl+]: %q", out.String())
+		}
+	})
+	t.Run("switch repaint clears stale frame with notify active", func(t *testing.T) {
+		c, out := newConsole(mockAgent(t))
+		editor := laneEditor(c, out)
+		editor.SetNotify("Favorite models updated")
+		out.Reset()
+		c.shortcutNextFavoriteModel()
+		if !strings.Contains(out.String(), "\x1b[1A\r\x1b[J") {
+			t.Fatalf("switch did not clear the old frame from its origin: %q", out.String())
+		}
+		if !strings.Contains(out.String(), statusBarBG) {
+			t.Fatalf("lane missing after switch repaint: %q", out.String())
+		}
+	})
+	t.Run("favorite add keeps notify", func(t *testing.T) {
+		c, out := newConsole(mockAgent(t))
+		c.Agent.Config.FavoriteModels = []string{"test/test-model"}
+		editor := laneEditor(c, out)
+		c.shortcutAddFavorite()
+		if !editor.NotifyActive() {
+			t.Fatal("Ctrl+F confirmation missing from notify lane")
+		}
+		if !strings.Contains(out.String(), "Model test/test-model already in favorites") {
+			t.Fatalf("Ctrl+F confirmation missing already-in-favorites message: %q", out.String())
+		}
+	})
+	t.Run("favorite add reports the model", func(t *testing.T) {
+		c, out := newConsole(mockAgent(t))
+		c.Agent.Config.FavoriteModels = []string{"test/other-model"}
+		editor := laneEditor(c, out)
+		c.shortcutAddFavorite()
+		if !editor.NotifyActive() {
+			t.Fatal("Ctrl+F confirmation missing from notify lane")
+		}
+		if !strings.Contains(out.String(), "Model test/test-model added to favorites") {
+			t.Fatalf("Ctrl+F confirmation missing added-to-favorites message: %q", out.String())
+		}
+		if !slices.Contains(c.Agent.Config.FavoriteModels, "test/test-model") {
+			t.Fatalf("FavoriteModels = %v, want it to contain test/test-model", c.Agent.Config.FavoriteModels)
+		}
+	})
+	t.Run("favorite remove reports the model", func(t *testing.T) {
+		c, out := newConsole(mockAgent(t))
+		editor := laneEditor(c, out)
+		c.shortcutRemoveFavorite()
+		if !editor.NotifyActive() {
+			t.Fatal("Ctrl+R confirmation missing from notify lane")
+		}
+		if !strings.Contains(out.String(), "Model test/test-model removed from favorites") {
+			t.Fatalf("Ctrl+R confirmation missing removed-from-favorites message: %q", out.String())
+		}
+		if slices.Contains(c.Agent.Config.FavoriteModels, "test/test-model") {
+			t.Fatalf("FavoriteModels = %v, want test/test-model removed", c.Agent.Config.FavoriteModels)
+		}
+	})
+}
+
+// statusBarModelSegment extracts the plain model segment before the first
+// separator from a fully built status bar.
+func statusBarModelSegment(t *testing.T, c *Console) string {
+	t.Helper()
+	plain := stripANSICodes(c.buildStatusBar())
+	if strings.Contains(plain, " | ") {
+		t.Fatalf("status bar %q must not contain spaced separators", plain)
+	}
+	if strings.HasPrefix(plain, "|") {
+		t.Fatalf("status bar %q must not start with a leading separator", plain)
+	}
+	end := strings.Index(plain, "|")
+	if end < 0 {
+		t.Fatalf("status bar %q has no separator after the model segment", plain)
+	}
+	return plain[:end]
+}
+
+// TestStatusBarModelFrontTruncation verifies the model segment is capped at
+// statusModelWidth columns and, only when the ID overflows it, keeps its
+// last fitting tail without a "..." or leading-character prefix.
+func TestStatusBarModelFrontTruncation(t *testing.T) {
+	t.Run("short ID unchanged", func(t *testing.T) {
+		c, _ := newConsole(mockAgent(t))
+		c.Agent.ModelID = "test/test-model"
+		c.Agent.WorkDir = "/home/tester"
+		if got := statusBarModelSegment(t, c); got != "test/test-model" {
+			t.Fatalf("model segment = %q, want unchanged test/test-model", got)
+		}
+	})
+
+	t.Run("exact reserved width unchanged", func(t *testing.T) {
+		c, _ := newConsole(mockAgent(t))
+		exact := "provider/deepseek-v4-flash-xy" // exactly statusModelWidth (29) columns
+		if got := visibleWidth([]rune(exact)); got != statusModelWidth {
+			t.Fatalf("fixture width = %d, want %d", got, statusModelWidth)
+		}
+		c.Agent.ModelID = exact
+		c.Agent.WorkDir = "/home/tester"
+		if got := statusBarModelSegment(t, c); got != exact {
+			t.Fatalf("model segment = %q, want unchanged %q", got, exact)
+		}
+	})
+
+	t.Run("long ID truncated to last 29 chars", func(t *testing.T) {
+		c, _ := newConsole(mockAgent(t))
+		long := "opencode-go/deepseek-v4-flash-extra-long"
+		workDir := "/home/tester/abcdefghijklmnopq" // 30 columns
+		c.Agent.ModelID = long
+		c.Agent.WorkDir = workDir
+		want := long[len(long)-statusModelWidth:]
+		got := statusBarModelSegment(t, c)
+		if w := visibleWidth([]rune(got)); w != statusModelWidth {
+			t.Fatalf("model segment width = %d, want %d: %q", w, statusModelWidth, got)
+		}
+		if strings.Contains(got, "...") {
+			t.Fatalf("model segment %q must not contain ...", got)
+		}
+		if strings.HasPrefix(got, "op") {
+			t.Fatalf("model segment %q must not keep the leading prefix", got)
+		}
+		if got != want {
+			t.Fatalf("model segment = %q, want last %d chars %q", got, statusModelWidth, want)
+		}
+		if !strings.HasSuffix(long, got) {
+			t.Fatalf("model segment %q is not the tail of %q", got, long)
+		}
+	})
+}
+
+// TestStatusBarModelTruncatedToLast29 verifies a 36-column model renders as
+// only its last 29 characters, never expanded beyond 29 columns.
+func TestStatusBarModelTruncatedToLast29(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	model := "commandcode/meta/muse-ember-1.1:free"
+	wantModel := "code/meta/muse-ember-1.1:free" // last 29 chars of model
+	if tail := model[len(model)-29:]; tail != wantModel {
+		t.Fatalf("fixture tail = %q, want %q", tail, wantModel)
+	}
+	c.Agent.ModelID = model
+	c.Agent.WorkDir = "/home/tester"
+	c.Agent.SetMaxContextTokens(40000)
+
+	if got := statusBarModelSegment(t, c); got != wantModel {
+		t.Fatalf("model segment = %q, want last 29 chars %q", got, wantModel)
+	}
+	plain := stripANSICodes(c.buildStatusBar())
+	if strings.Contains(plain, "...") {
+		t.Fatalf("status bar must not contain ... for the model: %q", plain)
+	}
+	width := c.terminalWidth() - 1
+	if width < 1 {
+		width = 1
+	}
+	if got := visibleWidth([]rune(plain)); got != width {
+		t.Fatalf("status bar width = %d, want %d: %q", got, width, plain)
+	}
+}
+
+// TestStatusBarFitsTerminalWidth verifies a long work dir is trimmed so the
+// visible bar never exceeds terminalWidth()-1 while the model segment is
+// held to its last 29 characters.
+func TestStatusBarFitsTerminalWidth(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	model := "provider/deepseek-v4-flash-xyz" // 30 columns; displayed as its last 29 chars
+	wantModel := "rovider/deepseek-v4-flash-xyz"
+	c.Agent.ModelID = model
+	c.Agent.WorkDir = "/home/tester/projects/very/long/nested/working/directory/path"
+
+	plain := stripANSICodes(c.buildStatusBar())
+	width := c.terminalWidth() - 1
+	if width < 1 {
+		width = 1
+	}
+	if got := visibleWidth([]rune(plain)); got != width {
+		t.Fatalf("status bar width = %d, want %d: %q", got, width, plain)
+	}
+	if got := statusBarModelSegment(t, c); got != wantModel {
+		t.Fatalf("model segment = %q, want last 29 chars %q", got, wantModel)
+	}
+	if strings.Contains(plain, c.Agent.WorkDir) || !strings.Contains(plain, "...") {
+		t.Fatalf("long work dir was not trimmed: %q", plain)
+	}
+	if strings.Contains(plain, " | ") {
+		t.Fatalf("status bar %q must not contain spaced separators", plain)
+	}
+}
+
+// TestTruncateModelTailRuneSafety verifies a non-ASCII model ID is never split
+// mid-rune, keeps only the longest fitting tail with no prefix or dots, and
+// stays within the reserved display width.
+func TestTruncateModelTailRuneSafety(t *testing.T) {
+	long := "provider/" + strings.Repeat("\u6a21", 20) // 9 columns + 40 wide columns
+	got := truncateModelTail(long, statusModelWidth)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated model %q is not valid UTF-8", got)
+	}
+	if strings.Contains(got, "...") {
+		t.Fatalf("truncated model %q must not contain ...", got)
+	}
+	if strings.HasPrefix(got, "pr") {
+		t.Fatalf("truncated model %q must not keep the leading prefix", got)
+	}
+	if w := visibleWidth([]rune(got)); w > statusModelWidth {
+		t.Fatalf("truncated model width = %d, want <= %d: %q", w, statusModelWidth, got)
+	}
+	if !strings.HasSuffix(long, got) {
+		t.Fatalf("truncated model %q does not preserve the end of %q", got, long)
+	}
+	// Each wide rune occupies 2 columns; 14 fit in 29, 15 would need 30.
+	if want := strings.Repeat("\u6a21", 14); got != want {
+		t.Fatalf("truncated model = %q, want %q", got, want)
+	}
+}

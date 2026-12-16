@@ -1,0 +1,165 @@
+package daemons
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNextMinuteBoundary(t *testing.T) {
+	tests := []struct {
+		name string
+		in   time.Time
+		want time.Time
+	}{
+		{
+			name: "mid minute",
+			in:   time.Date(2026, time.January, 5, 9, 30, 45, 500_000_000, time.Local),
+			want: time.Date(2026, time.January, 5, 9, 31, 0, 0, time.Local),
+		},
+		{
+			name: "exactly on boundary",
+			in:   time.Date(2026, time.January, 5, 9, 30, 0, 0, time.Local),
+			want: time.Date(2026, time.January, 5, 9, 31, 0, 0, time.Local),
+		},
+		{
+			name: "last minute of day",
+			in:   time.Date(2026, time.January, 5, 23, 59, 30, 0, time.Local),
+			want: time.Date(2026, time.January, 6, 0, 0, 0, 0, time.Local),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextMinuteBoundary(tc.in); !got.Equal(tc.want) {
+				t.Errorf("nextMinuteBoundary(%v) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func mustSchedule(t *testing.T, expr string) Schedule {
+	t.Helper()
+	s, err := ParseSchedule(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestDueDefinitions(t *testing.T) {
+	tick := time.Date(2026, time.January, 5, 9, 30, 0, 0, time.Local) // Monday
+	defs := []Definition{
+		{Name: "every-minute", Schedule: mustSchedule(t, "* * * * *")},
+		{Name: "at-nine-thirty", Schedule: mustSchedule(t, "30 9 * * *")},
+		{Name: "not-due", Schedule: mustSchedule(t, "0 9 * * *")},
+		{Name: "alive-one", Schedule: mustSchedule(t, "* * * * *")},
+	}
+
+	due, skipped := dueDefinitions(defs, tick, nil)
+	if len(due) != 3 || len(skipped) != 0 {
+		t.Fatalf("due=%v skipped=%v, want 3 due, 0 skipped", namesOf(due), namesOf(skipped))
+	}
+
+	alive := map[string]bool{"alive-one": true, "not-due": true}
+	due, skipped = dueDefinitions(defs, tick, alive)
+	if len(due) != 2 || due[0].Name != "every-minute" || due[1].Name != "at-nine-thirty" {
+		t.Errorf("with alive: due=%v, want [every-minute at-nine-thirty]", namesOf(due))
+	}
+	if len(skipped) != 1 || skipped[0].Name != "alive-one" {
+		t.Errorf("with alive: skipped=%v, want [alive-one]", namesOf(skipped))
+	}
+}
+
+func namesOf(defs []Definition) []string {
+	names := make([]string, len(defs))
+	for i, d := range defs {
+		names[i] = d.Name
+	}
+	return names
+}
+
+func TestCleanupTransientSessionRemovesOnlyOwnFolder(t *testing.T) {
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "job")
+	files := []string{
+		"transient-4242/session.json",
+		"transient-5151/session.json",
+		"session/session.json",
+		"run-20260105T093000Z-4242.log",
+	}
+	for _, rel := range files {
+		path := filepath.Join(stateDir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A persistent child's pid folder is never touched.
+	cleanupTransientSession(dir, &runningRun{def: Definition{Name: "job", Persistent: true}, pid: 5151})
+	if _, err := os.Stat(filepath.Join(stateDir, "transient-5151", "session.json")); err != nil {
+		t.Errorf("persistent cleanup removed transient-5151: %v", err)
+	}
+
+	cleanupTransientSession(dir, &runningRun{def: Definition{Name: "job"}, pid: 4242})
+	if _, err := os.Stat(filepath.Join(stateDir, "transient-4242")); !os.IsNotExist(err) {
+		t.Errorf("transient-4242 still exists (err=%v)", err)
+	}
+	for _, rel := range []string{"transient-5151/session.json", "session/session.json", "run-20260105T093000Z-4242.log"} {
+		if _, err := os.Stat(filepath.Join(stateDir, rel)); err != nil {
+			t.Errorf("%s was removed: %v", rel, err)
+		}
+	}
+
+	if err := removeTransientSession(stateDir, 4242); err != nil {
+		t.Errorf("removeTransientSession() on missing folder = %v, want nil", err)
+	}
+}
+
+func TestAppendTimeoutFooter(t *testing.T) {
+	dir := t.TempDir()
+
+	// Log without a footer gets the footer appended; a stray `status:` line
+	// in the content (no `--- footer ---` marker) does not suppress it.
+	logPath := filepath.Join(dir, "run-20260105T093000Z-123.log")
+	if err := os.WriteFile(logPath, []byte("daemon: job\nstatus: from content\n--- turn ---\npartial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Older log with a recycled pid: the newest match must win.
+	older := filepath.Join(dir, "run-20260104T093000Z-123.log")
+	if err := os.WriteFile(older, []byte("daemon: job\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := findRunLogForPID(dir, 123); got != logPath {
+		t.Fatalf("findRunLogForPID(dir, 123) = %q, want %q", got, logPath)
+	}
+	if got := findRunLogForPID(dir, 999); got != "" {
+		t.Errorf("findRunLogForPID(dir, 999) = %q, want empty", got)
+	}
+	if err := appendTimeoutFooter(logPath, time.Minute, 90*time.Second); err != nil {
+		t.Fatalf("appendTimeoutFooter() error: %v", err)
+	}
+	data, _ := os.ReadFile(logPath)
+	wantTail := "status: timeout\nerror: exceeded timeout 1m0s\nduration: 1m30s\nexit: killed\n"
+	if !strings.HasSuffix(string(data), wantTail) {
+		t.Errorf("log = %q, want suffix %q", data, wantTail)
+	}
+
+	// Log already carrying the child's own footer is left unchanged.
+	donePath := filepath.Join(dir, "run-20260105T093100Z-124.log")
+	done := "--- footer ---\nstatus: ok\nduration: 1s\nexit: 0\n"
+	if err := os.WriteFile(donePath, []byte(done), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendTimeoutFooter(findRunLogForPID(dir, 124), time.Minute, 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(donePath)
+	if string(got) != done {
+		t.Errorf("finished log changed: %q, want %q", got, done)
+	}
+}

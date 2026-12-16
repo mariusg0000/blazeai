@@ -1,0 +1,46 @@
+# Console transport
+
+WHAT: Interactive terminal transport (default): raw-mode line editor, streaming Markdown rendering, a permanently pinned status bar, slash commands, shortcuts, and session resume.
+HOW: A self-owned, dependency-free line editor (Linux only, TTY only). Rendering uses relative cursor moves and hidden-cursor frames in one buffered write, with no terminal cursor-position probe.
+
+## Scope
+Terminal input, slash commands and shortcuts, status display, rendering, session start and resume. Turn execution: [runtime core](../runtime/core.md).
+
+## Requirements
+
+### [X] Line editing and history
+Left/Right, Home/End, Backspace/Delete, Ctrl+A/B/D/E/K/U/W, Enter submit, Ctrl+C `ErrInterrupt`, Ctrl+D EOF on an empty line. In-memory history with Up/Down, consecutive-duplicate suppression, and draft preservation. An empty Enter adds no blank line (`clearFrame` returns to the frame origin and clears, so the prompt re-appears on a clean line). Bracketed paste is armed on raw-mode entry (`ESC[?2004h`) and disarmed on every `ReadLine` return, so multi-line paste works and the terminal is never left paste-armed. Typed or dragged image paths stay plain text; the model loads images itself via `read_file`.
+Rationale: a blocking cursor-position probe (`ESC[6n`) on every refresh causes input lag and a vanishing cursor during key repeat.
+Sources: `internal/console/lineedit.go`, `internal/console/lineedit_keys.go`, `internal/console/lineedit_unix.go`
+
+### [X] Slash commands and shortcuts
+- Commands: `/connect` ([connect](../providers/connect.md)), `/model` (interactive provider/model selection; `+`/`-` add/remove favourite; any argument is `usage: /model`), `/ctx [n|nk]`, `/cd <path>`, `/new`, `/exit`. An unknown `/...` goes to the LLM as a normal message.
+- Shortcuts: Ctrl+\ next favourite model, Ctrl+] cycle reasoning level ([reasoning levels](../providers/reasoning-levels.md)), Ctrl+F/Ctrl+R add/remove favourite, ESC abort the active turn, Ctrl+D exit on an empty line.
+- `/ctx [n|nk]` shows or sets the compaction threshold (bounds 10000–400000, `config.ParseContextTokens`); Ctrl+Up/Down at idle move it by 1000; changes apply to the agent and save `compaction.maxContextTokens`.
+- Abort: a raw-mode watcher polls stdin (10 ms) for ESC during turns; SIGINT also aborts; both cancel the runtime context; `ErrTurnAborted` is suppressed and nothing extra prints.
+- Auxiliary input (`/dev/tty`): approvals and hidden input (no echo; Ctrl+C/ESC cancel).
+Sources: `internal/console/console.go`, `internal/console/reader.go`, `internal/console/turn_input_unix.go`
+
+### [X] Session start and resume
+The startup splash opens with a title box (centered title and tagline) and the short build version (`buildinfo.Short`: the tag, plus `+` for a build after it or with local changes) right-aligned below it ([build and version](../platform/architecture.md#x-build-and-version)). A fresh start has no session; the first message creates it (named after the first assistant message, [storage](../sessions/storage.md)). `/exit` is a no-op before that. `/new` closes the current session cleanly, keeps it on disk (`Agent.DetachSession`), returns to the no-session state, and shows the splash again. While no session exists the splash lists up to 3 sessions (`Resume with <n>`, newest first by folder mtime, clean or not): `  <i> - <YYYY-MM-DD HH:MM> - <folder slug, dashes as spaces>`, cut to the divider width with `...`. Input exactly `<n>` for a listed entry resumes it (`Agent.ResumeSession`, `RebuildForResume`) and prints `Resuming session: <folder>`; any other input is an ordinary message.
+Sources: `main.go`, `internal/console/console.go`, `internal/runtime/runtime.go`
+
+### [X] Status bar and spinner
+- Full-width single line (background 236): model (front-truncated beyond 30 display columns to `...` plus the longest fitting suffix, rune-width aware) | reasoning (declared level, or a 4-space placeholder) | workdir (tail-truncated at 30) | CTX used/threshold (H hit / M miss / S summaries).
+- Permanently pinned to the last terminal row. At idle the editor draws the bar one row below the prompt frame on every render (only when the output height is ≥ 3) and erases it before committing a line, so it never enters scrollback. During a turn a DECSTBM scroll region (`ESC[1;<h-1>r`) pins it on row `h`; phase changes repaint it; `finishStatusBar` resets the region. A resize is picked up at the next repaint whose height differs.
+- No status line is printed after a response. When output is not a terminal, the size is unknown, or height < 3, nothing is pinned and the bar prints once as a plain line after the turn (the only printed-line path). The startup splash prints no bar.
+- Successful model and reasoning-level switches print no confirmation: slash-command switches show in the next prompt lane, shortcuts repaint the lane in place. Errors print as before; non-switch favourite messages stay visible. The notify line (`SetNotify`) shows shortcut errors in red and non-switch favourite confirmations in green above the prompt, overwritten in place and cleared on submit.
+- During a turn a single inline spinner line shows the phase (Connect/Wait/Think/Working/Tool/Ready), the active tool, and a countdown when a deadline exists (the budget arrives with the phase event from the active client, so per-model `idle_timeout_seconds` is shown); it is erased on first output or turn end.
+Sources: `internal/console/console.go`
+
+### [X] Rendering
+Streaming `[BLAZE]` content with a per-line Markdown subset: headings (H1 uppercased bold blue), bullets, numbered lists, indented code fences, inline bold/italic/code, links `text (url)`, tables flattened to ` cell - cell`; partial lines are buffered until unambiguous. Tool lines: emoji (shell 💻, load_skill 📥, replace_block 📝, compaction 🗜️, read_file 📄, write_file 💾, default 🔧) plus purpose; result badges ✔️/✖️/⏱/⚠️ plus `CTX: <n>K`; tool errors show only ✖️ (the model's next sentence explains), timeout and output-size notices keep their detail. Output bound notices appear as `LARGE` warnings ([context limits](../sessions/context-limits.md)).
+Sources: `internal/console/console.go`
+
+### [X] Display width
+Dependency-free column arithmetic (`unicode` only): `visibleWidth` (prompt, tab, ANSI aware) and `advanceRunes` (row, column, deferred-wrap state) drive frame cursor math so wrapped input rows are not duplicated. `runeWidth`: combining marks, format controls, variation selectors, and skin-tone modifiers are zero-width; East Asian Wide/Fullwidth plus common emoji (including ⚡ and regional indicators) are two; ANSI CSI escapes are zero; tabs advance to the next multiple of four. Limits: no grapheme clustering (ZWJ and flag sequences are over-counted); terminal size is read once per `ReadLine`.
+Sources: `internal/console/width.go`
+
+### [X] Repair contexts
+A missing model catalog entry (failed slash command) and a provider HTTP 400/422 with no assistant content create a one-shot pending context prepended to the next user input: recovery instructions, load `blazeai-help-config`, preserve the working model, provider body wrapped in untrusted `<provider-diagnostic>` tags. Consumed exactly once.
+Sources: `internal/console/console.go`

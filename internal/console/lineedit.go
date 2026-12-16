@@ -1,0 +1,669 @@
+// lineedit.go — self-owned raw-mode line editor for the console REPL.
+// Purpose: Replace the vendored readline fork with a minimal editor that renders the
+// prompt, notify line, and buffer with relative cursor moves only.
+// Layer: console transport input. Dependencies: os, golang.org/x/term.
+package console
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+
+	"golang.org/x/term"
+)
+
+// ErrInterrupt is returned by ReadLine when the user presses Ctrl+C.
+var ErrInterrupt = errors.New("interrupt")
+
+// Bracketed paste DECSET/DECRST sequences. Arming makes the terminal wrap
+// pasted text in ESC[200~ ... ESC[201~, so pasted newlines stay in the buffer.
+const (
+	bracketedPasteOn  = "\x1b[?2004h"
+	bracketedPasteOff = "\x1b[?2004l"
+)
+
+// LineEditor owns raw-mode input for one console REPL.
+type LineEditor struct {
+	out           io.Writer
+	in            *os.File
+	prompt        func() string
+	statusLine    func() string
+	history       []string
+	histPos       int
+	histDraft     string
+	histActive    bool
+	buf           []rune
+	pos           int
+	notify        string
+	notifyActive  bool
+	startCols     int
+	rows          int
+	cols          int
+	lastCursorRow int
+	raw           bool
+	pasteArmed    bool
+	actions       map[byte]func()
+	keyActions    map[int]func()
+	mu            sync.Mutex
+}
+
+// NewLineEditor creates a line editor writing to out and reading raw keys from in.
+//
+// WHAT:  Builds an editor bound to a terminal input file and output writer.
+// PARAMS: out — output writer; in — raw terminal input; prompt — prompt callback, may be nil.
+// RETURNS: configured editor.
+func NewLineEditor(out io.Writer, in *os.File, prompt func() string) *LineEditor {
+	return &LineEditor{out: out, in: in, prompt: prompt, cols: 80}
+}
+
+// ReadLine reads one line in raw mode until Enter, Ctrl+C, Ctrl+D, or context cancel.
+//
+// WHAT:  Drives the interactive editor loop and returns the submitted buffer.
+// RETURNS: submitted line, ErrInterrupt on Ctrl+C, io.EOF on Ctrl+D with an empty buffer,
+// or a context error wrapped with the cancellation cause.
+func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
+	if err := e.enterRaw(); err != nil {
+		return "", fmt.Errorf("cannot read line: %w", err)
+	}
+	// Disarm bracketed paste on every return path (Enter, Ctrl+C, Ctrl+D,
+	// cancellation, read error) so the terminal is never left paste-armed.
+	defer func() {
+		e.writeBracketedPaste(false)
+		e.exitRaw()
+	}()
+	e.writeBracketedPaste(true)
+
+	e.mu.Lock()
+	e.buf = nil
+	e.pos = 0
+	e.histDraft = ""
+	e.histActive = false
+	e.histPos = len(e.history)
+	e.lastCursorRow = 0
+	e.mu.Unlock()
+
+	e.updateSize()
+	e.render()
+
+	for {
+		event, err := e.readKey(ctx)
+		if err != nil {
+			e.endFrame("")
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", fmt.Errorf("line editor cancelled: %w", ctxErr)
+			}
+			return "", err
+		}
+
+		switch event.key {
+		case keyEnter:
+			line := string(e.buf)
+			e.acceptLine(line)
+			return line, nil
+		case keyCtrlC:
+			e.endFrame("^C")
+			return "", ErrInterrupt
+		case keyEOF:
+			if len(e.buf) == 0 {
+				e.endFrame("")
+				return "", io.EOF
+			}
+			e.deleteAt()
+		case keyRune:
+			e.insertRunes(event.runes)
+		case keyBackspace:
+			e.deleteBefore()
+		case keyDelete:
+			e.deleteAt()
+		case keyCtrlD:
+			if len(e.buf) == 0 {
+				e.endFrame("")
+				return "", io.EOF
+			}
+			e.deleteAt()
+		case keyLeft, keyCtrlB:
+			if e.pos > 0 {
+				e.pos--
+			}
+		case keyRight:
+			if e.pos < len(e.buf) {
+				e.pos++
+			}
+		case keyUp:
+			e.historyPrev()
+		case keyDown:
+			e.historyNext()
+		case keyHome, keyCtrlA:
+			e.pos = 0
+		case keyEnd, keyCtrlE:
+			e.pos = len(e.buf)
+		case keyCtrlK:
+			e.buf = e.buf[:e.pos]
+		case keyCtrlU:
+			e.buf = append(e.buf[:0], e.buf[e.pos:]...)
+			e.pos = 0
+		case keyCtrlW:
+			e.deleteWordBefore()
+		case keyAction:
+			e.runAction(event.ctrl)
+			e.render()
+			continue
+		case keyCtrlUp, keyCtrlDown:
+			e.runKeyAction(event.key)
+		case keyPasteStart, keyPasteEnd, keyUnknown:
+			continue
+		}
+		e.render()
+	}
+}
+
+// SetControlAction registers fn to run when raw control byte ctrl is read.
+//
+// WHAT:  Binds a REPL action to a Ctrl+key chord; a nil fn removes the binding.
+// WHY:   Custom shortcuts must run inside the editor loop without consuming a rune.
+func (e *LineEditor) SetControlAction(ctrl byte, fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if fn == nil {
+		delete(e.actions, ctrl)
+		return
+	}
+	if e.actions == nil {
+		e.actions = make(map[byte]func())
+	}
+	e.actions[ctrl] = fn
+}
+
+// runAction invokes the action bound to a control byte, if any.
+func (e *LineEditor) runAction(ctrl byte) {
+	e.mu.Lock()
+	fn := e.actions[ctrl]
+	e.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// SetKeyAction registers fn to run when the decoded non-rune key is read.
+//
+// WHAT:  Binds a REPL action to an escape-sequence key such as Ctrl+Up or Ctrl+Down.
+// WHY:   Those keys do not map to a control byte, so SetControlAction cannot bind them.
+func (e *LineEditor) SetKeyAction(key int, fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.keyActions == nil {
+		e.keyActions = make(map[int]func())
+	}
+	e.keyActions[key] = fn
+}
+
+// runKeyAction invokes the action bound to a decoded key, if any.
+func (e *LineEditor) runKeyAction(key int) {
+	e.mu.Lock()
+	fn := e.keyActions[key]
+	e.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// SetStatusLine registers fn as the persistent lane below the frame.
+//
+// WHAT:  Binds the status-bar renderer drawn under every live frame.
+// WHY:   A nil fn (non-terminal output) keeps the plain frame with no lane.
+// HOW:   Called back on each render under the editor lock, like prompt.
+func (e *LineEditor) SetStatusLine(fn func() string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.statusLine = fn
+}
+
+// SetNotify sets the notify line shown above the prompt on the next render.
+//
+// WHAT:  Stores a notify line and repaints the live frame when the editor is active.
+func (e *LineEditor) SetNotify(msg string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.notify = msg
+	e.notifyActive = true
+	if e.raw {
+		e.renderLocked()
+	}
+}
+
+// ClearNotify removes the notify line from the screen when one is visible.
+func (e *LineEditor) ClearNotify() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.notifyActive {
+		return
+	}
+	e.notifyActive = false
+	e.notify = ""
+	if e.raw {
+		e.renderLocked()
+	}
+}
+
+// AddHistory appends a submitted line, suppressing consecutive duplicates.
+func (e *LineEditor) AddHistory(line string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if line == "" || (len(e.history) > 0 && e.history[len(e.history)-1] == line) {
+		return
+	}
+	e.history = append(e.history, line)
+	e.histPos = len(e.history)
+}
+
+// NotifyActive reports whether a notify line is currently on screen.
+func (e *LineEditor) NotifyActive() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.notifyActive
+}
+
+// insertRunes inserts runes at the cursor.
+func (e *LineEditor) insertRunes(runes []rune) {
+	if len(runes) == 0 {
+		return
+	}
+	next := make([]rune, 0, len(e.buf)+len(runes))
+	next = append(next, e.buf[:e.pos]...)
+	next = append(next, runes...)
+	next = append(next, e.buf[e.pos:]...)
+	e.buf = next
+	e.pos += len(runes)
+}
+
+// deleteBefore removes the rune before the cursor.
+func (e *LineEditor) deleteBefore() {
+	if e.pos <= 0 || e.pos > len(e.buf) {
+		return
+	}
+	e.buf = append(e.buf[:e.pos-1], e.buf[e.pos:]...)
+	e.pos--
+}
+
+// deleteAt removes the rune at the cursor.
+func (e *LineEditor) deleteAt() {
+	if e.pos < 0 || e.pos >= len(e.buf) {
+		return
+	}
+	e.buf = append(e.buf[:e.pos], e.buf[e.pos+1:]...)
+}
+
+// deleteWordBefore removes the word preceding the cursor.
+func (e *LineEditor) deleteWordBefore() {
+	if e.pos <= 0 {
+		return
+	}
+	start := e.pos
+	for start > 0 && isSpaceRune(e.buf[start-1]) {
+		start--
+	}
+	for start > 0 && !isSpaceRune(e.buf[start-1]) {
+		start--
+	}
+	e.buf = append(e.buf[:start], e.buf[e.pos:]...)
+	e.pos = start
+}
+
+// historyPrev replaces the buffer with the previous history entry.
+func (e *LineEditor) historyPrev() {
+	if len(e.history) == 0 {
+		return
+	}
+	if !e.histActive {
+		e.histDraft = string(e.buf)
+		e.histPos = len(e.history)
+		e.histActive = true
+	}
+	if e.histPos > 0 {
+		e.histPos--
+	}
+	e.buf = []rune(e.history[e.histPos])
+	e.pos = len(e.buf)
+}
+
+// historyNext walks forward through history, restoring the draft past the newest entry.
+func (e *LineEditor) historyNext() {
+	if !e.histActive || len(e.history) == 0 {
+		return
+	}
+	if e.histPos < len(e.history)-1 {
+		e.histPos++
+		e.buf = []rune(e.history[e.histPos])
+		e.pos = len(e.buf)
+		return
+	}
+	e.buf = []rune(e.histDraft)
+	e.pos = len(e.buf)
+	e.histActive = false
+	e.histDraft = ""
+	e.histPos = len(e.history)
+}
+
+// updateSize refreshes the terminal dimensions used for cursor math.
+func (e *LineEditor) updateSize() {
+	width, height, err := term.GetSize(int(e.in.Fd()))
+	if err != nil || width <= 0 {
+		return
+	}
+	e.cols = width
+	e.rows = height
+}
+
+// render draws the frame under the editor lock.
+func (e *LineEditor) render() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.renderLocked()
+}
+
+// renderLocked repaints the notify line, prompt, and buffer at the frame origin.
+func (e *LineEditor) renderLocked() {
+	prompt := ""
+	if e.prompt != nil {
+		prompt = e.prompt()
+	}
+	e.startCols = visibleWidth([]rune(prompt))
+
+	var b strings.Builder
+	b.WriteString("\x1b[?25l")
+	if e.lastCursorRow > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", e.lastCursorRow)
+	}
+	b.WriteString("\r")
+	if e.notifyActive {
+		b.WriteString(e.notify)
+		b.WriteString("\x1b[K")
+		b.WriteString("\n")
+	}
+	b.WriteString(prompt)
+	b.WriteString(string(e.buf))
+	endRow, endCol, endPending := advanceRunes(e.buf, e.startCols, e.cols)
+	if !endPending {
+		b.WriteString("\x1b[J")
+	}
+	targetRow, targetCol, _ := advanceRunes(e.buf[:e.pos], e.startCols, e.cols)
+	lane := ""
+	if e.statusLine != nil {
+		lane = e.statusLine()
+	}
+	if lane != "" {
+		// Draw the status lane one row below the buffer, then return the
+		// cursor to the editing target inside the frame. "\r\n" cancels
+		// any deferred wrap before moving down, so the lane row is exact.
+		b.WriteString("\r\n")
+		b.WriteString(lane)
+		b.WriteString("\x1b[K")
+		moveCursor(&b, endRow+1, visibleWidth([]rune(lane)), targetRow, targetCol)
+	} else {
+		moveCursor(&b, endRow, endCol, targetRow, targetCol)
+	}
+	b.WriteString("\x1b[?25h")
+	fmt.Fprint(e.out, b.String())
+
+	e.lastCursorRow = targetRow
+	if e.notifyActive {
+		e.lastCursorRow++
+	}
+}
+
+// writeBracketedPaste emits the DECSET/DECRST sequence that arms or disarms
+// terminal bracketed-paste reporting.
+//
+// WHAT:  Writes bracketedPasteOn when on, otherwise bracketedPasteOff.
+// WHY:   Shares e.out with renderLocked, so the write holds e.mu to avoid
+// interleaving with an in-flight frame.
+func (e *LineEditor) writeBracketedPaste(on bool) {
+	seq := bracketedPasteOff
+	if on {
+		seq = bracketedPasteOn
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	fmt.Fprint(e.out, seq)
+}
+
+// endFrame moves the cursor to the end of the rendered buffer and starts a new line.
+//
+// WHAT:  Commits the frame without leaving the status lane in scrollback.
+// HOW:   With a status lane active, steps onto its row, clears it, and
+// returns to the buffer-end column before the suffix and newline.
+func (e *LineEditor) endFrame(suffix string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var b strings.Builder
+	targetRow, targetCol, _ := advanceRunes(e.buf[:e.pos], e.startCols, e.cols)
+	endRow, endCol, _ := advanceRunes(e.buf, e.startCols, e.cols)
+	moveCursor(&b, targetRow, targetCol, endRow, endCol)
+	if e.statusLine != nil {
+		b.WriteString("\r\n\x1b[2K\x1b[A")
+		if endCol > 0 {
+			fmt.Fprintf(&b, "\x1b[%dC", endCol)
+		}
+	}
+	b.WriteString("\x1b[?25h")
+	b.WriteString(suffix)
+	b.WriteString("\n")
+	fmt.Fprint(e.out, b.String())
+	e.lastCursorRow = 0
+}
+
+// acceptLine finalizes the frame for a submitted line.
+//
+// WHAT:  Commits a non-empty line with a trailing newline, or erases an empty frame.
+// WHY:   Empty Enter must not leave a blank prompt line in scrollback; runTTY then
+// re-prompts on a clean line. Non-empty Enter keeps the normal submitted-line layout.
+// HOW:   Delegates to endFrame plus eraseNotifyLine for content, clearFrame otherwise.
+func (e *LineEditor) acceptLine(line string) {
+	if line == "" {
+		e.clearFrame()
+		return
+	}
+	e.endFrame("")
+	e.eraseNotifyLine()
+}
+
+// clearFrame erases the whole live frame without emitting a newline.
+//
+// WHAT:  Moves to the frame origin, clears from there to the end of the screen,
+// clears any notify line, and leaves the cursor at the frame origin.
+// WHY:   An empty Enter must remove the prompt cleanly before runTTY re-prompts.
+// HOW:   Reuses the same relative-origin tracking as renderLocked and CSI J.
+// LIMITS: Clears to the end of the display, so it assumes the editor frame is the
+// lowest content on screen, which holds while ReadLine owns the terminal.
+func (e *LineEditor) clearFrame() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var b strings.Builder
+	if e.lastCursorRow > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", e.lastCursorRow)
+	}
+	b.WriteString("\r\x1b[J\x1b[?25h")
+	fmt.Fprint(e.out, b.String())
+	e.notifyActive = false
+	e.notify = ""
+	e.lastCursorRow = 0
+}
+
+// ClearForExternalOutput erases the live frame and re-anchors its origin.
+//
+// WHAT:  Moves to the frame origin, clears to the end of the screen, and resets
+// the relative cursor tracking.
+// WHY:   Console output such as an updated status bar is written above the live
+// frame; the editor must redraw from a known origin afterwards.
+// HOW:   Uses lastCursorRow to find the origin, then clears with CSI J.
+func (e *LineEditor) ClearForExternalOutput() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.raw {
+		return
+	}
+	var b strings.Builder
+	if e.lastCursorRow > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", e.lastCursorRow)
+	}
+	b.WriteString("\r\x1b[J\x1b[?25h")
+	fmt.Fprint(e.out, b.String())
+	e.lastCursorRow = 0
+}
+
+// Repaint re-renders the live frame at the current cursor position.
+//
+// WHAT:  Resets the frame origin to the current row and repaints prompt and buffer.
+// WHY:   After external output, the frame no longer starts at its previous row.
+func (e *LineEditor) Repaint() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.raw {
+		return
+	}
+	e.lastCursorRow = 0
+	e.renderLocked()
+}
+
+// eraseNotifyLine removes the notify row after the frame has been ended.
+//
+// WHAT:  Moves to the top of the just-finished frame and deletes the notify line.
+// WHY:   Submitted lines must not leave the notify row behind in scrollback.
+func (e *LineEditor) eraseNotifyLine() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.notifyActive {
+		return
+	}
+	endRow, _, _ := advanceRunes(e.buf, e.startCols, e.cols)
+	totalRows := 1 + endRow + 1
+	var b strings.Builder
+	if totalRows > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", totalRows)
+	}
+	b.WriteString("\x1b[1M")
+	fmt.Fprint(e.out, b.String())
+	e.notifyActive = false
+	e.notify = ""
+}
+
+// visibleWidth returns the on-screen column count of runes, skipping ANSI escapes
+// and expanding tabs to the next multiple of four.
+//
+// WHAT:  Sums zero/double/single-width columns via runeWidth.
+func visibleWidth(runes []rune) int {
+	width := 0
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if r == '\x1b' && i+1 < len(runes) && runes[i+1] == '[' {
+			i += 2
+			for i < len(runes) {
+				if runes[i] >= 0x40 && runes[i] <= 0x7e {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		switch r {
+		case '\n':
+			continue
+		case '\t':
+			width = (width/4 + 1) * 4
+		default:
+			width += runeWidth(r)
+		}
+	}
+	return width
+}
+
+// advanceRunes returns the display row, column, and deferred-wrap state after runes.
+//
+// WHAT:  Models terminal output with deferred wrap at the last column.
+// HOW:   ANSI escapes and zero-width runes do not advance; each wide rune consumes
+// two columns and wraps to the next line when it does not fit.
+// RETURNS: display position; pending reports that the cursor waits at the last column.
+func advanceRunes(runes []rune, startCols, cols int) (row, col int, pending bool) {
+	if cols <= 0 {
+		cols = 80
+	}
+	row, col, pending = 0, startCols, false
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if r == '\x1b' && i+1 < len(runes) && runes[i+1] == '[' {
+			i += 2
+			for i < len(runes) {
+				if runes[i] >= 0x40 && runes[i] <= 0x7e {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if r != '\n' && r != '\t' {
+			w := runeWidth(r)
+			if w == 0 {
+				continue
+			}
+			if pending {
+				row++
+				col = 0
+				pending = false
+			}
+			if col+w > cols && col > 0 {
+				row++
+				col = 0
+			}
+			col += w
+			if col == cols {
+				pending = true
+			} else if col > cols {
+				row++
+				col = w
+			}
+			continue
+		}
+		if pending {
+			row++
+			col = 0
+			pending = false
+		}
+		if r == '\n' {
+			row++
+			col = 0
+			continue
+		}
+		col = (col/4 + 1) * 4
+		if col >= cols {
+			row++
+			col = 0
+		}
+	}
+	if pending {
+		return row, cols - 1, true
+	}
+	return row, col, false
+}
+
+// moveCursor writes relative ANSI moves from one screen position to another.
+func moveCursor(b *strings.Builder, fromRow, fromCol, toRow, toCol int) {
+	if toRow > fromRow {
+		fmt.Fprintf(b, "\x1b[%dB", toRow-fromRow)
+	} else if toRow < fromRow {
+		fmt.Fprintf(b, "\x1b[%dA", fromRow-toRow)
+	}
+	if toCol > fromCol {
+		fmt.Fprintf(b, "\x1b[%dC", toCol-fromCol)
+	} else if toCol < fromCol {
+		fmt.Fprintf(b, "\x1b[%dD", fromCol-toCol)
+	}
+}
+
+// isSpaceRune reports whether r is whitespace for word deletion.
+func isSpaceRune(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n'
+}

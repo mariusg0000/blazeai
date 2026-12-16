@@ -1,0 +1,1034 @@
+// prompt_test.go — tests for variable injection, source reading, and prompt assembly.
+// Uses temp directories to avoid touching the real app home and project files.
+package prompt
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/mariusg0000/blazeai/internal/config"
+	"github.com/mariusg0000/blazeai/internal/helpers"
+	"github.com/mariusg0000/blazeai/internal/platform"
+	"github.com/mariusg0000/blazeai/internal/session"
+)
+
+// setupTestDirs creates temp directories with prompt and skill files for testing.
+// Returns promptsFS and workDir. Sets HOME to temp dir for isolation.
+func setupTestDirs(t *testing.T) (promptsFS fs.FS, workDir string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+
+	root := t.TempDir()
+	promptsDir := filepath.Join(root, "prompts")
+	workDir = filepath.Join(root, "work")
+
+	for _, dir := range []string{promptsDir, workDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatalf("cannot create dir %s: %v", dir, err)
+		}
+	}
+
+	// Universal prompt with {APP_HOME} variable.
+	writePromptFixtures(t, promptsDir)
+
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("platform.AppHome() error: %v", err)
+	}
+
+	// Global skill.
+	writeFile(t, filepath.Join(appHome, "skills", "skill-crud", "skill.md"),
+		"# Skill Creator\n\nManage skills at {APP_HOME}/skills/.\n")
+	writeFile(t, filepath.Join(appHome, "skills", "echo-runner", "skill.md"),
+		"```shell\nprintf '%s' \"$BLAZE_SKILL_ARGS\"\n```\n")
+	customSkillDir := filepath.Join(appHome, "skills", "project_hub")
+	writeFile(t, filepath.Join(customSkillDir, "skill.md"),
+		"Use local helper at {SKILL_DIR}/scripts/run.py.\napi.url=https://example.com\n")
+
+	// AGENTS.md in work dir.
+	writeFile(t, filepath.Join(workDir, "AGENTS.md"),
+		"# Project Rules\n\nUse {APP_HOME} for paths.\n")
+
+	promptsFS = os.DirFS(promptsDir)
+	return
+}
+
+// writeFile writes content to a path, failing the test on error.
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatalf("cannot create parent dir for %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatalf("cannot write %s: %v", path, err)
+	}
+}
+
+// writePromptFixtures creates the prompt templates required by runtime prompt assembly.
+func writePromptFixtures(t *testing.T, promptsDir string) {
+	t.Helper()
+	writeFile(t, filepath.Join(promptsDir, "sysprompt.md"), "[CORE POLICY]\nUniversal System Prompt\n[RUNTIME CONTEXT]\n[TRANSPORT POLICY]\n{TRANSPORT_PROMPT}\ninstalled: {HOST_HELPERS_AVAILABLE}\nnot installed: {HOST_HELPERS_OPTIONAL}\n[SKILLS — use load_skill to load]\n{SKILLS_AVAILABLE}\n[USER INFORMATION]\n{USER_INFO}\n[USER RULES]\n{USER_RULES}\n[PROJECT DIRECTIVES]\n{AGENTS_CONTENT}\nUnknown var: {UNKNOWN_VAR}.\n")
+	writeFile(t, filepath.Join(promptsDir, "transport.console.md"), "Console transport profile.")
+	writeFile(t, filepath.Join(promptsDir, "transport.telegram.md"), "Telegram transport profile.")
+}
+
+func writeUserInfoSource(t *testing.T, content string) string {
+	t.Helper()
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("platform.AppHome() error: %v", err)
+	}
+	infoPath := filepath.Join(appHome, "user", "user-info.md")
+	writeFile(t, infoPath, content)
+	return infoPath
+}
+
+func newTestBuilder(promptsFS fs.FS, skillsFS fs.FS, workDir string) *Builder {
+	return &Builder{PromptsFS: promptsFS, BuiltinSkillsFS: skillsFS, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", TransportName: "console"}
+}
+
+// TestInjectVariablesWorkDir verifies that {WORK_DIR} is replaced.
+func TestInjectVariablesWorkDir(t *testing.T) {
+	b := &Builder{WorkDir: "/some/path"}
+	result, err := b.injectVariables("Work dir: {WORK_DIR}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	expected := "Work dir: /some/path"
+	if result != expected {
+		t.Errorf("injectVariables() = %q, want %q", result, expected)
+	}
+}
+
+// TestInjectVariablesOSInfo verifies that {OS_INFO} is replaced.
+func TestInjectVariablesOSInfo(t *testing.T) {
+	b := &Builder{OSInfo: "Ubuntu 24.04 LTS"}
+	result, err := b.injectVariables("OS: {OS_INFO}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	expected := "OS: Ubuntu 24.04 LTS"
+	if result != expected {
+		t.Errorf("injectVariables() = %q, want %q", result, expected)
+	}
+}
+
+// TestInjectVariablesAll verifies all variables in one call.
+func TestInjectVariablesAll(t *testing.T) {
+	home, _ := platform.AppHome()
+	b := &Builder{WorkDir: "/tmp", OSInfo: "Linux"}
+	result, err := b.injectVariables("{APP_HOME} {WORK_DIR} {OS_INFO}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	expected := home + " /tmp Linux"
+	if result != expected {
+		t.Errorf("injectVariables() = %q, want %q", result, expected)
+	}
+}
+
+// TestInjectVariablesUnknownLeftAsIs verifies that unknown variables are preserved.
+func TestInjectVariablesUnknownLeftAsIs(t *testing.T) {
+	b := &Builder{}
+	result, err := b.injectVariables("Unknown: {MY_VAR} and {APP_HOME}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	if !strings.Contains(result, "{MY_VAR}") {
+		t.Errorf("injectVariables() = %q, unknown var was replaced", result)
+	}
+}
+
+// TestInjectVariablesEscapeBraces verifies that escaped braces remain literal.
+func TestInjectVariablesEscapeBraces(t *testing.T) {
+	b := &Builder{}
+	home, _ := platform.AppHome()
+	result, err := b.injectVariables("Literal: \\{APP_HOME\\}, injected: {APP_HOME}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	expected := "Literal: {APP_HOME}, injected: " + home
+	if result != expected {
+		t.Errorf("injectVariables() = %q, want %q", result, expected)
+	}
+}
+
+// TestInjectVariablesMultiple verifies multiple {APP_HOME} in one text.
+func TestInjectVariablesMultiple(t *testing.T) {
+	b := &Builder{}
+	home, _ := platform.AppHome()
+	result, err := b.injectVariables("{APP_HOME} and {APP_HOME} and {APP_HOME}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	expected := home + " and " + home + " and " + home
+	if result != expected {
+		t.Errorf("injectVariables() = %q, want %q", result, expected)
+	}
+}
+
+// TestInjectVariablesNoPlaceholders verifies plain text passes through unchanged.
+func TestInjectVariablesNoPlaceholders(t *testing.T) {
+	b := &Builder{}
+	input := "plain text without placeholders"
+	result, err := b.injectVariables(input)
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	if result != input {
+		t.Errorf("injectVariables() = %q, want %q", result, input)
+	}
+}
+
+// TestInjectVariablesForSkillEscapeBraces verifies escapes also work in skill text.
+func TestInjectVariablesForSkillEscapeBraces(t *testing.T) {
+	b := &Builder{}
+	result, err := b.injectVariablesForSkill("Use \\{SKILL_DIR\\}/data and {SKILL_DIR}/scripts", "/tmp/project_hub")
+	if err != nil {
+		t.Fatalf("injectVariablesForSkill() error: %v", err)
+	}
+	expected := "Use {SKILL_DIR}/data and /tmp/project_hub/scripts"
+	if result != expected {
+		t.Errorf("injectVariablesForSkill() = %q, want %q", result, expected)
+	}
+}
+
+// TestBuildRuntimePartExcludesChildTask verifies worker mode substitutes only the
+// {REQUEST} value and does not leak child-task markers into the system prompt.
+func TestBuildRuntimePartExcludesChildTask(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+
+	// Use a separate prompt directory because setupTestDirs intentionally creates only main-runtime fixtures.
+	agentRoot := t.TempDir()
+	writeFile(t, filepath.Join(agentRoot, "worker.md"), "[CORE POLICY]\n[INSTRUCTION PRECEDENCE]\n[CHILD AGENT POLICY]\n[REQUEST]\n{REQUEST}\n[RUNTIME CONTEXT]\n[AVAILABLE CAPABILITIES]\n{SKILLS_AVAILABLE}\n{HOST_HELPERS_AVAILABLE}\n{HOST_HELPERS_OPTIONAL}")
+	b := &Builder{PromptsFS: os.DirFS(agentRoot), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "Execute the task."}
+
+	first, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("first BuildRuntimePart() error: %v", err)
+	}
+	second, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("second BuildRuntimePart() error: %v", err)
+	}
+	if !strings.Contains(first, "Execute the task.") {
+		t.Fatalf("worker system prompt missing substituted request: %q", first)
+	}
+	for _, taskText := range []string{"[CHILD TASK]", "[RESUME TASK]", "AGENT_TASK", "{REQUEST}"} {
+		if strings.Contains(first, taskText) || strings.Contains(second, taskText) {
+			t.Fatalf("child system prompt contains task text %q: first=%q second=%q", taskText, first, second)
+		}
+	}
+}
+
+// TestBuildRuntimePartFull verifies the full runtime part with all sources.
+func TestBuildRuntimePartFull(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+
+	home, _ := platform.AppHome()
+
+	// Universal prompt present with APP_HOME replaced.
+	if !strings.Contains(result, "Universal System Prompt") {
+		t.Error("runtime part missing universal prompt")
+	}
+	if !strings.Contains(result, home) {
+		t.Error("runtime part missing replaced APP_HOME")
+	}
+	if strings.Contains(result, "{APP_HOME}") {
+		t.Error("runtime part still contains unreplaced {APP_HOME}")
+	}
+
+	// AGENTS.md present.
+
+	// Unknown variable preserved.
+	if !strings.Contains(result, "{UNKNOWN_VAR}") {
+		t.Error("runtime part missing unknown variable (should be left as-is)")
+	}
+
+	// Skills section present.
+	if !strings.Contains(result, "[SKILLS — use load_skill to load]") {
+		t.Error("runtime part missing skills section")
+	}
+	if !strings.Contains(result, "skill-crud") {
+		t.Error("runtime part missing skill name")
+	}
+}
+
+// TestBuildRuntimePartRendersUserSources verifies exact main-prompt user source blocks and order.
+func TestBuildRuntimePartRendersUserSources(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	writeUserInfoSource(t, "pre-marker ignored line\n[USER INFO]\nAda Lovelace prefers concise answers.\n[USER RULES]\nAlways use metric units.\n[USER INFO]\nlimba: romana\n")
+
+	b := newTestBuilder(promptsFS, fstest.MapFS{}, workDir)
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+
+	infoBlock := "[USER INFORMATION]\nAda Lovelace prefers concise answers.\nlimba: romana"
+	rulesBlock := "[USER RULES]\nAlways use metric units."
+	if !strings.Contains(result, infoBlock) {
+		t.Fatalf("user information block missing or changed:\n%s", result)
+	}
+	if strings.Contains(infoBlock, "Always use metric units.") {
+		t.Fatalf("user information block contains rules text:\n%s", infoBlock)
+	}
+	if !strings.Contains(result, rulesBlock) {
+		t.Fatalf("user rules block missing or changed:\n%s", result)
+	}
+	if strings.Contains(result, "pre-marker ignored line") {
+		t.Fatalf("pre-marker content rendered:\n%s", result)
+	}
+	if infoIdx, rulesIdx, projectIdx := strings.Index(result, infoBlock), strings.Index(result, rulesBlock), strings.Index(result, "[PROJECT DIRECTIVES]"); !(infoIdx < rulesIdx && rulesIdx < projectIdx) {
+		t.Fatalf("wrong user source order: information=%d rules=%d project=%d", infoIdx, rulesIdx, projectIdx)
+	}
+}
+
+// TestBuildRuntimePartOmitsAbsentUserSources verifies missing and marker-only sources resolve to empty raw values under template headings.
+func TestBuildRuntimePartOmitsAbsentUserSources(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		content *string
+	}{
+		{name: "missing"},
+		{name: "marker-only", content: func() *string { s := "[USER INFO]\n \n[USER RULES]\n\t \n"; return &s }()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			promptsFS, workDir := setupTestDirs(t)
+			if test.content != nil {
+				writeUserInfoSource(t, *test.content)
+			}
+			b := newTestBuilder(promptsFS, fstest.MapFS{}, workDir)
+			result, err := b.BuildRuntimePart()
+			if err != nil {
+				t.Fatalf("BuildRuntimePart() error: %v", err)
+			}
+			// Empty values render template headings with empty content.
+			if !strings.Contains(result, "[USER INFORMATION]\n\n[USER RULES]\n\n[PROJECT DIRECTIVES]") {
+				t.Fatalf("empty user source headings/content mismatch:\n%s", result)
+			}
+			for _, text := range []string{"source: user/user-info.md", "--- BEGIN", "authority:", "interpretation:"} {
+				if strings.Contains(result, text) {
+					t.Fatalf("empty or absent user source rendered %q", text)
+				}
+			}
+		})
+	}
+}
+
+// TestBuildRuntimePartUserSourceReadError verifies the wrapped error for an unreadable existing source.
+func TestBuildRuntimePartUserSourceReadError(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("platform.AppHome() error: %v", err)
+	}
+	infoPath := filepath.Join(appHome, "user", "user-info.md")
+	if err := os.MkdirAll(infoPath, 0755); err != nil {
+		t.Fatalf("MkdirAll(%s) error: %v", infoPath, err)
+	}
+
+	b := newTestBuilder(promptsFS, fstest.MapFS{}, workDir)
+	_, err = b.BuildRuntimePart()
+	want := fmt.Sprintf("cannot read %s: read %s: is a directory", infoPath, infoPath)
+	if err == nil || err.Error() != want {
+		t.Fatalf("BuildRuntimePart() error = %v, want %q", err, want)
+	}
+}
+
+// TestBuildRuntimePartExcludesUserSourcesFromChild verifies child prompts do not inspect or render user sources.
+func TestBuildRuntimePartExcludesUserSourcesFromChild(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+	writeUserInfoSource(t, "[USER INFO]\nchild information\n[USER RULES]\nchild rules")
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "worker.md"), "[CORE POLICY]\n[INSTRUCTION PRECEDENCE]\n[CHILD AGENT POLICY]\n[REQUEST]\n{REQUEST}\n[RUNTIME CONTEXT]\n[AVAILABLE CAPABILITIES]\n{SKILLS_AVAILABLE}")
+	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "Do the child task."}
+
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	for _, text := range []string{"child information", "child rules", "user/user-info.md", "[USER INFORMATION]", "[USER RULES]"} {
+		if strings.Contains(result, text) {
+			t.Fatalf("child prompt contains user source %q: %s", text, result)
+		}
+	}
+}
+
+// TestBuildRuntimePartWorkerMode verifies worker prompts render prompts/worker.md with
+// {REQUEST} substituted verbatim (single-pass: braces in the request are not rescanned)
+// and without transport, user-info, or project AGENTS.md sections.
+func TestBuildRuntimePartWorkerMode(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+	writeUserInfoSource(t, "[USER INFO]\nworker user info secret\n[USER RULES]\nworker user rules secret")
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "worker.md"), "[CORE POLICY]\nWorker fixture.\n[REQUEST]\n{REQUEST}\n[RUNTIME CONTEXT]\nos: `{OS}`\n[AVAILABLE CAPABILITIES]\ninstalled: {HOST_HELPERS_AVAILABLE}\nnot installed: {HOST_HELPERS_OPTIONAL}\n[SKILLS]\n{SKILLS_AVAILABLE}")
+	writeFile(t, filepath.Join(root, "transport.console.md"), "Console transport profile secret.")
+	b := &Builder{
+		PromptsFS:       os.DirFS(root),
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		Worker:          true,
+		Request:         "  do {OS} and {APP_HOME} thing  ",
+		HelperLookup:    fakeHelperLookup([]string{"rg"}),
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	// Request substituted verbatim (trimmed) and not rescanned.
+	if !strings.Contains(result, "do {OS} and {APP_HOME} thing") {
+		t.Fatalf("worker request not substituted verbatim or was rescanned:\n%s", result)
+	}
+	if strings.Contains(result, "  do {OS}") {
+		t.Fatalf("worker request was not trimmed:\n%s", result)
+	}
+	// Template's own {OS} placeholder is still replaced.
+	if !strings.Contains(result, "os: `linux`") {
+		t.Fatalf("template {OS} not replaced:\n%s", result)
+	}
+	// Helpers and skills placeholders are replaced.
+	for _, text := range []string{"{HOST_HELPERS_AVAILABLE}", "{HOST_HELPERS_OPTIONAL}", "{SKILLS_AVAILABLE}", "{REQUEST}"} {
+		if strings.Contains(result, text) && text != "{OS}" {
+			// {OS}/{APP_HOME} may legitimately appear inside the request text itself;
+			// the template placeholders for helpers/skills/request must not remain.
+			if text == "{REQUEST}" || strings.HasPrefix(text, "{HOST") || strings.HasPrefix(text, "{SKILLS") {
+				t.Fatalf("worker prompt still contains placeholder %q:\n%s", text, result)
+			}
+		}
+	}
+	if !strings.Contains(result, "installed: rg") {
+		t.Fatalf("worker prompt missing available helpers:\n%s", result)
+	}
+	if strings.Contains(result, "skill-crud") {
+		t.Fatalf("worker prompt contains skills section:\n%s", result)
+	}
+	// Transport, user-info, and project AGENTS.md sections stay out in worker mode.
+	for _, text := range []string{"Console transport profile secret.", "worker user info secret", "worker user rules secret", "# Project Rules"} {
+		if strings.Contains(result, text) {
+			t.Fatalf("worker prompt contains excluded section text %q:\n%s", text, result)
+		}
+	}
+}
+
+// TestBuildRuntimePartWorkerSkipsSkills verifies worker mode produces no skills
+// content (entries or diagnostics) and does not fail on discovery problems,
+// even with fixtures that would produce both in main mode.
+func TestBuildRuntimePartWorkerSkipsSkills(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("AppHome() error: %v", err)
+	}
+	// Empty skill: produces a compatibility diagnostic in main mode.
+	writeFile(t, filepath.Join(appHome, "skills", "empty-tool", "skill.md"), "")
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "worker.md"), "[REQUEST]\n{REQUEST}\n[SKILLS]\n{SKILLS_AVAILABLE}")
+	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task"}
+
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	for _, text := range []string{"skill-crud", "echo-runner", "project_hub", "empty-tool", "SKILL COMPATIBILITY DIAGNOSTICS"} {
+		if strings.Contains(result, text) {
+			t.Fatalf("worker prompt contains skills content %q:\n%s", text, result)
+		}
+	}
+
+	// A nil builtin FS fails discovery in main mode; worker mode must not fail.
+	b.BuiltinSkillsFS = nil
+	if _, err := b.BuildRuntimePart(); err != nil {
+		t.Fatalf("worker BuildRuntimePart() with nil builtin FS error: %v", err)
+	}
+}
+
+// TestBuildRuntimePartWorkerMissingPrompt verifies worker mode requires prompts/worker.md.
+func TestBuildRuntimePartWorkerMissingPrompt(t *testing.T) {
+	root := t.TempDir()
+	b := &Builder{
+		PromptsFS:       os.DirFS(root),
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         root,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		Worker:          true,
+		Request:         "task",
+	}
+	_, err := b.BuildRuntimePart()
+	if err != ErrUniversalPromptMissing {
+		t.Fatalf("BuildRuntimePart() err = %v, want ErrUniversalPromptMissing", err)
+	}
+}
+
+// TestBuildRuntimePartMissingUniversal verifies error when universal prompt is missing.
+func TestBuildRuntimePartMissingUniversal(t *testing.T) {
+	root := t.TempDir()
+	b := &Builder{
+		PromptsFS:       os.DirFS(filepath.Join(root, "noprompts")),
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         root,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+	_, err := b.BuildRuntimePart()
+	if err != ErrUniversalPromptMissing {
+		t.Errorf("BuildRuntimePart() err = %v, want ErrUniversalPromptMissing", err)
+	}
+}
+
+// TestBuildRuntimePartNoAgentsMD verifies that missing AGENTS.md renders as NULL.
+func TestBuildRuntimePartNoAgentsMD(t *testing.T) {
+	promptsFS, _ := setupTestDirs(t)
+	// Use a work dir without AGENTS.md.
+	emptyWork := t.TempDir()
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         emptyWork,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	if strings.Contains(result, "# Project Rules") || strings.Contains(result, "source: AGENTS.md") || strings.Contains(result, "--- BEGIN") {
+		t.Error("runtime part should render empty content for absent AGENTS.md")
+	}
+	if strings.Contains(result, "Project Rules (AGENTS.md)\nNULL") {
+		t.Error("runtime part should not render NULL for missing AGENTS.md")
+	}
+}
+
+// TestBuildRuntimePartMissingTransportName verifies error when the transport prompt name is missing.
+func TestBuildRuntimePartMissingTransportName(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+	}
+	_, err := b.BuildRuntimePart()
+	if err != ErrTransportNameMissing {
+		t.Fatalf("BuildRuntimePart() err = %v, want ErrTransportNameMissing", err)
+	}
+}
+
+// TestBuildRuntimePartMissingTransportPrompt verifies error when the selected transport prompt is missing.
+func TestBuildRuntimePartMissingTransportPrompt(t *testing.T) {
+	root := t.TempDir()
+	promptsDir := filepath.Join(root, "prompts")
+	if err := os.MkdirAll(promptsDir, 0755); err != nil {
+		t.Fatalf("MkdirAll(prompts) error: %v", err)
+	}
+	writeFile(t, filepath.Join(promptsDir, "sysprompt.md"), "universal {TRANSPORT_PROMPT}")
+	b := &Builder{
+		PromptsFS:       os.DirFS(promptsDir),
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         root,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+	_, err := b.BuildRuntimePart()
+	if err != ErrTransportPromptMissing {
+		t.Fatalf("BuildRuntimePart() err = %v, want ErrTransportPromptMissing", err)
+	}
+}
+
+// TestInjectVariablesForSkillDir verifies {SKILL_DIR} is injected for skill-scoped content.
+func TestInjectVariablesForSkillDir(t *testing.T) {
+	b := &Builder{WorkDir: "/tmp/work", OSInfo: "Linux"}
+	result, err := b.injectVariablesForSkill("Run {SKILL_DIR}/scripts/run.py", "/tmp/skill/project_hub")
+	if err != nil {
+		t.Fatalf("injectVariablesForSkill() error: %v", err)
+	}
+	expected := "Run /tmp/skill/project_hub/scripts/run.py"
+	if result != expected {
+		t.Fatalf("injectVariablesForSkill() = %q, want %q", result, expected)
+	}
+}
+
+// TestBuildRuntimePartNoSkills verifies that missing skills are omitted silently.
+func TestBuildRuntimePartNoSkills(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	promptsDir := filepath.Join(root, "prompts")
+	os.MkdirAll(promptsDir, 0755)
+	writePromptFixtures(t, promptsDir)
+
+	b := &Builder{
+		PromptsFS:       os.DirFS(promptsDir),
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         root,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	if strings.Contains(result, "- skill-crud") || strings.Contains(result, "source: skills") || strings.Contains(result, "--- BEGIN") {
+		t.Error("runtime part should render empty content for missing skills")
+	}
+}
+
+// TestBuild verifies the full prompt assembly with session messages.
+func TestBuild(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+
+	sess := &session.Session{
+		Folder: t.TempDir(),
+		Messages: []session.Message{
+			{Role: "user", Content: "hello"},
+			{Role: "assistant", Content: "hi there"},
+		},
+	}
+
+	messages, err := b.Build(sess)
+	if err != nil {
+		t.Fatalf("Build() error: %v", err)
+	}
+
+	// Expect: 1 system + 2 session = 3 messages.
+	if len(messages) != 3 {
+		t.Fatalf("Build() returned %d messages, want 3", len(messages))
+	}
+	if messages[0].Role != "system" {
+		t.Errorf("messages[0].Role = %q, want 'system'", messages[0].Role)
+	}
+	if messages[1].Role != "user" {
+		t.Errorf("messages[1].Role = %q, want 'user'", messages[1].Role)
+	}
+	if messages[2].Role != "assistant" {
+		t.Errorf("messages[2].Role = %q, want 'assistant'", messages[2].Role)
+	}
+}
+
+// TestBuildEmptySession verifies that Build works with an empty session.
+func TestBuildEmptySession(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+
+	sess := &session.Session{Folder: t.TempDir(), Messages: []session.Message{}}
+
+	messages, err := b.Build(sess)
+	if err != nil {
+		t.Fatalf("Build() error: %v", err)
+	}
+	if len(messages) != 1 {
+		t.Fatalf("Build() returned %d messages, want 1 (system only)", len(messages))
+	}
+	if messages[0].Role != "system" {
+		t.Errorf("messages[0].Role = %q, want 'system'", messages[0].Role)
+	}
+}
+
+// TestBuildRuntimePartOrder verifies source order: universal → OS → helpers → skills → user sources → AGENTS.
+func TestBuildRuntimePartOrder(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	writeUserInfoSource(t, "[USER INFO]\nuser information\n[USER RULES]\nuser rules")
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+		HelperLookup:    fakeHelperLookup([]string{"rg", "fd", "jq", "git", "curl"}),
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+
+	universalIdx := strings.Index(result, "Universal System Prompt")
+	helpersIdx := strings.Index(result, "installed:")
+	skillsIdx := strings.Index(result, "[SKILLS — use load_skill to load]")
+	userInformationIdx := strings.Index(result, "[USER INFORMATION]")
+	userRulesIdx := strings.Index(result, "[USER RULES]")
+	agentsIdx := strings.Index(result, "[PROJECT DIRECTIVES]")
+
+	if universalIdx < 0 || helpersIdx < 0 || skillsIdx < 0 || userInformationIdx < 0 || userRulesIdx < 0 || agentsIdx < 0 {
+		t.Fatalf("missing sections: universal=%d helpers=%d skills=%d information=%d rules=%d agents=%d",
+			universalIdx, helpersIdx, skillsIdx, userInformationIdx, userRulesIdx, agentsIdx)
+	}
+	if !(universalIdx < helpersIdx && helpersIdx < skillsIdx && skillsIdx < userInformationIdx && userInformationIdx < userRulesIdx && userRulesIdx < agentsIdx) {
+		t.Errorf("wrong order: universal=%d helpers=%d skills=%d information=%d rules=%d agents=%d",
+			universalIdx, helpersIdx, skillsIdx, userInformationIdx, userRulesIdx, agentsIdx)
+	}
+}
+
+// fakeLookup returns a helpers.LookupFunc that reports only the given names as available.
+func fakeHelperLookup(names []string) helpers.LookupFunc {
+	avail := make(map[string]bool)
+	for _, n := range names {
+		avail[n] = true
+	}
+	return func(name string) (string, error) {
+		if avail[name] {
+			return fmt.Sprintf("/usr/bin/%s", name), nil
+		}
+		return "", fmt.Errorf("not found")
+	}
+}
+
+// TestBuildRuntimePartHelperAvailable verifies available helpers appear in the runtime part.
+func TestBuildRuntimePartHelperAvailable(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+		HelperSetup:     config.HelperSetup{},
+		HelperLookup:    fakeHelperLookup([]string{"rg", "jq", "curl"}),
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	for _, text := range []string{"--- BEGIN", "authority:", "source: host-helpers"} {
+		if strings.Contains(result, text) {
+			t.Errorf("runtime part contains generated label %q", text)
+		}
+	}
+	if !strings.Contains(result, "rg") || !strings.Contains(result, "jq") {
+		t.Error("runtime part missing available helper names")
+	}
+	if !strings.Contains(result, "installed: jq, rg") {
+		t.Errorf("runtime part missing installed helper names list: %s", result)
+	}
+	if strings.Contains(result, "fast recursive") {
+		t.Error("runtime part should not contain helper descriptions")
+	}
+	if strings.Contains(result, "helper_setup") {
+		t.Error("runtime part should not contain helper advisory text")
+	}
+}
+
+// TestBuildRuntimePartHelperMissingNotDismissed verifies missing core helpers appear when not dismissed.
+func TestBuildRuntimePartHelperMissingNotDismissed(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+		HelperSetup:     config.HelperSetup{},
+		HelperLookup:    fakeHelperLookup([]string{"git"}),
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	if !strings.Contains(result, "not installed:") || strings.Contains(result, "source: host-helpers-optional") || strings.Contains(result, "--- BEGIN") || strings.Contains(result, "authority:") {
+		t.Error("runtime part missing raw not-installed helpers line or contains generated labels")
+	}
+	if !strings.Contains(result, "rg") {
+		t.Error("runtime part missing missing rg in optional section")
+	}
+}
+
+// TestBuildRuntimePartHelperMissingDismissed verifies optional value is empty when dismissed.
+func TestBuildRuntimePartHelperMissingDismissed(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+		HelperSetup:     config.HelperSetup{Dismissed: true},
+		HelperLookup:    fakeHelperLookup([]string{"git"}),
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	if !strings.Contains(result, "not installed: \n") || strings.Contains(result, "source: host-helpers-optional") {
+		t.Error("runtime part should render empty not-installed value when dismissed")
+	}
+}
+
+// TestBuildRuntimePartHelperDeclined verifies declined helpers don't appear in optional.
+func TestBuildRuntimePartHelperDeclined(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+		HelperSetup:     config.HelperSetup{Declined: []string{"rg", "fd"}},
+		HelperLookup:    fakeHelperLookup([]string{"git"}),
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	optIdx := strings.Index(result, "not installed:")
+	if optIdx < 0 {
+		t.Fatal("expected not-installed helpers line")
+	}
+	nextSectionIdx := strings.Index(result[optIdx+1:], "\n[SKILLS — use load_skill to load]")
+	if nextSectionIdx < 0 {
+		nextSectionIdx = len(result) - optIdx - 1
+	}
+	optSection := result[optIdx+1 : optIdx+1+nextSectionIdx]
+	if strings.Contains(optSection, "rg") {
+		t.Error("optional section should not contain declined helper rg")
+	}
+	if !strings.Contains(optSection, "jq") {
+		t.Error("optional section should contain non-declined missing jq")
+	}
+}
+
+// TestBuildRuntimePartHelperOrder verifies helper section is after universal prompt, before skills and AGENTS.md.
+func TestBuildRuntimePartHelperOrder(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+		HelperSetup:     config.HelperSetup{},
+		HelperLookup:    fakeHelperLookup([]string{"rg", "fd", "jq", "git", "curl"}),
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+
+	universalIdx := strings.Index(result, "Universal System Prompt")
+	helpersIdx := strings.Index(result, "installed:")
+	skillsIdx := strings.Index(result, "[SKILLS — use load_skill to load]")
+	agentsIdx := strings.Index(result, "[PROJECT DIRECTIVES]")
+
+	if universalIdx < 0 || helpersIdx < 0 || skillsIdx < 0 {
+		t.Fatalf("missing sections: universal=%d helpers=%d skills=%d",
+			universalIdx, helpersIdx, skillsIdx)
+	}
+	if !(universalIdx < helpersIdx && helpersIdx < skillsIdx && skillsIdx < agentsIdx) {
+		t.Errorf("wrong order: universal=%d helpers=%d skills=%d agents=%d (expected: universal < helpers < skills < AGENTS)",
+			universalIdx, helpersIdx, skillsIdx, agentsIdx)
+	}
+}
+
+// TestBuildRuntimePartHelperNoHelpers verifies missing helpers render empty raw values.
+func TestBuildRuntimePartHelperNoHelpers(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+		HelperSetup:     config.HelperSetup{Dismissed: true},
+		HelperLookup:    fakeHelperLookup(nil),
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	if !strings.Contains(result, "installed: \n") || !strings.Contains(result, "not installed: \n") || strings.Contains(result, "source: host-helpers") {
+		t.Error("runtime part should render empty installed/not-installed values for missing helpers")
+	}
+}
+
+// TestReadProjectFilesCaseInsensitive verifies mixed-case project context lookup.
+func TestReadProjectFilesCaseInsensitive(t *testing.T) {
+	workDir := t.TempDir()
+	writeFile(t, filepath.Join(workDir, "specs", "SpEcS.MD"), "spec content")
+	writeFile(t, filepath.Join(workDir, "aGeNtS.mD"), "agent rules")
+
+	specs, err := readProjectFileOptional(filepath.Join(workDir, "specs"), "specs.md")
+	if err != nil {
+		t.Fatalf("specs lookup error: %v", err)
+	}
+	if specs != "spec content" {
+		t.Fatalf("specs lookup = %q, want %q", specs, "spec content")
+	}
+
+	agents, err := readProjectFileOptional(workDir, "AGENTS.md")
+	if err != nil {
+		t.Fatalf("AGENTS lookup error: %v", err)
+	}
+	if agents != "agent rules" {
+		t.Fatalf("AGENTS lookup = %q, want %q", agents, "agent rules")
+	}
+}
+
+// TestBuildRuntimePartDisplaysBuiltinSkillWithoutInternalPrefix verifies immutable builtin listing.
+func TestBuildRuntimePartDisplaysBuiltinSkillWithoutInternalPrefix(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	builtin := fstest.MapFS{"skill-crud.md": &fstest.MapFile{Data: []byte("Embedded body.")}}
+	b := &Builder{PromptsFS: promptsFS, BuiltinSkillsFS: builtin, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", TransportName: "console"}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "- skill-crud\n") || strings.Contains(result, "- skill-crud =") {
+		t.Fatalf("builtin listing missing or carries a description: %s", result)
+	}
+	if strings.Contains(result, "builtin/skill-crud") || strings.Contains(result, "Embedded manager description") || strings.Contains(result, "Load when creating") {
+		t.Fatalf("disk collision leaked into listing: %s", result)
+	}
+	if !strings.Contains(result, "project_hub") {
+		t.Fatal("non-conflicting project skill missing")
+	}
+}
+
+// TestBuildRuntimePartCompatDiag verifies that a legacy disk skill produces a
+// [SKILL COMPATIBILITY DIAGNOSTICS] section in the rendered prompt while valid
+// builtin skills remain loadable.
+func TestBuildRuntimePartCompatDiag(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	promptsDir := filepath.Join(root, "prompts")
+	workDir := filepath.Join(root, "work")
+	for _, dir := range []string{promptsDir, workDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatalf("cannot create dir %s: %v", dir, err)
+		}
+	}
+	writePromptFixtures(t, promptsDir)
+
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("AppHome() error: %v", err)
+	}
+	// Write a legacy-marked skill (raw file): it now loads as plain text.
+	legacyDir := filepath.Join(appHome, "skills", "legacy-tool")
+	if err := os.MkdirAll(legacyDir, 0755); err != nil {
+		t.Fatalf("cannot create legacy dir: %v", err)
+	}
+	legacyContent := "[DESCRIPTION]\nLegacy tool.\n\n[BEHAVIOR]\nOld instructions.\n\n[DATA]\nk=v\n"
+	if err := os.WriteFile(filepath.Join(legacyDir, "skill.md"), []byte(legacyContent), 0644); err != nil {
+		t.Fatalf("cannot write legacy skill: %v", err)
+	}
+	// Write an empty skill, which produces the compatibility diagnostic.
+	emptyDir := filepath.Join(appHome, "skills", "empty-tool")
+	if err := os.MkdirAll(emptyDir, 0755); err != nil {
+		t.Fatalf("cannot create empty dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(emptyDir, "skill.md"), []byte(""), 0644); err != nil {
+		t.Fatalf("cannot write empty skill: %v", err)
+	}
+	// Write a valid global skill.
+	validDir := filepath.Join(appHome, "skills", "good-tool")
+	if err := os.MkdirAll(validDir, 0755); err != nil {
+		t.Fatalf("cannot create valid dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(validDir, "skill.md"),
+		[]byte("Good instructions.\n"), 0644); err != nil {
+		t.Fatalf("cannot write valid skill: %v", err)
+	}
+
+	builtin := fstest.MapFS{
+		"skill-crud.md": &fstest.MapFile{Data: []byte("Builtin body.")},
+	}
+
+	b := &Builder{
+		PromptsFS:       os.DirFS(promptsDir),
+		BuiltinSkillsFS: builtin,
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+
+	// Compatibility diagnostics section must be present.
+	if !strings.Contains(result, "SKILL COMPATIBILITY DIAGNOSTICS") {
+		t.Fatalf("compat diagnostics section missing:\n%s", result)
+	}
+	// Must mention the empty skill path and reference skill-crud.
+	if !strings.Contains(result, "empty-tool") {
+		t.Errorf("empty skill path missing from diag:\n%s", result)
+	}
+	if !strings.Contains(result, "load_skill skill-crud") {
+		t.Errorf("diagnostics do not reference skill-crud:\n%s", result)
+	}
+	// Must still list valid skills by name only (good-tool and builtin skill-crud), and the legacy-marked skill loads as plain text.
+	if !strings.Contains(result, "- good-tool\n") || strings.Contains(result, "- good-tool =") {
+		t.Errorf("valid global skill missing from listing:\n%s", result)
+	}
+	if !strings.Contains(result, "- skill-crud\n") {
+		t.Errorf("builtin skill-crud missing from listing:\n%s", result)
+	}
+	if !strings.Contains(result, "- legacy-tool\n") {
+		t.Errorf("legacy-marked skill missing from valid listing:\n%s", result)
+	}
+	// Empty skill must not appear as valid.
+	if strings.Contains(result, "- empty-tool\n") {
+		t.Errorf("empty skill appeared in valid listing:\n%s", result)
+	}
+}
