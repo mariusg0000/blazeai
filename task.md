@@ -44,7 +44,7 @@ tests pass with `-race` for runtime, console, telegram.
 ## Tasks
 - [ ] 1. Runtime background jobs
   - [X] 1.1 Job registry, background shell, delivery, wake API, kill tool, prompts
-  - [ ] 1.2 Background worker (depends on 1.1)
+  - [X] 1.2 Background worker (depends on 1.1)
 - [ ] 2. Console background jobs (depends on 1)
   - [ ] 2.1 Job lanes in the status bar
   - [ ] 2.2 Wake, /kill, confirmations, replay (depends on 2.1)
@@ -191,9 +191,9 @@ Stop if: starting a wake turn requires touching the agent outside the loop gorou
 ## Current
 Task: 1
 Subtask: 1.2
-Stage: implement
+Stage: specify
 Coder session: none
-Next action: launch coder with contract 1.2 unchanged.
+Next action: rewrite delivered runtime sections of specs/runtime/background-jobs.md to [X], close task 1.
 
 ## Issues
 - none

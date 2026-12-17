@@ -22,7 +22,7 @@ func TestWorkerToolSingleTaskCallback(t *testing.T) {
 	if tool.Name() != "worker" {
 		t.Fatalf("Name() = %q, want %q", tool.Name(), "worker")
 	}
-	wantParams := `{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"}}}`
+	wantParams := `{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"}}}`
 	if gotParams := string(tool.Parameters()); gotParams != wantParams {
 		t.Fatalf("Parameters() = %q, want %q", gotParams, wantParams)
 	}
@@ -272,5 +272,31 @@ func TestWorkerToolTimeoutRange(t *testing.T) {
 	}
 	if result := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t"}`)); result != "ok" || got.Timeout != nil {
 		t.Fatalf("absent timeout: result = %q, got = %+v", result, got)
+	}
+}
+
+// TestWorkerArgsBackgroundParsesAndValidates checks the background flag reaches the callback and
+// that ValidateWorkerArgs refuses an empty task or an out-of-range timeout before any launch.
+func TestWorkerArgsBackgroundParsesAndValidates(t *testing.T) {
+	var got WorkerArgs
+	tool := NewWorkerTool(func(_ context.Context, args WorkerArgs) string {
+		got = args
+		return "ok"
+	})
+	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","background":true}`)); out != "ok" {
+		t.Fatalf("Execute() = %q, want ok", out)
+	}
+	if !got.Background {
+		t.Fatal("callback got Background=false, want true")
+	}
+	if msg := ValidateWorkerArgs(WorkerArgs{Task: " "}); msg != "error: task is required" {
+		t.Fatalf("ValidateWorkerArgs(empty task) = %q", msg)
+	}
+	timeout := 4
+	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t", Timeout: &timeout}); msg == "" {
+		t.Fatal("ValidateWorkerArgs(timeout 4) = valid, want error")
+	}
+	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t"}); msg != "" {
+		t.Fatalf("ValidateWorkerArgs(valid) = %q, want empty", msg)
 	}
 }

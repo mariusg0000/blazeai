@@ -543,8 +543,9 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 				}
 				continue
 			}
-			// Workers run sequentially; batching them delays the parent's reaction to each result.
-			if tc.Name == "worker" {
+			background := isBackgroundCall(tc.Name, tc.Arguments)
+			// Foreground workers run sequentially; batching them delays the parent's reaction to each result.
+			if tc.Name == "worker" && !background {
 				if workerSeen {
 					result := "error: one worker per response; launch it after this worker's result"
 					a.Handler.OnToolResult(tc.Name, result)
@@ -666,8 +667,8 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 
 			var content interface{}
 			var result string
-			if isBackgroundShell(tc.Name, tc.Arguments) {
-				result = a.startBackgroundShell(toolCtx, tool, tc.Arguments, secret)
+			if background {
+				result = a.startBackgroundCall(toolCtx, tc.Name, tool, tc.Arguments, secret)
 				content = result
 			} else {
 				content, result = executeTool(tool, toolCtx, tc.Arguments)

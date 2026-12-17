@@ -3,10 +3,12 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -433,4 +436,206 @@ func waitPID(t *testing.T, path string) int {
 	}
 	t.Fatal("pid file not written")
 	return 0
+}
+
+// workerRouter answers child requests (identified by their task marker) itself, optionally after release,
+// and sends parent requests to the recorder with the scripted steps.
+func workerRouter(rec *llmRecorder, release <-chan struct{}, steps ...func(http.ResponseWriter)) http.HandlerFunc {
+	parent := rec.handler(scripted(steps...))
+	return func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte("[CHILD TASK]")) || bytes.Contains(body, []byte("[RESUME TASK]")) {
+			// Only resumed children block: tests use them for jobs that must stay running.
+			if release != nil && bytes.Contains(body, []byte("[RESUME TASK]")) {
+				select {
+				case <-release:
+				case <-req.Context().Done():
+					return
+				}
+			}
+			writeSSEToolCall(w, "d", "worker_done", `{"status":"done","outcome":"research finished","answer":"child answer"}`)
+			return
+		}
+		parent(w, req)
+	}
+}
+
+// workerStep answers with one worker tool call.
+func workerStep(purpose, task, sessionID string, background bool) func(http.ResponseWriter) {
+	args, _ := json.Marshal(map[string]any{"purpose": purpose, "task": task, "session_id": sessionID, "background": background})
+	return func(w http.ResponseWriter) { writeSSEToolCall(w, "c", "worker", string(args)) }
+}
+
+// workerSessionFolder waits for a worker session folder to appear under the main session and returns its path.
+func workerSessionFolder(t *testing.T, agent *Agent) string {
+	t.Helper()
+	root := filepath.Join(agent.Session.Folder, "workers")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if entries, err := os.ReadDir(root); err == nil && len(entries) > 0 {
+			return filepath.Join(root, entries[0].Name())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no worker session folder created")
+	return ""
+}
+
+// newWorkerJobAgent builds a console agent whose worker children use the test prompts.
+func newWorkerJobAgent(t *testing.T, rec *llmRecorder, release <-chan struct{}, steps ...func(http.ResponseWriter)) *Agent {
+	t.Helper()
+	agent, _, server := setupAgentTransport(t, "console", workerRouter(rec, release, steps...))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { agent.StopJobs() })
+	fsys := workerPromptsFS()
+	topLevel, err := filepath.Glob(filepath.Join("..", "..", "prompts", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range topLevel {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fsys[filepath.Base(file)] = &fstest.MapFile{Data: data}
+	}
+	agent.Builder.PromptsFS = fsys
+	return agent
+}
+
+// TestBackgroundWorkerDeliversNotification checks a background worker result arrives as a worker notice.
+func TestBackgroundWorkerDeliversNotification(t *testing.T) {
+	rec := &llmRecorder{}
+	agent := newWorkerJobAgent(t, rec, nil,
+		workerStep("research", "look around", "", true),
+		shellStep("wait", "sleep 0.5", false),
+	)
+	if err := agent.RunTurn(context.Background(), "go"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	results := toolResultContents(agent)
+	if len(results) < 1 || results[0] != "job #1 started" {
+		t.Fatalf("tool results = %q, want first %q", results, "job #1 started")
+	}
+	notes := jobNotices(rec.userTexts(t, 3))
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "[job #1 worker done] research\nworker session id: ") {
+		t.Fatalf("notifications in request 3 = %q", notes)
+	}
+}
+
+// TestBackgroundWorkersTwoInOneResponseStart checks background workers are not limited to one per response.
+func TestBackgroundWorkersTwoInOneResponseStart(t *testing.T) {
+	rec := &llmRecorder{}
+	agent := newWorkerJobAgent(t, rec, nil, func(w http.ResponseWriter) {
+		args1, _ := json.Marshal(map[string]any{"purpose": "a", "task": "task a", "background": true})
+		args2, _ := json.Marshal(map[string]any{"purpose": "b", "task": "task b", "background": true})
+		writeSSEToolCalls(w, [][3]string{{"c1", "worker", string(args1)}, {"c2", "worker", string(args2)}})
+	})
+	if err := agent.RunTurn(context.Background(), "go"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	results := toolResultContents(agent)
+	if len(results) < 2 || results[0] != "job #1 started" || results[1] != "job #2 started" {
+		t.Fatalf("tool results = %q, want both background workers started", results)
+	}
+}
+
+// TestForegroundWorkersStillOnePerResponse checks the one-worker rule still applies to foreground workers.
+func TestForegroundWorkersStillOnePerResponse(t *testing.T) {
+	rec := &llmRecorder{}
+	agent := newWorkerJobAgent(t, rec, nil, func(w http.ResponseWriter) {
+		args1, _ := json.Marshal(map[string]any{"purpose": "a", "task": "task a"})
+		args2, _ := json.Marshal(map[string]any{"purpose": "b", "task": "task b", "background": false})
+		writeSSEToolCalls(w, [][3]string{{"c1", "worker", string(args1)}, {"c2", "worker", string(args2)}})
+	})
+	if err := agent.RunTurn(context.Background(), "go"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	results := toolResultContents(agent)
+	if len(results) < 2 || !strings.HasPrefix(results[1], "error: one worker per response") {
+		t.Fatalf("tool results = %q, want second foreground worker refused", results)
+	}
+}
+
+// resumeBackgroundStep answers with a background resume of the worker session created by the first call.
+func resumeBackgroundStep(t *testing.T, agent func() *Agent, background bool) func(http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		id := filepath.Base(workerSessionFolder(t, agent()))
+		writeSSEToolCall(w, "c2", "worker", fmt.Sprintf(`{"purpose":"again","task":"more","session_id":%q,"background":%t}`, id, background))
+	}
+}
+
+// TestBackgroundWorkerResumeWhileRunningRefused checks a foreground resume of a running background worker is refused.
+func TestBackgroundWorkerResumeWhileRunningRefused(t *testing.T) {
+	rec := &llmRecorder{}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var agent *Agent
+	agent = newWorkerJobAgent(t, rec, release,
+		workerStep("first", "look around", "", false),
+		resumeBackgroundStep(t, func() *Agent { return agent }, true),
+		resumeBackgroundStep(t, func() *Agent { return agent }, false),
+	)
+	if err := agent.RunTurn(context.Background(), "go"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	results := toolResultContents(agent)
+	if len(results) < 3 || results[1] != "job #1 started" {
+		t.Fatalf("tool results = %q, want background resume started", results)
+	}
+	id := filepath.Base(workerSessionFolder(t, agent))
+	want := "error: worker " + id + " is running as job #1; wait for its result or kill it"
+	if results[2] != want {
+		t.Fatalf("foreground resume result = %q, want %q", results[2], want)
+	}
+}
+
+// TestBackgroundWorkerKillSendsNoNotice checks a killed background worker ends and queues nothing.
+func TestBackgroundWorkerKillSendsNoNotice(t *testing.T) {
+	rec := &llmRecorder{}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var agent *Agent
+	agent = newWorkerJobAgent(t, rec, release,
+		workerStep("first", "look around", "", false),
+		resumeBackgroundStep(t, func() *Agent { return agent }, true),
+		textStep("done"),
+	)
+	if err := agent.RunTurn(context.Background(), "go"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	if err := agent.KillJob(1, false); err != nil {
+		t.Fatalf("KillJob() error: %v", err)
+	}
+	if agent.WakePending() || len(agent.Jobs()) != 0 {
+		t.Fatalf("after kill: wake=%v jobs=%d, want none", agent.WakePending(), len(agent.Jobs()))
+	}
+	if n := agent.StopJobs(); n != 0 {
+		t.Fatalf("StopJobs() = %d, want 0", n)
+	}
+}
+
+// TestJobActivityFollowsChildTextAndTools checks the worker activity text: latest streamed text, or the latest tool display.
+func TestJobActivityFollowsChildTextAndTools(t *testing.T) {
+	reg := &jobRegistry{}
+	j := &job{id: 1, kind: "worker", purpose: "research", activity: "research"}
+	emit, onText := jobActivityFeed(reg, j)
+
+	onText("Reading   the\nfiles")
+	if j.activity != "Reading the files" {
+		t.Fatalf("activity after text = %q", j.activity)
+	}
+	emit(AgentActivity{Kind: "tool_call", Text: "Read internal/runtime/jobs.go"})
+	if j.activity != "Read internal/runtime/jobs.go" {
+		t.Fatalf("activity after tool = %q", j.activity)
+	}
+	onText("Found it")
+	if j.activity != "Found it" {
+		t.Fatalf("activity after later text = %q", j.activity)
+	}
+	emit(AgentActivity{Kind: "started", Text: "ignored"})
+	if j.activity != "Found it" {
+		t.Fatalf("lifecycle event changed activity to %q", j.activity)
+	}
 }

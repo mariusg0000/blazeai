@@ -1,5 +1,5 @@
-// jobs.go — background job registry for main-agent shell calls.
-// Purpose: runs background shell jobs detached from the turn and queues their results as notifications.
+// jobs.go — background job registry for main-agent shell and worker calls.
+// Purpose: runs background jobs detached from the turn and queues their results as notifications.
 // Layer: runtime orchestration. Dependencies: internal/tools, internal/session.
 package runtime
 
@@ -25,10 +25,10 @@ const maxBackgroundJobs = 4
 
 // JobInfo describes one job for transports.
 //
-// PARAMS: ID — job number n; Kind — job kind (shell); Purpose — the call's purpose;
+// PARAMS: ID — job number n; Kind — job kind (shell or worker); Purpose — the call's purpose;
 //
-//	Activity — current activity text for display (the purpose for shell); Started — launch time;
-//	Done — the job finished and its notification is not yet delivered.
+//	Activity — current activity text for display (the purpose until a worker reports activity);
+//	Started — launch time; Done — the job finished and its notification is not yet delivered.
 type JobInfo struct {
 	ID       int
 	Kind     string
@@ -41,17 +41,20 @@ type JobInfo struct {
 // job is one background job record.
 //
 // HOW:  killed is set before cancellation, so a killed job queues no completion notice.
+// sessionID is the worker session a resume names; empty for shell jobs and new workers.
 type job struct {
-	id       int
-	kind     string
-	purpose  string
-	args     json.RawMessage
-	started  time.Time
-	cancel   context.CancelFunc
-	done     chan struct{}
-	result   string
-	finished bool
-	killed   bool
+	id        int
+	kind      string
+	purpose   string
+	args      json.RawMessage
+	started   time.Time
+	cancel    context.CancelFunc
+	done      chan struct{}
+	activity  string
+	sessionID string
+	result    string
+	finished  bool
+	killed    bool
 }
 
 // jobNotice is a queued notification waiting for delivery on the turn goroutine.
@@ -109,6 +112,26 @@ func (r *jobRegistry) runningLocked() int {
 	return count
 }
 
+// runningWorkerLocked returns the running worker job that resumes sessionID, if any. Caller holds mu.
+func (r *jobRegistry) runningWorkerLocked(sessionID string) (int, bool) {
+	if sessionID == "" {
+		return 0, false
+	}
+	for _, j := range r.jobs {
+		if j.kind == "worker" && j.sessionID == sessionID && !j.finished && !j.killed {
+			return j.id, true
+		}
+	}
+	return 0, false
+}
+
+// runningWorker reports the running background worker job that resumes sessionID, if any.
+func (r *jobRegistry) runningWorker(sessionID string) (int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.runningWorkerLocked(sessionID)
+}
+
 // notRunningLocked builds the error for a kill of a job that is not running. Caller holds mu.
 func (r *jobRegistry) notRunningLocked(id int) string {
 	running := []string{}
@@ -129,87 +152,158 @@ func (r *jobRegistry) setSuspended(v bool) {
 	r.mu.Unlock()
 }
 
-// isBackgroundShell reports whether a tool call asks for a background shell job.
-// HOW: Arguments that fail to parse take the foreground path, which reports the parse error.
-func isBackgroundShell(name string, args json.RawMessage) bool {
-	if name != "shell" {
-		return false
-	}
-	parsed, err := tools.ParseToolCallArgs[tools.ShellArgs](args)
-	return err == nil && parsed.Background
+// setActivity replaces a job's activity text for display.
+func (r *jobRegistry) setActivity(j *job, text string) {
+	r.mu.Lock()
+	j.activity = text
+	r.mu.Unlock()
 }
 
-// startBackgroundShell launches a shell call as a background job and returns the tool result text.
+// finish records a job's result and queues its notice unless the job was killed.
 //
-// WHAT:  Refuses workers, daemon runs, and launches beyond the cap; otherwise starts the job.
+// HOW:  Runs on the job goroutine; done closes after the lock is released so KillJob and StopJobs can wait on it.
+func (r *jobRegistry) finish(j *job, result string) {
+	r.mu.Lock()
+	j.result = result
+	j.finished = true
+	if !j.killed {
+		r.notices = append(r.notices, jobNotice{id: j.id, kind: j.kind, purpose: j.purpose, args: j.args, result: result})
+	}
+	select {
+	case r.events <- struct{}{}:
+	default:
+	}
+	r.mu.Unlock()
+	close(j.done)
+}
+
+// isBackgroundCall reports whether a shell or worker call asks for a background job.
+// HOW: Arguments that fail to parse take the foreground path, which reports the parse error.
+func isBackgroundCall(name string, args json.RawMessage) bool {
+	switch name {
+	case "shell":
+		parsed, err := tools.ParseToolCallArgs[tools.ShellArgs](args)
+		return err == nil && parsed.Background
+	case "worker":
+		parsed, err := tools.ParseToolCallArgs[tools.WorkerArgs](args)
+		return err == nil && parsed.Background
+	}
+	return false
+}
+
+// startBackgroundCall launches a shell or worker call as a background job and returns the tool result text.
+//
+// WHAT:  Refuses workers, daemon runs, invalid worker calls, resumes of a running worker, and launches beyond the cap.
 // HOW:   The job context keeps the turn's values (sudo password, secret) but not its cancellation,
 //
-//	so a turn abort never stops a job.
+//	so a turn abort never stops a job. Worker parent state is captured here, on the turn goroutine.
 //
 // RETURNS: string — "job #n started" or the refusal error text.
-func (a *Agent) startBackgroundShell(ctx context.Context, tool tools.Tool, args json.RawMessage, secret string) string {
+func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools.Tool, args json.RawMessage, secret string) string {
 	if a.Builder.Worker {
 		return "error: background is not available in workers"
 	}
 	if a.Builder.TransportName == "daemon" {
 		return "error: background is not available in daemon runs"
 	}
-	parsed, err := tools.ParseToolCallArgs[tools.ShellArgs](args)
-	if err != nil {
-		return fmt.Sprintf("error: invalid arguments: %v", err)
+	var purpose, sessionID string
+	switch name {
+	case "shell":
+		parsed, err := tools.ParseToolCallArgs[tools.ShellArgs](args)
+		if err != nil {
+			return fmt.Sprintf("error: invalid arguments: %v", err)
+		}
+		purpose = parsed.Purpose
+	case "worker":
+		parsed, err := tools.ParseToolCallArgs[tools.WorkerArgs](args)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		if msg := tools.ValidateWorkerArgs(parsed); msg != "" {
+			return msg
+		}
+		purpose = parsed.Purpose
+		sessionID = strings.TrimSpace(parsed.SessionID)
 	}
 
-	a.jobs.mu.Lock()
-	a.jobs.initLocked()
-	if running := a.jobs.runningLocked(); running >= maxBackgroundJobs {
-		a.jobs.mu.Unlock()
+	reg := &a.jobs
+	reg.mu.Lock()
+	reg.initLocked()
+	if jobID, running := reg.runningWorkerLocked(sessionID); running {
+		reg.mu.Unlock()
+		return workerRunningError(sessionID, jobID)
+	}
+	if running := reg.runningLocked(); running >= maxBackgroundJobs {
+		reg.mu.Unlock()
 		return fmt.Sprintf("error: %d background jobs running (max %d); wait for a result or kill one", running, maxBackgroundJobs)
 	}
-	a.jobs.nextID++
+	reg.nextID++
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	j := &job{
-		id:      a.jobs.nextID,
-		kind:    "shell",
-		purpose: parsed.Purpose,
-		args:    args,
-		started: time.Now(),
-		cancel:  cancel,
-		done:    make(chan struct{}),
+		id:        reg.nextID,
+		kind:      name,
+		purpose:   purpose,
+		args:      args,
+		started:   time.Now(),
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		activity:  purpose,
+		sessionID: sessionID,
 	}
-	a.jobs.jobs[j.id] = j
-	a.jobs.mu.Unlock()
+	reg.jobs[j.id] = j
+	reg.mu.Unlock()
 
-	go a.runShellJob(jobCtx, j, tool, secret)
+	var run func() string
+	if name == "worker" {
+		emit, onText := jobActivityFeed(reg, j)
+		parent := a.childParent(emit, onText)
+		parsed, _ := tools.ParseToolCallArgs[tools.WorkerArgs](args)
+		run = func() string { return runWorkerTask(jobCtx, parent, parsed) }
+	} else {
+		run = func() string {
+			_, result := executeTool(tool, jobCtx, args)
+			if secret != "" {
+				_, result = redactSecret(result, result, secret)
+			}
+			return result
+		}
+	}
+	go func() {
+		result := run()
+		cancel()
+		reg.finish(j, result)
+	}()
 	return fmt.Sprintf("job #%d started", j.id)
 }
 
-// runShellJob executes the shell tool for one job and queues its completion notice.
+// jobActivityFeed returns child callbacks that update only the job's Activity text.
 //
-// HOW:  Secret values are redacted before the result is stored; a killed job queues nothing.
-func (a *Agent) runShellJob(ctx context.Context, j *job, tool tools.Tool, secret string) {
-	_, result := executeTool(tool, ctx, j.args)
-	if secret != "" {
-		_, result = redactSecret(result, result, secret)
+// WHAT:  Tool display replaces the activity; streamed text replaces it with its collapsed latest part.
+// HOW:   Both callbacks run on the job goroutine; streamed keeps a bounded tail and resets at each tool call.
+func jobActivityFeed(reg *jobRegistry, j *job) (func(AgentActivity), func(string)) {
+	streamed := ""
+	emit := func(activity AgentActivity) {
+		if activity.Kind != "tool_call" || strings.TrimSpace(activity.Text) == "" {
+			return
+		}
+		streamed = ""
+		reg.setActivity(j, activity.Text)
 	}
-	j.cancel()
-
-	a.jobs.mu.Lock()
-	j.result = result
-	j.finished = true
-	if !j.killed {
-		a.jobs.notices = append(a.jobs.notices, jobNotice{id: j.id, kind: j.kind, purpose: j.purpose, args: j.args, result: result})
+	onText := func(delta string) {
+		streamed += delta
+		if len(streamed) > 1000 {
+			streamed = strings.ToValidUTF8(streamed[len(streamed)-1000:], "")
+		}
+		if collapsed := strings.Join(strings.Fields(streamed), " "); collapsed != "" {
+			reg.setActivity(j, collapsed)
+		}
 	}
-	select {
-	case a.jobs.events <- struct{}{}:
-	default:
-	}
-	a.jobs.mu.Unlock()
-	close(j.done)
+	return emit, onText
 }
 
 // deliverJobNotices appends all queued notices as one user message on the turn goroutine.
 //
-// WHAT:  Joins notices with a blank line; each shell result is bounded like a foreground result.
+// WHAT:  Joins notices with a blank line; each result is bounded like a foreground result of its tool.
 // HOW:   Records of delivered jobs are removed; OnSystem reports each delivered job.
 // RETURNS: error if bounding or persisting fails.
 func (a *Agent) deliverJobNotices() error {
@@ -230,7 +324,7 @@ func (a *Agent) deliverJobNotices() error {
 			entries = append(entries, fmt.Sprintf("%s%d %s killed by user] %s", JobNotificationPrefix, n.id, n.kind, n.purpose))
 			continue
 		}
-		bounded, _, err := a.boundToolOutput("shell", n.args, n.result, n.result)
+		bounded, _, err := a.boundToolOutput(n.kind, n.args, n.result, n.result)
 		if err != nil {
 			return err
 		}
@@ -260,7 +354,7 @@ func (a *Agent) Jobs() []JobInfo {
 	a.jobs.initLocked()
 	out := make([]JobInfo, 0, len(a.jobs.jobs))
 	for _, j := range a.jobs.sortedLocked() {
-		out = append(out, JobInfo{ID: j.id, Kind: j.kind, Purpose: j.purpose, Activity: j.purpose, Started: j.started, Done: j.finished})
+		out = append(out, JobInfo{ID: j.id, Kind: j.kind, Purpose: j.purpose, Activity: j.activity, Started: j.started, Done: j.finished})
 	}
 	return out
 }

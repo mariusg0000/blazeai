@@ -12,10 +12,11 @@ import (
 
 // WorkerArgs is the single worker launch/resume payload.
 type WorkerArgs struct {
-	Purpose   string `json:"purpose"`
-	Task      string `json:"task,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
-	Timeout   *int   `json:"timeout,omitempty"` // minutes; nil = runtime default
+	Purpose    string `json:"purpose"`
+	Task       string `json:"task,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
+	Timeout    *int   `json:"timeout,omitempty"` // minutes; nil = runtime default
+	Background bool   `json:"background,omitempty"`
 }
 
 // WorkerTool launches worker children through a runtime-owned callback.
@@ -33,7 +34,7 @@ func (t *WorkerTool) Name() string { return "worker" }
 
 // Parameters returns the JSON schema accepted by the tool.
 func (t *WorkerTool) Parameters() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"}}}`)
+	return json.RawMessage(`{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"}}}`)
 }
 
 // Execute validates arguments and delegates execution to runtime.
@@ -42,16 +43,26 @@ func (t *WorkerTool) Execute(ctx context.Context, raw json.RawMessage) string {
 	if err != nil {
 		return "error: " + err.Error()
 	}
-	if strings.TrimSpace(args.Task) == "" {
-		return "error: task is required"
+	if msg := ValidateWorkerArgs(args); msg != "" {
+		return msg
 	}
 	if t.callback == nil {
 		return "error: worker orchestration is not configured"
 	}
+	return t.callback(ctx, args)
+}
+
+// ValidateWorkerArgs returns the error text for invalid worker arguments, or "" when they are valid.
+// WHAT: Requires a non-empty task and a timeout between 5 and 120 minutes when given.
+// HOW: Shared by foreground and background launches so both refuse before anything starts.
+func ValidateWorkerArgs(args WorkerArgs) string {
+	if strings.TrimSpace(args.Task) == "" {
+		return "error: task is required"
+	}
 	if args.Timeout != nil && (*args.Timeout < 5 || *args.Timeout > 120) {
 		return "error: timeout must be between 5 and 120 minutes; the worker was not started"
 	}
-	return t.callback(ctx, args)
+	return ""
 }
 
 // FormatArgs returns the explicit purpose, with a bounded task fallback for malformed legacy calls.

@@ -1285,3 +1285,36 @@ func TestChildTimeout(t *testing.T) {
 		t.Fatalf("childTimeout(45) = %s, want 45m", got)
 	}
 }
+
+// TestWorkerReportNumbersDistinctUnderConcurrency checks concurrent done reports get distinct NNN prefixes.
+func TestWorkerReportNumbersDistinctUnderConcurrency(t *testing.T) {
+	dir := t.TempDir()
+	const count = 8
+	var wg sync.WaitGroup
+	bodies := make(chan string, count)
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body, err := workerReportBody(dir, "", tools.WorkerDoneArgs{Status: "done", Outcome: "same outcome", Answer: "answer"})
+			if err != nil {
+				t.Errorf("workerReportBody() error: %v", err)
+				return
+			}
+			bodies <- body
+		}()
+	}
+	wg.Wait()
+	close(bodies)
+	seen := map[string]bool{}
+	for body := range bodies {
+		for _, line := range strings.Split(body, "\n") {
+			if path, ok := strings.CutPrefix(line, "report: "); ok {
+				seen[filepath.Base(path)[:3]] = true
+			}
+		}
+	}
+	if len(seen) != count {
+		t.Fatalf("distinct report numbers = %d, want %d: %v", len(seen), count, seen)
+	}
+}

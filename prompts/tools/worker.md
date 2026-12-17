@@ -13,3 +13,6 @@ Session id from a previous result: resumes that worker with its history. The tas
 
 ## timeout (integer, optional)
 Default 20 minutes; set it between 5 and 120 minutes.
+
+## background (boolean, optional)
+true: run as background job #n; returns at once, the result arrives later as a message.

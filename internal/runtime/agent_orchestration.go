@@ -8,18 +8,25 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mariusg0000/blazeai/internal/atomicfile"
+	"github.com/mariusg0000/blazeai/internal/config"
+	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/tools"
 )
 
 const defaultChildOverallTimeout = 20 * time.Minute
+
+// workerReportMu serializes memory report numbering and writes across concurrent worker children.
+var workerReportMu sync.Mutex
 
 // childHandler suppresses child transcript text but forwards scoped tool activity immediately.
 // WHAT:  Bridges child runtime handler events to the parent's agent-activity emitter.
@@ -29,10 +36,16 @@ const defaultChildOverallTimeout = 20 * time.Minute
 type childHandler struct {
 	agentID          string
 	emit             func(AgentActivity)
+	onText           func(string)
 	lastPromptTokens int
 }
 
-func (h childHandler) OnContent(string) {}
+// OnContent forwards streamed child text only for background jobs (onText set).
+func (h childHandler) OnContent(delta string) {
+	if h.onText != nil {
+		h.onText(delta)
+	}
+}
 func (h childHandler) OnToolCall(name, args string) {
 	h.emit(AgentActivity{Agent: h.agentID, Kind: "tool_call", Tool: name, Status: "running", Text: args})
 }
@@ -68,15 +81,74 @@ func childTimeout(minutes *int) time.Duration {
 	return time.Duration(*minutes) * time.Minute
 }
 
-// runWorker executes one worker task.
-// WHAT: Runs a single worker child and persists its session for resume.
-// HOW: Delegates to runOneChild with the task and optional session id.
+// childParent is the parent state one worker child run reads.
+// WHAT: Captured on the turn goroutine when a child starts, so a background job never reads mutable Agent fields.
+// HOW: emit receives child lifecycle and tool activity; onText receives streamed child text (nil for foreground).
+type childParent struct {
+	sessionFolder  string
+	cfg            *config.Config
+	model          string
+	os             platform.OS
+	promptsFS      fs.FS
+	skillsFS       fs.FS
+	workDir        string
+	transport      string
+	maxContext     int
+	workerMaxTurns int
+	emit           func(AgentActivity)
+	onText         func(string)
+}
+
+// childParent snapshots the parent state a worker child needs. Call on the turn goroutine only.
+func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) childParent {
+	model := ""
+	if a.Config != nil {
+		model = strings.TrimSpace(a.Config.Roles.Worker)
+	}
+	if model == "" {
+		model = a.ModelID
+	}
+	return childParent{
+		sessionFolder:  a.Session.Folder,
+		cfg:            a.Config,
+		model:          model,
+		os:             a.OS,
+		promptsFS:      a.Builder.PromptsFS,
+		skillsFS:       a.Builder.BuiltinSkillsFS,
+		workDir:        a.WorkDir,
+		transport:      a.Builder.TransportName,
+		maxContext:     a.MaxContextTokens(),
+		workerMaxTurns: a.Config.WorkerMaxTurns,
+		emit:           emit,
+		onText:         onText,
+	}
+}
+
+// runWorker executes one foreground worker task.
+// WHAT: Runs a single worker child and persists its session for resume; refuses a resume of a running background worker.
+// HOW: Delegates to runWorkerTask with the parent state captured on this turn goroutine.
 func (a *Agent) runWorker(ctx context.Context, args tools.WorkerArgs) string {
-	result, err := a.runOneChild(ctx, args.Task, args.Purpose, args.SessionID, childTimeout(args.Timeout))
+	if id := strings.TrimSpace(args.SessionID); id != "" {
+		if jobID, running := a.jobs.runningWorker(id); running {
+			return workerRunningError(id, jobID)
+		}
+	}
+	return runWorkerTask(ctx, a.childParent(a.emitAgentActivity, nil), args)
+}
+
+// runWorkerTask runs one worker child and returns its result text, or "error: ..." on failure.
+// WHAT: Shared by foreground and background worker calls.
+func runWorkerTask(ctx context.Context, parent childParent, args tools.WorkerArgs) string {
+	result, err := runChild(ctx, parent, args.Task, args.Purpose, args.SessionID, childTimeout(args.Timeout))
 	if err != nil {
 		return "error: " + err.Error()
 	}
 	return result
+}
+
+// workerRunningError is the refusal for a resume of a worker that a background job is still running.
+func workerRunningError(sessionID string, jobID int) string {
+	return fmt.Sprintf("error: worker %s is running as job #%d; wait for its result or kill it", sessionID, jobID)
 }
 
 // emitAgentActivity forwards transient child activity to transports that support it.
@@ -86,12 +158,19 @@ func (a *Agent) emitAgentActivity(activity AgentActivity) {
 	}
 }
 
-// runOneChild creates, runs, and removes one ephemeral worker child session.
+// runOneChild creates, runs, and removes one ephemeral worker child session on the foreground path.
+// WHAT: Snapshots the parent state, then runs runChild with foreground activity forwarding.
+func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose string, sessionID string, overallTimeout time.Duration) (string, error) {
+	return runChild(parentCtx, a.childParent(a.emitAgentActivity, nil), task, purpose, sessionID, overallTimeout)
+}
+
+// runChild creates, runs, and removes one ephemeral worker child session.
 // WHAT: Executes one worker child bounded only by the call's overall timeout (default 20 minutes) and parent cancellation.
 // HOW: The overall timeout never resets and no inactivity limit applies, so a slow LLM response is not cut short.
 // A failure reports the session ID and, when the session folder has summary.md or notes.md, their saved paths.
 // A worker_done completion returns its report via workerReportBody; without it, the last assistant message is used.
-func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose string, sessionID string, overallTimeout time.Duration) (result string, err error) {
+// Reads only the parent snapshot, never the Agent, so it may run on a background job goroutine.
+func runChild(parentCtx context.Context, parent childParent, task string, purpose string, sessionID string, overallTimeout time.Duration) (result string, err error) {
 	childID := strings.TrimSpace(sessionID)
 	childFolder := ""
 	// Decorate failures before they reach the parent so resume always uses the exact session ID.
@@ -107,7 +186,7 @@ func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose stri
 	if strings.TrimSpace(task) == "" {
 		return "", fmt.Errorf("worker task is empty")
 	}
-	childFolder, childSession, resolvedID, resumed, err := openWorkerSession(a.Session.Folder, sessionID)
+	childFolder, childSession, resolvedID, resumed, err := openWorkerSession(parent.sessionFolder, sessionID)
 	if resolvedID != "" {
 		childID = resolvedID
 	}
@@ -119,14 +198,7 @@ func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose stri
 	}
 	displayID := fmt.Sprintf("[worker_%s]", childID)
 
-	model := ""
-	if a.Config != nil {
-		model = strings.TrimSpace(a.Config.Roles.Worker)
-	}
-	if model == "" {
-		model = a.ModelID
-	}
-	a.emitAgentActivity(AgentActivity{Agent: displayID, Kind: "started", Status: "running", Text: strings.TrimSpace(purpose)})
+	parent.emit(AgentActivity{Agent: displayID, Kind: "started", Status: "running", Text: strings.TrimSpace(purpose)})
 	completionStatus := "completed"
 	defer func() {
 		if err != nil {
@@ -136,17 +208,17 @@ func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose stri
 			} else if strings.Contains(err.Error(), "cancelled") {
 				kind = "cancelled"
 			}
-			a.emitAgentActivity(AgentActivity{Agent: displayID, Kind: kind, Status: "error", Text: err.Error()})
+			parent.emit(AgentActivity{Agent: displayID, Kind: kind, Status: "error", Text: err.Error()})
 			return
 		}
-		a.emitAgentActivity(AgentActivity{Agent: displayID, Kind: "completed", Status: "ok", Text: completionStatus})
+		parent.emit(AgentActivity{Agent: displayID, Kind: "completed", Status: "ok", Text: completionStatus})
 	}()
 
-	child, err := newChildAgent(a.Config, childSession, a.OS, a.Builder.PromptsFS, a.Builder.BuiltinSkillsFS, a.WorkDir, &childHandler{agentID: displayID, emit: a.emitAgentActivity}, a.Builder.TransportName, model, a.MaxContextTokens())
+	child, err := newChildAgent(parent.cfg, childSession, parent.os, parent.promptsFS, parent.skillsFS, parent.workDir, &childHandler{agentID: displayID, emit: parent.emit, onText: parent.onText}, parent.transport, parent.model, parent.maxContext)
 	if err != nil {
 		return "", fmt.Errorf("cannot initialize worker child %q: %w", displayID, err)
 	}
-	child.TurnBudget = a.Config.WorkerMaxTurns
+	child.TurnBudget = parent.workerMaxTurns
 	child.Builder.Worker = true
 	if child.Compactor != nil {
 		child.Compactor.Worker = true
@@ -209,7 +281,7 @@ func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose stri
 		completionStatus = "completed-with-warning"
 		return formatChildResult(childID, warning, completion), nil
 	}
-	body, err := workerReportBody(a.Session.Folder, childFolder, done)
+	body, err := workerReportBody(parent.sessionFolder, childFolder, done)
 	if err != nil {
 		return "", err
 	}
@@ -226,6 +298,9 @@ func workerReportBody(mainFolder, childFolder string, done tools.WorkerDoneArgs)
 	if done.Status == "followup" {
 		return "status: followup\n" + notesLine(childFolder) + "\n" + done.Answer, nil
 	}
+	// Background workers may finish concurrently; the lock keeps NNN numbers distinct.
+	workerReportMu.Lock()
+	defer workerReportMu.Unlock()
 	dir := filepath.Join(mainFolder, "memory")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("cannot create worker memory directory: %w", err)
