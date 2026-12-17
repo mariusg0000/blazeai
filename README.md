@@ -15,7 +15,11 @@ with a 10–40k window do work other agents need 200k for.
 In a real test, BlazeAI produced a **decent code audit of a large project while
 running with a context threshold of only 15k tokens**. Not by truncating, but by
 design: planning, delegation, disk-backed reports, and a compaction mechanism
-that turns the session summary into a self-maintained task list.
+that turns the session summary into a self-maintained task list. In a
+[head-to-head audit benchmark](#benchmark-code-audit) against opencode with the
+same model, BlazeAI at the same 300k context reported **92 findings against 59,
+15 critical or high against 11, with 2.5× fewer tokens**; at 48k it finished a
+full audit in **3m40s with 10× fewer tokens**.
 
 ```bash
 blazeai
