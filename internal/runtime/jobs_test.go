@@ -127,8 +127,8 @@ func TestBackgroundShellDeliveredInSameTurn(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) < 1 || results[0] != "job #1 started" {
-		t.Fatalf("tool results = %q, want first %q", results, "job #1 started")
+	if len(results) < 1 || results[0] != "job #1 running; result arrives later as [job #1] message" {
+		t.Fatalf("tool results = %q, want first %q", results, "job #1 running; result arrives later as [job #1] message")
 	}
 	notes := jobNotices(rec.userTexts(t, 3))
 	if len(notes) != 1 || !strings.HasPrefix(notes[0], "[job #1 shell done] p\nexit_code: 0") || !strings.Contains(notes[0], "hi") {
@@ -232,12 +232,12 @@ func TestTurnCancelDoesNotStopJob(t *testing.T) {
 	}
 }
 
-// TestJobLimitRefusesFifthLaunch checks the cap refuses a fifth job without starting it.
-func TestJobLimitRefusesFifthLaunch(t *testing.T) {
+// TestJobLimitRefusesEleventhLaunch checks the cap refuses an eleventh job without starting it.
+func TestJobLimitRefusesEleventhLaunch(t *testing.T) {
 	calls := func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		parts := make([]string, 0, 5)
-		for i := 1; i <= 5; i++ {
+		parts := make([]string, 0, 11)
+		for i := 1; i <= 11; i++ {
 			args, _ := json.Marshal(fmt.Sprintf(`{"purpose":"p%d","command":"sleep 30","background":true}`, i))
 			parts = append(parts, fmt.Sprintf(`{"index":%d,"id":"c%d","function":{"name":"shell","arguments":%s}}`, i-1, i, args))
 		}
@@ -252,15 +252,15 @@ func TestJobLimitRefusesFifthLaunch(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) != 5 || results[3] != "job #4 started" {
+	if len(results) != 11 || results[9] != "job #10 running; result arrives later as [job #10] message" {
 		t.Fatalf("tool results = %q", results)
 	}
-	want := "error: 4 background jobs running (max 4); wait for a result or kill one"
-	if results[4] != want {
-		t.Fatalf("fifth result = %q, want %q", results[4], want)
+	want := "error: 10 background jobs running (max 10); wait for a result or kill one"
+	if results[10] != want {
+		t.Fatalf("eleventh result = %q, want %q", results[10], want)
 	}
-	if n := len(agent.Jobs()); n != 4 {
-		t.Fatalf("jobs = %d, want 4", n)
+	if n := len(agent.Jobs()); n != 10 {
+		t.Fatalf("jobs = %d, want 10", n)
 	}
 }
 
@@ -279,7 +279,7 @@ func TestBackgroundRefusedInWorkerAndAllowedInDaemon(t *testing.T) {
 	if err := daemon.RunTurn(context.Background(), "go"); err != nil {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
-	if got := toolResultContents(daemon); len(got) != 1 || got[0] != "job #1 started" {
+	if got := toolResultContents(daemon); len(got) != 1 || got[0] != "job #1 running; result arrives later as [job #1] message" {
 		t.Fatalf("daemon results = %q", got)
 	}
 	if daemon.Tools.Get("jobs") == nil {
@@ -549,8 +549,8 @@ func TestBackgroundWorkerDeliversNotification(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) < 1 || results[0] != "job #1 started" {
-		t.Fatalf("tool results = %q, want first %q", results, "job #1 started")
+	if len(results) < 1 || results[0] != "job #1 running; result arrives later as [job #1] message" {
+		t.Fatalf("tool results = %q, want first %q", results, "job #1 running; result arrives later as [job #1] message")
 	}
 	notes := jobNotices(rec.userTexts(t, 3))
 	if len(notes) != 1 || !strings.HasPrefix(notes[0], "[job #1 worker done] research\nworker session id: ") {
@@ -570,7 +570,7 @@ func TestBackgroundWorkersTwoInOneResponseStart(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) < 2 || results[0] != "job #1 started" || results[1] != "job #2 started" {
+	if len(results) < 2 || results[0] != "job #1 running; result arrives later as [job #1] message" || results[1] != "job #2 running; result arrives later as [job #2] message" {
 		t.Fatalf("tool results = %q, want both background workers started", results)
 	}
 }
@@ -615,7 +615,7 @@ func TestBackgroundWorkerResumeWhileRunningRefused(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) < 3 || results[1] != "job #1 started" {
+	if len(results) < 3 || results[1] != "job #1 running; result arrives later as [job #1] message" {
 		t.Fatalf("tool results = %q, want background resume started", results)
 	}
 	id := filepath.Base(workerSessionFolder(t, agent))

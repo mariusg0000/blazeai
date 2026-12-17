@@ -21,7 +21,7 @@ import (
 const JobNotificationPrefix = "[job #"
 
 // maxBackgroundJobs caps the jobs running at once; launches beyond it are refused.
-const maxBackgroundJobs = 4
+const maxBackgroundJobs = 10
 
 // JobInfo describes one job for transports.
 //
@@ -270,7 +270,7 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 		cancel()
 		reg.finish(j, result)
 	}()
-	return fmt.Sprintf("job #%d started", j.id)
+	return fmt.Sprintf("job #%d running; result arrives later as [job #%d] message", j.id, j.id)
 }
 
 // jobActivityFeed returns child callbacks that update only the job's Activity text.

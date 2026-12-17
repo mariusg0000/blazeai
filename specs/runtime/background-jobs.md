@@ -9,10 +9,10 @@ Main agent in console, Telegram, and daemon runs (wait and wake loop in [daemons
 ## Requirements
 
 ### [X] Background launch
-- `shell` and `worker` accept optional `background` (boolean). `true` registers a job and returns `job #<n> started` at once; ids count from 1 per process and are never reused.
+- `shell` and `worker` accept optional `background` (boolean). `true` registers a job and returns `job #<n> running; result arrives later as [job #<n>] message` at once; ids count from 1 per process and are never reused.
 - Timeouts and output limits are the foreground ones; the job's context keeps the turn's values (sudo password, secret) but not its cancellation, so ESC or `/stop` never stops a job.
 - Sudo approval and secret input are collected at launch as for foreground calls; a secret is redacted from a shell job result at completion.
-- At most 4 running jobs; a further launch returns `error: 4 background jobs running (max 4); wait for a result or kill one` and nothing starts.
+- At most 10 running jobs; a further launch returns `error: 10 background jobs running (max 10); wait for a result or kill one` and nothing starts.
 - Refusal, nothing starts: worker child `error: background is not available in workers`.
 - One foreground `worker` per response stays; background workers are exempt (several may start in one response within the cap).
 - A worker launch or resume whose `session_id` belongs to a running background worker returns `error: worker <id> is running as job #<n>; wait for its result or kill it`. A new worker's id is known only from its result, so only resumes can collide.
