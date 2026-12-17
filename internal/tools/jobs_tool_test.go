@@ -57,3 +57,38 @@ func TestJobsToolInvalidArgsAndFormat(t *testing.T) {
 		t.Fatalf("FormatArgs(kill) = %q, want kill #2 #5", got)
 	}
 }
+
+// TestJobsToolFormatArgsPurpose checks that a purpose replaces the kill summary in the tool line.
+func TestJobsToolFormatArgsPurpose(t *testing.T) {
+	tool := NewJobsTool(func() string { return "" }, func(int) error { return nil })
+	if got := tool.FormatArgs(json.RawMessage(`{"purpose":"check jobs"}`)); got != "check jobs" {
+		t.Fatalf("FormatArgs(purpose) = %q, want check jobs", got)
+	}
+	if got := tool.FormatArgs(json.RawMessage(`{"purpose":"check jobs","kill":[3]}`)); got != "check jobs" {
+		t.Fatalf("FormatArgs(purpose, kill) = %q, want check jobs", got)
+	}
+	if got := tool.FormatArgs(json.RawMessage(`{"kill":[1,2]}`)); got != "kill #1 #2" {
+		t.Fatalf("FormatArgs(kill only) = %q, want kill #1 #2", got)
+	}
+	if got := tool.FormatArgs(json.RawMessage(`{}`)); got != "" {
+		t.Fatalf("FormatArgs(empty) = %q, want empty", got)
+	}
+}
+
+// TestJobsToolSchemaRequiresPurpose checks that purpose and kill are both required.
+func TestJobsToolSchemaRequiresPurpose(t *testing.T) {
+	var schema struct {
+		Required   []string `json:"required"`
+		Properties map[string]json.RawMessage
+	}
+	tool := NewJobsTool(nil, nil)
+	if err := json.Unmarshal(tool.Parameters(), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if len(schema.Required) != 2 || schema.Required[0] != "purpose" || schema.Required[1] != "kill" {
+		t.Fatalf("required = %v, want [purpose kill]", schema.Required)
+	}
+	if _, ok := schema.Properties["kill"]; !ok {
+		t.Fatal("kill property missing")
+	}
+}

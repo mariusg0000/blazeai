@@ -12,9 +12,11 @@ import (
 
 // JobsArgs are the arguments for the jobs tool.
 //
-// PARAMS: Kill — job numbers to kill; empty or absent lists the jobs instead.
+// PARAMS: Purpose — why the call is needed, shown as the tool line; Kill — job numbers to kill,
+// empty or absent lists the jobs instead.
 type JobsArgs struct {
-	Kill []int `json:"kill"`
+	Purpose string `json:"purpose"`
+	Kill    []int  `json:"kill"`
 }
 
 // JobsTool lists background jobs and kills selected ones through runtime-owned callbacks.
@@ -43,20 +45,28 @@ func (j *JobsTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
+			"purpose": {"type": "string"},
 			"kill": {
 				"type": "array",
 				"items": {
 					"type": "integer"
 				}
 			}
-		}
+		},
+		"required": ["purpose", "kill"]
 	}`)
 }
 
-// FormatArgs shows the job numbers to kill, or nothing for a plain listing.
+// FormatArgs shows the purpose when given; otherwise the job numbers to kill, or nothing for a plain listing.
 func (j *JobsTool) FormatArgs(args json.RawMessage) string {
 	parsed, err := ParseToolCallArgs[JobsArgs](args)
-	if err != nil || len(parsed.Kill) == 0 {
+	if err != nil {
+		return ""
+	}
+	if strings.TrimSpace(parsed.Purpose) != "" {
+		return strings.TrimSpace(parsed.Purpose)
+	}
+	if len(parsed.Kill) == 0 {
 		return ""
 	}
 	refs := make([]string, 0, len(parsed.Kill))
