@@ -135,14 +135,14 @@ func copyToolDescriptions(t *testing.T, promptsDir string) {
 	}
 }
 
-// TestOnContent verifies content is written to output with [BLAZE] label on first chunk.
+// TestOnContent verifies content is written to output with ──── blaze label on first chunk.
 func TestOnContent(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnContent("hello ")
 	c.OnContent("world")
 	output := out.String()
-	if !strings.Contains(output, "[BLAZE]") {
-		t.Errorf("output missing [BLAZE] label: %q", output)
+	if !strings.Contains(stripANSICodes(output), "──── blaze") {
+		t.Errorf("output missing ──── blaze label: %q", output)
 	}
 	if !strings.Contains(output, "hello world") {
 		t.Errorf("output missing content: %q", output)
@@ -602,7 +602,7 @@ func TestSpinnerStopsBeforeContent(t *testing.T) {
 	c.lockOutput()
 	c.contentStarted = true
 	c.ensureLineBreakBeforeBlock()
-	fmt.Fprint(c.Out, c.color(colorOrange, c.bold("[BLAZE]")))
+	fmt.Fprint(c.Out, c.blazeLabel())
 	fmt.Fprintln(c.Out)
 	c.writeRenderedLine("hello", true)
 	c.unlockOutput()
@@ -611,7 +611,7 @@ func TestSpinnerStopsBeforeContent(t *testing.T) {
 	if c.statusPhase != "Working" {
 		t.Fatalf("status phase = %q, want Working", c.statusPhase)
 	}
-	if !strings.Contains(plain, "[BLAZE]\nhello") {
+	if !strings.Contains(plain, "──── blaze\nhello") {
 		t.Fatalf("output missing assistant content after spinner: %q", plain)
 	}
 }
@@ -695,8 +695,8 @@ func TestOnToolRoundTripAfterContent(t *testing.T) {
 	c.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "[BLAZE]\nhello") {
-		t.Errorf("content should show [BLAZE] label: %q", plain)
+	if !strings.Contains(plain, "──── blaze\nhello") {
+		t.Errorf("content should show ──── blaze label: %q", plain)
 	}
 	if !strings.Contains(plain, "💻 inspect package.json scripts … ✔️") {
 		t.Errorf("tool response formatting unexpected: %q", plain)
@@ -730,7 +730,7 @@ func TestToolGroupConsecutive(t *testing.T) {
 	}
 }
 
-// TestToolGroupInterruptedByContent verifies content between tools shows [BLAZE] on new line.
+// TestToolGroupInterruptedByContent verifies content between tools shows ──── blaze on new line.
 func TestToolGroupInterruptedByContent(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnUsage(11186, 0, 11186)
@@ -747,8 +747,11 @@ func TestToolGroupInterruptedByContent(t *testing.T) {
 	if strings.Count(plain, "CTX: 11k") != 2 {
 		t.Errorf("expected CTX after each tool, got %d: %q", strings.Count(plain, "CTX: 11k"), plain)
 	}
-	if !strings.Contains(plain, "[BLAZE]\ncontinuing") {
-		t.Errorf("content between tools should show [BLAZE] label: %q", plain)
+	if strings.Count(plain, "──── blaze") != 1 || !strings.HasPrefix(plain, "──── blaze\n") {
+		t.Errorf("expected one ──── blaze label at turn start: %q", plain)
+	}
+	if !strings.Contains(plain, "\n\ncontinuing\n") {
+		t.Errorf("resumed content should follow a blank line without a label: %q", plain)
 	}
 	if !strings.Contains(plain, "💻 list root … ✔️") {
 		t.Errorf("first tool call missing: %q", plain)
@@ -1332,23 +1335,26 @@ func TestDeleteBeforeCursorAcrossNewline(t *testing.T) {
 	}
 }
 
-// TestPromptLabel verifies the input prompt is a stable lightning marker.
-func TestPromptLabel(t *testing.T) {
+// TestUserLabel verifies the input header is the stable "──── user" label.
+func TestUserLabel(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
-	label := stripANSICodes(c.promptLabel())
-	if label != "⚡ " {
-		t.Errorf("promptLabel() = %q, want lightning marker", label)
+	label := stripANSICodes(c.userLabel())
+	if label != "──── user" {
+		t.Errorf("userLabel() = %q, want ──── user", label)
+	}
+	if !strings.Contains(c.userLabel(), colorUser) {
+		t.Errorf("userLabel() = %q, want colorUser styling", c.userLabel())
 	}
 	if strings.Contains(label, "default") || strings.Contains(label, c.Agent.ModelID) {
-		t.Errorf("promptLabel() = %q, must not contain session state", label)
+		t.Errorf("userLabel() = %q, must not contain session state", label)
 	}
 }
 
-// TestPromptLabelWithAgent verifies agent changes do not alter the input prompt.
-func TestPromptLabelWithAgent(t *testing.T) {
+// TestUserLabelWithAgent verifies agent changes do not alter the user label.
+func TestUserLabelWithAgent(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
-	if got := stripANSICodes(c.promptLabel()); got != "⚡ " {
-		t.Errorf("promptLabel() = %q, want stable lightning marker", got)
+	if got := stripANSICodes(c.userLabel()); got != "──── user" {
+		t.Errorf("userLabel() = %q, want ──── user", got)
 	}
 }
 

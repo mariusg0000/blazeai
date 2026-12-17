@@ -51,6 +51,10 @@ const (
 	colorBrightBlue  = "\033[1;34m" // bold blue (same as colorBlue, for borders)
 	colorCtx         = "\033[1;96m"
 	colorCyan        = "\033[1;36m" // bold cyan (session summary block)
+	colorUser        = "\033[1;92m" // bold bright green (user speaker name)
+	colorUserLine    = "\033[92m"   // bright green (user speaker rule)
+	colorUserText    = "\033[32m"   // plain green (submitted user text)
+	colorBlazeLine   = "\033[33m"   // yellow (blaze speaker rule)
 )
 
 // slashCmd holds a slash command and its description for the startup splash.
@@ -97,6 +101,7 @@ type Console struct {
 	outMu sync.Mutex
 
 	contentStarted           bool
+	blazeLabelShown          bool
 	assistantContentRendered bool
 	contentBuffer            string
 	inCodeBlock              bool
@@ -892,12 +897,14 @@ func (c *Console) replaySession() {
 			}
 			c.closeOutputLine()
 			c.contentStarted = false
+			c.blazeLabelShown = false
 			c.toolsStarted = false
 			if text == runtime.UserAbortMessage {
 				c.OnSystem("aborted by user")
 				continue
 			}
-			fmt.Fprintln(c.Out, c.promptLabel()+text)
+			fmt.Fprintln(c.Out, c.userLabel())
+			fmt.Fprintln(c.Out, c.userText(text))
 			fmt.Fprintln(c.Out)
 		case "assistant":
 			if text, _ := m.Content.(string); text != "" {
@@ -1187,8 +1194,12 @@ func (c *Console) renderContent(delta string) {
 		}
 		c.contentStarted = true
 		c.ensureLineBreakBeforeBlock()
-		fmt.Fprint(c.Out, c.color(colorOrange, c.bold("[BLAZE]")))
-		fmt.Fprintln(c.Out)
+		// The label marks the assistant's turn once; it is not repeated after tool groups.
+		if !c.blazeLabelShown {
+			c.blazeLabelShown = true
+			fmt.Fprint(c.Out, c.blazeLabel())
+			fmt.Fprintln(c.Out)
+		}
 	}
 	c.contentBuffer += delta
 	for {
@@ -1226,6 +1237,12 @@ func (c *Console) OnToolCall(name string, args string) {
 // The caller holds the output lock.
 func (c *Console) renderToolCall(name string, args string) {
 	c.ensureLineBreakBeforeBlock()
+	// A turn whose first assistant output is a tool call still opens with the label.
+	if !c.blazeLabelShown {
+		c.blazeLabelShown = true
+		fmt.Fprint(c.Out, c.blazeLabel())
+		fmt.Fprintln(c.Out)
+	}
 	c.toolsStarted = true
 
 	// Insert blank line before the first tool in a group after content,
@@ -1710,16 +1727,27 @@ func splitTableRow(line string) []string {
 	return cells
 }
 
-// promptLabel returns the compact input marker used by the LineEditor prompt.
+// userLabel returns the "──── user" speaker label that heads each user input.
 //
-// WHAT:  Marks the beginning of the user input area.
-// WHY:   The lightning glyph reinforces Blaze's fast interaction identity while
+// WHAT:  Marks user input in the live editor header and in session replay.
+// WHY:   Single source for the label style so editor and replay stay identical.
+// HOW:   Plain colored rule plus bold colored name; rules align at column 0.
+func (c *Console) userLabel() string {
+	return c.color(colorUserLine, "──── ") + c.color(colorUser, "user")
+}
+
+// blazeLabel returns the "──── blaze" speaker label that opens each assistant turn.
+// WHAT:  Same layout as userLabel, in the Blaze orange.
+func (c *Console) blazeLabel() string {
+	return c.color(colorBlazeLine, "──── ") + c.color(colorOrange, "blaze")
+}
+
+// userText returns submitted user text in plain green.
 //
-//	session state remains in the persistent footer.
-//
-// RETURNS: string — the colored lightning prompt marker.
-func (c *Console) promptLabel() string {
-	return c.color(colorOrange, "⚡ ")
+// WHAT:  Styles user input in scrollback and in session replay.
+// WHY:   Single source so the submitted editor rows and replayed messages match.
+func (c *Console) userText(text string) string {
+	return c.color(colorUserText, text)
 }
 
 // Run starts the REPL loop. Reads input, handles slash commands, and runs agent turns.
@@ -1744,7 +1772,9 @@ func (c *Console) Run() error {
 // WHY:   LineEditor owns cursor movement, redraw, history, bracketed paste, and multiline display.
 // HOW:   Enter accepts the buffer; pasted newlines remain inside it.
 func (c *Console) runTTY() error {
-	c.editor = NewLineEditor(c.Out, os.Stdin, func() string { return c.promptLabel() })
+	c.editor = NewLineEditor(c.Out, os.Stdin, nil)
+	c.editor.SetHeader(c.userLabel())
+	c.editor.SetSubmitStyle(c.userText)
 	defer func() { c.editor = nil }()
 	if c.statusBarHeight() >= 3 {
 		c.editor.SetStatusLine(c.buildStatusBar)
@@ -1958,6 +1988,7 @@ func (c *Console) persistActiveModel() error {
 
 func (c *Console) resetTurnState() {
 	c.contentStarted = false
+	c.blazeLabelShown = false
 	c.assistantContentRendered = false
 	c.contentBuffer = ""
 	c.inCodeBlock = false

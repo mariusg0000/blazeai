@@ -6,6 +6,8 @@ package console
 
 import (
 	"bytes"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -109,5 +111,284 @@ func TestLineEditorStatusLaneWrappedBuffer(t *testing.T) {
 	}
 	if e.lastCursorRow != 1 {
 		t.Fatalf("lastCursorRow = %d, want 1 (second buffer row)", e.lastCursorRow)
+	}
+}
+
+// TestLineEditorHeaderRenderOrder verifies the header row sits between the notify
+// row and the buffer, and the buffer starts at column 0 with no prompt.
+func TestLineEditorHeaderRenderOrder(t *testing.T) {
+	out := &bytes.Buffer{}
+	e := &LineEditor{out: out, cols: 80, buf: []rune("hi"), pos: 2}
+	e.SetHeader("[USER]")
+	e.notifyActive = true
+	e.notify = "NOTE"
+	e.render()
+	if want := "NOTE\x1b[K\n[USER]\x1b[K\nhi"; !strings.Contains(out.String(), want) {
+		t.Fatalf("render order wrong, want %q in %q", want, out.String())
+	}
+	if e.lastCursorRow != 2 {
+		t.Fatalf("lastCursorRow = %d, want 2 (notify + header)", e.lastCursorRow)
+	}
+}
+
+// TestLineEditorHeaderRepaintTracksRows verifies a wrapped buffer under a header
+// repaints from the frame origin each time, with exactly one header per repaint.
+func TestLineEditorHeaderRepaintTracksRows(t *testing.T) {
+	out := &bytes.Buffer{}
+	e := &LineEditor{out: out, cols: 4, buf: []rune("abcdef"), pos: 6}
+	e.SetHeader("[USER]")
+	e.render()
+	for i := 0; i < 3; i++ {
+		out.Reset()
+		prev := e.lastCursorRow
+		e.render()
+		if want := fmt.Sprintf("\x1b[?25l\x1b[%dA\r", prev); !strings.HasPrefix(out.String(), want) {
+			t.Fatalf("repaint did not return to frame origin, want prefix %q: %q", want, out.String())
+		}
+		if n := strings.Count(out.String(), "[USER]"); n != 1 {
+			t.Fatalf("repaint wrote header %d times, want 1", n)
+		}
+	}
+	if e.lastCursorRow != 2 {
+		t.Fatalf("lastCursorRow = %d, want 2 (header + second buffer row)", e.lastCursorRow)
+	}
+}
+
+// TestLineEditorEmptyEnterClearsHeader verifies an empty Enter erases the header
+// together with the buffer rows and emits no newline.
+func TestLineEditorEmptyEnterClearsHeader(t *testing.T) {
+	out := &bytes.Buffer{}
+	e := &LineEditor{out: out, cols: 80}
+	e.SetHeader("[USER]")
+	e.lastCursorRow = 1
+	e.acceptLine("")
+	if got, want := out.String(), "\x1b[1A\r\x1b[J\x1b[?25h"; got != want {
+		t.Fatalf("empty Enter wrote %q, want %q", got, want)
+	}
+	if e.lastCursorRow != 0 {
+		t.Fatalf("empty Enter left lastCursorRow = %d, want 0", e.lastCursorRow)
+	}
+}
+
+// TestLineEditorSubmitKeepsHeader verifies a submitted line leaves the header in
+// scrollback, and that only the notify row is erased above it.
+func TestLineEditorSubmitKeepsHeader(t *testing.T) {
+	out := &bytes.Buffer{}
+	e := &LineEditor{out: out, cols: 80, buf: []rune("hi"), pos: 2}
+	e.SetHeader("[USER]")
+	e.acceptLine("hi")
+	if got, want := out.String(), "\x1b[?25h\n"; got != want {
+		t.Fatalf("submit without notify wrote %q, want %q", got, want)
+	}
+
+	out.Reset()
+	e.notifyActive = true
+	e.notify = "NOTE"
+	e.acceptLine("hi")
+	if !strings.HasSuffix(out.String(), "\x1b[3A\x1b[1M\x1b[2B") {
+		t.Fatalf("submit with notify did not erase only the notify row: %q", out.String())
+	}
+}
+
+// TestLineEditorSubmitStyleOnlyOnSubmit verifies typed text stays uncolored and
+// the submitted buffer is repainted once in the submit style.
+func TestLineEditorSubmitStyleOnlyOnSubmit(t *testing.T) {
+	out := &bytes.Buffer{}
+	e := &LineEditor{out: out, cols: 80, buf: []rune("hi"), pos: 2}
+	e.SetHeader("[USER]")
+	e.SetSubmitStyle(func(s string) string { return colorUserText + s + colorReset })
+	e.render()
+	if strings.Contains(out.String(), colorUserText) {
+		t.Fatalf("live render colored typed text: %q", out.String())
+	}
+	out.Reset()
+
+	e.acceptLine("hi")
+	if !strings.Contains(out.String(), colorUserText+"hi"+colorReset) {
+		t.Fatalf("submit did not repaint styled text: %q", out.String())
+	}
+	if !strings.HasSuffix(out.String(), "\n") {
+		t.Fatalf("submit did not end with newline: %q", out.String())
+	}
+}
+
+// TestLineEditorSubmitStyleKeepsRowsAndCursor verifies a wrapped buffer and a
+// buffer with an embedded newline are repainted styled while the header, the
+// text rows, and the cursor below the buffer stay where they were.
+func TestLineEditorSubmitStyleKeepsRowsAndCursor(t *testing.T) {
+	const cols = 80
+	long := strings.Repeat("x", cols) + "yz"
+	for _, tc := range []struct {
+		name string
+		buf  string
+		want []string
+	}{
+		{"two rows", long, []string{"[USER]", strings.Repeat("x", cols), "yz"}},
+		{"embedded newline", "ab\ncd", []string{"[USER]", "ab", "cd"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			e := &LineEditor{out: out, cols: cols, buf: []rune(tc.buf), pos: len(tc.buf)}
+			e.SetHeader("[USER]")
+			e.SetSubmitStyle(func(s string) string { return colorUserText + s + colorReset })
+			e.notifyActive = true
+			e.notify = "NOTE"
+			screen := &vscreen{cols: cols}
+			e.render()
+			screen.feed(out.String())
+			out.Reset()
+
+			e.acceptLine(tc.buf)
+			if !strings.Contains(out.String(), colorUserText+tc.buf+colorReset) {
+				t.Fatalf("submit did not repaint the whole buffer styled: %q", out.String())
+			}
+			screen.feed(out.String())
+
+			for i, want := range tc.want {
+				if got := string(screen.rows[i]); got != want {
+					t.Fatalf("row %d = %q, want %q", i, got, want)
+				}
+			}
+			if screen.row != len(tc.want) || screen.col != 0 {
+				t.Fatalf("cursor at (%d,%d), want (%d,0)", screen.row, screen.col, len(tc.want))
+			}
+		})
+	}
+}
+
+// vscreen is a minimal terminal model for frame tests: rows of runes and one
+// cursor, with wrap at cols and the CSI moves, erases, and line delete the
+// line editor emits.
+type vscreen struct {
+	rows     [][]rune
+	row, col int
+	cols     int
+}
+
+func (v *vscreen) ensure() {
+	for len(v.rows) <= v.row {
+		v.rows = append(v.rows, nil)
+	}
+}
+
+// feed applies terminal output s to the screen.
+func (v *vscreen) feed(s string) {
+	r := []rune(s)
+	v.ensure()
+	for i := 0; i < len(r); i++ {
+		switch c := r[i]; {
+		case c == '\r':
+			v.col = 0
+		case c == '\n':
+			v.row++
+			v.col = 0
+			v.ensure()
+		case c == '\x1b' && i+1 < len(r) && r[i+1] == '[':
+			j := i + 2
+			for j < len(r) && !(r[j] >= 0x40 && r[j] <= 0x7e) {
+				j++
+			}
+			if j >= len(r) {
+				return
+			}
+			v.csi(string(r[i+2:j]), r[j])
+			i = j
+		default:
+			if v.col >= v.cols {
+				v.row++
+				v.col = 0
+				v.ensure()
+			}
+			line := v.rows[v.row]
+			for len(line) < v.col {
+				line = append(line, ' ')
+			}
+			if v.col < len(line) {
+				line[v.col] = c
+			} else {
+				line = append(line, c)
+			}
+			v.rows[v.row] = line
+			v.col++
+		}
+	}
+}
+
+// csi applies one CSI sequence; DEC private modes are ignored.
+func (v *vscreen) csi(params string, final rune) {
+	n := 1
+	if params != "" {
+		if p, err := strconv.Atoi(params); err == nil {
+			n = p
+		} else if strings.HasPrefix(params, "?") {
+			return
+		}
+	}
+	switch final {
+	case 'A':
+		v.row = max(v.row-n, 0)
+	case 'B':
+		v.row += n
+		v.ensure()
+	case 'C':
+		v.col += n
+	case 'D':
+		v.col = max(v.col-n, 0)
+	case 'K':
+		v.truncate()
+	case 'J':
+		v.rows = v.rows[:v.row+1]
+		v.truncate()
+	case 'M':
+		end := min(v.row+n, len(v.rows))
+		v.rows = append(v.rows[:v.row], v.rows[end:]...)
+		v.ensure()
+	}
+}
+
+// truncate clears the cursor row from the cursor column to its end.
+func (v *vscreen) truncate() {
+	if v.col < len(v.rows[v.row]) {
+		v.rows[v.row] = v.rows[v.row][:v.col]
+	}
+}
+
+// TestLineEditorSubmitWithNotifyLeavesCursorBelowBuffer verifies that submitting
+// with a notify row and a header leaves the header and buffer intact and the
+// cursor on the row below the last buffer row.
+func TestLineEditorSubmitWithNotifyLeavesCursorBelowBuffer(t *testing.T) {
+	const cols = 80
+	long := strings.Repeat("x", cols) + "yz"
+	for _, tc := range []struct {
+		name string
+		buf  string
+		want []string
+	}{
+		{"one row", "hi", []string{"[USER]", "hi"}},
+		{"two rows", long, []string{"[USER]", strings.Repeat("x", cols), "yz"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			e := &LineEditor{out: out, cols: cols, buf: []rune(tc.buf), pos: len(tc.buf)}
+			e.SetHeader("[USER]")
+			e.notifyActive = true
+			e.notify = "NOTE"
+			screen := &vscreen{cols: cols}
+			e.render()
+			screen.feed(out.String())
+			out.Reset()
+
+			e.acceptLine(tc.buf)
+			screen.feed(out.String())
+
+			for i, want := range tc.want {
+				if got := string(screen.rows[i]); got != want {
+					t.Fatalf("row %d = %q, want %q", i, got, want)
+				}
+			}
+			if screen.row != len(tc.want) || screen.col != 0 {
+				t.Fatalf("cursor at (%d,%d), want (%d,0)", screen.row, screen.col, len(tc.want))
+			}
+		})
 	}
 }

@@ -42,7 +42,7 @@ func TestToolGroupVisual(t *testing.T) {
 		return -1
 	}
 
-	bzIdx := findLine("[BLAZE]")
+	bzIdx := findLine("──── blaze")
 	contentIdx := findLine("Sure, let me read that file.")
 	tool1Idx := findLine("/tmp/a.md")
 	tool2Idx := findLine("/tmp/b.md")
@@ -50,7 +50,7 @@ func TestToolGroupVisual(t *testing.T) {
 	bz2Idx := findLine("Here is what I found.")
 
 	if bzIdx < 0 {
-		t.Fatal("missing first [BLAZE]")
+		t.Fatal("missing first ──── blaze")
 	}
 	if contentIdx < 0 {
 		t.Fatal("missing content line")
@@ -59,12 +59,12 @@ func TestToolGroupVisual(t *testing.T) {
 		t.Fatal("missing one or more tool lines")
 	}
 	if bz2Idx < 0 {
-		t.Fatal("missing second [BLAZE]")
+		t.Fatal("missing second ──── blaze")
 	}
 
 	// Order check.
 	if !(bzIdx < contentIdx && contentIdx < tool1Idx && tool1Idx < tool2Idx && tool2Idx < tool3Idx && tool3Idx < bz2Idx) {
-		t.Fatalf("order wrong: [BLAZE]=%d content=%d tool1=%d tool2=%d tool3=%d resume=%d",
+		t.Fatalf("order wrong: ──── blaze=%d content=%d tool1=%d tool2=%d tool3=%d resume=%d",
 			bzIdx, contentIdx, tool1Idx, tool2Idx, tool3Idx, bz2Idx)
 	}
 
@@ -83,21 +83,56 @@ func TestToolGroupVisual(t *testing.T) {
 		t.Errorf("expected no blank line between tool2 and tool3 (got gap %d, want 1)", gap23)
 	}
 
-	// Blank line after tool group: tool3 → blank → [BLAZE] → Here.
-	// So the blank line is at tool3Idx+1 and [BLAZE] content resumes at tool3Idx+3.
-	// Find second [BLAZE]; the first one at bzIdx is the initial content block.
-	bz2LineIdx := -1
-	for i := bzIdx + 1; i < len(lines); i++ {
-		if strings.Contains(lines[i], "[BLAZE]") {
-			bz2LineIdx = i
-			break
-		}
+	// Blank line after tool group: tool3 → blank → resumed content (no second ──── blaze).
+	if bz2Idx != tool3Idx+2 {
+		t.Errorf("expected resumed content at tool3+2 (tool3=%d, got %d)", tool3Idx, bz2Idx)
 	}
-	if bz2LineIdx < 0 {
-		t.Fatal("missing second [BLAZE] after tool group")
+	if n := strings.Count(plain, "──── blaze"); n != 1 {
+		t.Errorf("expected exactly one ──── blaze label in turn, got %d", n)
 	}
-	if bz2LineIdx != tool3Idx+2 {
-		t.Errorf("expected [BLAZE] at tool3+2 (tool3=%d, blank=%d, [BLAZE]=%d, got gap %d, want 2)",
-			tool3Idx, tool3Idx+1, bz2LineIdx, bz2LineIdx-tool3Idx)
+}
+
+// TestBlazeLabelBeforeLeadingToolCall verifies a turn starting with a tool call shows ──── blaze before the tool line, once.
+func TestBlazeLabelBeforeLeadingToolCall(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+
+	c.resetTurnState()
+	c.OnToolCall("read_file", "Read /tmp/a.md for inspection")
+	c.OnToolResult("read_file", "exit_code: 0\nstdout:\na\n")
+	c.OnContent("after tool\n")
+
+	plain := stripANSICodes(out.String())
+	if n := strings.Count(plain, "──── blaze"); n != 1 {
+		t.Fatalf("expected exactly one ──── blaze, got %d: %q", n, plain)
+	}
+	labelIdx := strings.Index(plain, "──── blaze")
+	toolIdx := strings.Index(plain, "/tmp/a.md")
+	if labelIdx < 0 || toolIdx < 0 || labelIdx > toolIdx {
+		t.Errorf("──── blaze should precede the tool line: %q", plain)
+	}
+}
+
+// TestBlazeLabelOncePerUserTurn verifies ──── blaze prints once per user turn across tool groups.
+func TestBlazeLabelOncePerUserTurn(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+
+	c.resetTurnState()
+	c.OnContent("first turn\n")
+	c.OnToolCall("read_file", "Read /tmp/a.md for inspection")
+	c.OnToolResult("read_file", "exit_code: 0\nstdout:\na\n")
+	c.OnContent("resumed turn one\n")
+
+	c.resetTurnState()
+	c.OnContent("second turn\n")
+	c.OnToolCall("read_file", "Read /tmp/b.md for inspection")
+	c.OnToolResult("read_file", "exit_code: 0\nstdout:\nb\n")
+	c.OnContent("resumed turn two\n")
+
+	plain := stripANSICodes(out.String())
+	if n := strings.Count(plain, "──── blaze"); n != 2 {
+		t.Fatalf("expected one ──── blaze per user turn (2 total), got %d: %q", n, plain)
+	}
+	if !strings.Contains(plain, "──── blaze\nfirst turn") || !strings.Contains(plain, "──── blaze\nsecond turn") {
+		t.Errorf("each turn should start with ──── blaze before its first content: %q", plain)
 	}
 }

@@ -40,6 +40,8 @@ type LineEditor struct {
 	pos           int
 	notify        string
 	notifyActive  bool
+	header        string
+	submitStyle   func(string) string
 	startCols     int
 	rows          int
 	cols          int
@@ -249,6 +251,44 @@ func (e *LineEditor) ClearNotify() {
 	}
 }
 
+// SetHeader sets a fixed header row drawn above the buffer on every render.
+//
+// WHAT:  Stores the header text; an empty string removes the row.
+// HOW:   The header sits below the notify row and is counted in the frame's
+// row bookkeeping like the notify row; it stays in scrollback on submit.
+func (e *LineEditor) SetHeader(header string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.header = header
+	if e.raw {
+		e.renderLocked()
+	}
+}
+
+// SetSubmitStyle sets the style applied to the buffer when a non-empty line is submitted.
+//
+// WHAT:  fn wraps the buffer text for the final repaint; nil keeps submitted rows unstyled.
+// WHY:   Submitted user text stays colored in scrollback while live typing is not.
+// HOW:   The frame is repainted once with the styled text before the line is committed.
+// Styles are CSI sequences, which the cursor math skips, so row bookkeeping is unchanged.
+func (e *LineEditor) SetSubmitStyle(fn func(string) string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.submitStyle = fn
+}
+
+// topRows returns the number of frame rows drawn above the buffer row.
+func (e *LineEditor) topRows() int {
+	n := 0
+	if e.notifyActive {
+		n++
+	}
+	if e.header != "" {
+		n++
+	}
+	return n
+}
+
 // AddHistory appends a submitted line, suppressing consecutive duplicates.
 func (e *LineEditor) AddHistory(line string) {
 	e.mu.Lock()
@@ -365,8 +405,17 @@ func (e *LineEditor) render() {
 	e.renderLocked()
 }
 
-// renderLocked repaints the notify line, prompt, and buffer at the frame origin.
+// renderLocked repaints the notify line, header, prompt, and buffer at the frame origin.
 func (e *LineEditor) renderLocked() {
+	e.renderBody(string(e.buf))
+}
+
+// renderBody repaints the frame with body drawn in place of the raw buffer.
+//
+// WHAT:  Same frame as renderLocked; body is the buffer text, possibly styled.
+// HOW:   Cursor positions are computed from e.buf, so body may differ from it only
+// by zero-width CSI sequences.
+func (e *LineEditor) renderBody(body string) {
 	prompt := ""
 	if e.prompt != nil {
 		prompt = e.prompt()
@@ -384,8 +433,13 @@ func (e *LineEditor) renderLocked() {
 		b.WriteString("\x1b[K")
 		b.WriteString("\n")
 	}
+	if e.header != "" {
+		b.WriteString(e.header)
+		b.WriteString("\x1b[K")
+		b.WriteString("\n")
+	}
 	b.WriteString(prompt)
-	b.WriteString(string(e.buf))
+	b.WriteString(body)
 	endRow, endCol, endPending := advanceRunes(e.buf, e.startCols, e.cols)
 	if !endPending {
 		b.WriteString("\x1b[J")
@@ -409,10 +463,7 @@ func (e *LineEditor) renderLocked() {
 	b.WriteString("\x1b[?25h")
 	fmt.Fprint(e.out, b.String())
 
-	e.lastCursorRow = targetRow
-	if e.notifyActive {
-		e.lastCursorRow++
-	}
+	e.lastCursorRow = targetRow + e.topRows()
 }
 
 // writeBracketedPaste emits the DECSET/DECRST sequence that arms or disarms
@@ -461,14 +512,30 @@ func (e *LineEditor) endFrame(suffix string) {
 // WHAT:  Commits a non-empty line with a trailing newline, or erases an empty frame.
 // WHY:   Empty Enter must not leave a blank prompt line in scrollback; runTTY then
 // re-prompts on a clean line. Non-empty Enter keeps the normal submitted-line layout.
-// HOW:   Delegates to endFrame plus eraseNotifyLine for content, clearFrame otherwise.
+// HOW:   Repaints once with the submit style, then delegates to endFrame plus
+// eraseNotifyLine for content; clearFrame otherwise.
 func (e *LineEditor) acceptLine(line string) {
 	if line == "" {
 		e.clearFrame()
 		return
 	}
+	e.repaintSubmitted()
 	e.endFrame("")
 	e.eraseNotifyLine()
+}
+
+// repaintSubmitted repaints the live frame with the buffer in the submit style.
+//
+// WHAT:  Rewrites the submitted rows so they stay colored in scrollback.
+// HOW:   No-op without a submit style; otherwise the frame is drawn exactly as a
+// live render, with the buffer text replaced by its styled form.
+func (e *LineEditor) repaintSubmitted() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.submitStyle == nil {
+		return
+	}
+	e.renderBody(e.submitStyle(string(e.buf)))
 }
 
 // clearFrame erases the whole live frame without emitting a newline.
@@ -531,7 +598,8 @@ func (e *LineEditor) Repaint() {
 
 // eraseNotifyLine removes the notify row after the frame has been ended.
 //
-// WHAT:  Moves to the top of the just-finished frame and deletes the notify line.
+// WHAT:  Moves to the top of the just-finished frame, deletes the notify line, and
+// returns the cursor to the row below the shifted buffer.
 // WHY:   Submitted lines must not leave the notify row behind in scrollback.
 func (e *LineEditor) eraseNotifyLine() {
 	e.mu.Lock()
@@ -540,12 +608,17 @@ func (e *LineEditor) eraseNotifyLine() {
 		return
 	}
 	endRow, _, _ := advanceRunes(e.buf, e.startCols, e.cols)
-	totalRows := 1 + endRow + 1
+	totalRows := e.topRows() + endRow + 1
 	var b strings.Builder
 	if totalRows > 0 {
 		fmt.Fprintf(&b, "\x1b[%dA", totalRows)
 	}
 	b.WriteString("\x1b[1M")
+	// The delete shifts rows up, so the cursor must return to the row that
+	// endFrame left below the buffer; it otherwise sits on the header row.
+	if totalRows > 1 {
+		fmt.Fprintf(&b, "\x1b[%dB", totalRows-1)
+	}
 	fmt.Fprint(e.out, b.String())
 	e.notifyActive = false
 	e.notify = ""

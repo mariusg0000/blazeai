@@ -5,7 +5,6 @@
 package console
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -107,14 +106,13 @@ func TestAdvanceRunesWrapAndWide(t *testing.T) {
 	}
 }
 
-// TestVisibleWidthOfPromptMatchesRenderedColumns pins the console prompt label to
-// the three columns the width table reports.
-func TestVisibleWidthOfPromptMatchesRenderedColumns(t *testing.T) {
+// TestVisibleWidthOfSpeakerLabels pins the speaker labels: a 4-column rule, a space, then the name.
+func TestVisibleWidthOfSpeakerLabels(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
-	if got := visibleWidth([]rune(c.promptLabel())); got != 3 {
-		t.Fatalf("promptLabel() visible width = %d, want 3: %q", got, c.promptLabel())
+	if got := visibleWidth([]rune(c.userLabel())); got != 9 {
+		t.Fatalf("userLabel() visible width = %d, want 9: %q", got, c.userLabel())
 	}
-	if strings.Contains(c.promptLabel(), "\u26a1") == false {
-		t.Fatal("promptLabel() no longer contains the lightning glyph")
+	if got := visibleWidth([]rune(c.blazeLabel())); got != 10 {
+		t.Fatalf("blazeLabel() visible width = %d, want 10: %q", got, c.blazeLabel())
 	}
 }
