@@ -87,6 +87,12 @@ func (h *mockHandler) RequestSecret(context.Context, string) (string, error) {
 // setupAgent creates a fully wired Agent with a mock SSE server.
 func setupAgent(t *testing.T, handler http.HandlerFunc) (*Agent, *mockHandler, *httptest.Server) {
 	t.Helper()
+	return setupAgentTransport(t, "console", handler)
+}
+
+// setupAgentTransport is setupAgent with a chosen transport name.
+func setupAgentTransport(t *testing.T, transport string, handler http.HandlerFunc) (*Agent, *mockHandler, *httptest.Server) {
+	t.Helper()
 	server := httptest.NewServer(handler)
 
 	// Override HOME so config.Save() writes to a temp directory.
@@ -122,7 +128,7 @@ func setupAgent(t *testing.T, handler http.HandlerFunc) (*Agent, *mockHandler, *
 	writePromptFixtures(t, promptsDir)
 
 	h := &mockHandler{}
-	agent, err := NewAgent(cfg, sess, platform.Linux, os.DirFS(promptsDir), fstest.MapFS{}, dir, h, "console", 100000)
+	agent, err := NewAgent(cfg, sess, platform.Linux, os.DirFS(promptsDir), fstest.MapFS{}, dir, h, transport, 100000)
 	if err != nil {
 		t.Fatalf("NewAgent() error: %v", err)
 	}
@@ -165,6 +171,8 @@ func writePromptFixtures(t *testing.T, promptsDir string) {
 	os.WriteFile(filepath.Join(promptsDir, "sysprompt.md"), []byte(content), 0644)
 	os.WriteFile(filepath.Join(promptsDir, "transport.console.md"), []byte("console transport"), 0644)
 	os.WriteFile(filepath.Join(promptsDir, "transport.telegram.md"), []byte("telegram transport"), 0644)
+	os.WriteFile(filepath.Join(promptsDir, "transport.daemon.md"), []byte("daemon transport"), 0644)
+	os.WriteFile(filepath.Join(promptsDir, "worker.md"), []byte("# Worker\n\n{TRANSPORT_PROMPT}\n"), 0644)
 	for _, name := range compactionPromptNames {
 		data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))
 		if err != nil {

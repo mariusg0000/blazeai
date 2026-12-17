@@ -136,6 +136,9 @@ type Agent struct {
 	compactionRequested bool
 	// namePending is set while the session is empty and unnamed; the first persisted assistant message names it.
 	namePending bool
+
+	// jobs holds background shell jobs; see jobs.go.
+	jobs jobRegistry
 }
 
 // contextBaseline is the last provider-reported prompt usage with the request that produced it.
@@ -181,6 +184,9 @@ func NewAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 	}
 	// Main agent only: worker children register their own compact tool in runOneChild.
 	agent.Tools.Register(tools.NewCompactTool(func() { agent.compactionRequested = true }))
+	if transportName != "daemon" {
+		agent.Tools.Register(tools.NewKillTool(func(job int) error { return agent.KillJob(job, false) }))
+	}
 	return agent, nil
 }
 
@@ -300,7 +306,18 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	a.jobs.setSuspended(false)
+	err := a.runTurnLoop(ctx, userInput, false)
+	if errors.Is(err, ErrTurnAborted) {
+		a.jobs.setSuspended(true)
+	}
+	return err
+}
 
+// runTurnLoop is the turn body shared by RunTurn and RunWake.
+//
+// HOW:   wake=true skips the user message; queued job notices are the only new user input.
+func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) error {
 	if a.Session == nil {
 		sess, err := session.Create(a.WorkDir)
 		if err != nil {
@@ -311,16 +328,24 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 		a.bindSession()
 	}
 
+	if err := a.deliverJobNotices(); err != nil {
+		return err
+	}
 	// Append user message to session.
-	if err := a.Session.Append(session.Message{
-		Role:    "user",
-		Content: userInput,
-	}); err != nil {
-		return fmt.Errorf("cannot persist user message: %w", err)
+	if !wake {
+		if err := a.Session.Append(session.Message{
+			Role:    "user",
+			Content: userInput,
+		}); err != nil {
+			return fmt.Errorf("cannot persist user message: %w", err)
+		}
 	}
 	turnsUsed := 0
 	for {
 		turnsUsed++
+		if err := a.deliverJobNotices(); err != nil {
+			return err
+		}
 		remaining := 0
 		expired := false
 		suffix := ""
@@ -639,7 +664,14 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 			}
 			a.Handler.OnToolCall(tc.Name, a.Tools.FormatArgs(tc.Name, tc.Arguments))
 
-			content, result := executeTool(tool, toolCtx, tc.Arguments)
+			var content interface{}
+			var result string
+			if isBackgroundShell(tc.Name, tc.Arguments) {
+				result = a.startBackgroundShell(toolCtx, tool, tc.Arguments, secret)
+				content = result
+			} else {
+				content, result = executeTool(tool, toolCtx, tc.Arguments)
+			}
 			if secret != "" {
 				content, result = redactSecret(content, result, secret)
 			}
@@ -1167,6 +1199,7 @@ func (a *Agent) ResumeSession(sess *session.Session) error {
 
 // CloseSession marks the session as cleanly closed; no-op while no session exists.
 func (a *Agent) CloseSession() error {
+	a.StopJobs()
 	if a.Session == nil {
 		return nil
 	}
@@ -1182,6 +1215,7 @@ func (a *Agent) CloseSession() error {
 // HOW:   Clears provider session identities and raw capture binding like a fresh start.
 // RETURNS: error if closing fails; the session then stays attached. No-op without a session.
 func (a *Agent) DetachSession() error {
+	a.StopJobs()
 	if a.Session == nil {
 		return nil
 	}
@@ -1203,6 +1237,7 @@ func (a *Agent) DetachSession() error {
 // WHY:   /new needs a clean persisted conversation while retaining runtime configuration.
 // RETURNS: error if clearing summaries or persisting the reset session fails.
 func (a *Agent) ResetConversation() error {
+	a.StopJobs()
 	if a.Session == nil {
 		return nil
 	}

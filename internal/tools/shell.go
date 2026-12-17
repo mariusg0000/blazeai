@@ -33,9 +33,10 @@ const MaxShellErrorChars = 100
 // WHAT:  Parsed arguments from the LLM tool call.
 // PARAMS: Command — the shell command string; Timeout — optional timeout in seconds (default 60, allowed 30-600).
 type ShellArgs struct {
-	Command string `json:"command"`
-	Timeout *int   `json:"timeout,omitempty"`
-	Purpose string `json:"purpose,omitempty"`
+	Command    string `json:"command"`
+	Timeout    *int   `json:"timeout,omitempty"`
+	Purpose    string `json:"purpose,omitempty"`
+	Background bool   `json:"background,omitempty"`
 }
 
 // ShellTool executes shell commands on the host via the platform-selected shell.
@@ -90,6 +91,9 @@ func (s *ShellTool) Parameters() json.RawMessage {
 			},
 			"timeout": {
 				"type": "integer"
+			},
+			"background": {
+				"type": "boolean"
 			}
 		},
 		"required": ["purpose", "command"]

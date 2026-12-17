@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/mariusg0000/blazeai/internal/platform"
 )
 
 func docFS(content string) fstest.MapFS {
@@ -116,5 +118,23 @@ func TestDefinitionErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "prompts/tools/"+c.name2+".md") || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err %v, want %q", c.name, err, c.want)
 		}
+	}
+}
+
+// TestShellAndKillDocsCoverNewParameters checks the background and kill descriptions load and match their schemas.
+func TestShellAndKillDocsCoverNewParameters(t *testing.T) {
+	docs, err := LoadDocs(os.DirFS("../../prompts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := docs.Definition("shell", NewShellTool(platform.Linux, nil).Parameters()); err != nil {
+		t.Fatalf("shell definition: %v", err)
+	}
+	desc, params, err := docs.Definition("kill", NewKillTool(nil).Parameters())
+	if err != nil {
+		t.Fatalf("kill definition: %v", err)
+	}
+	if !strings.HasPrefix(desc, "Kill a running background job.") || !strings.Contains(string(params), `"job"`) {
+		t.Fatalf("kill definition = %q %s", desc, params)
 	}
 }

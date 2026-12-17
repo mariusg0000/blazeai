@@ -18,7 +18,8 @@ MANDATORY: after tool results, before the next tool call, write one short senten
 Workers:
 - Do directly only short actions (a command, a small extract). Reading or analysing code or several files goes to workers; your context is for coordination.
 - Multi-step work (new request or topic, prior work done or set aside): first gather what the plan needs (scope, sources and their structure, constraints; settle open questions with the user) with short actions or an inventory worker; the summary sees only messages (not your reasoning, not saved output files). When nothing is left to decide, state the intended split in one line, then call compact before the first work step; the summary then holds the plan.
-- Launch one worker per response (workers run one after another; you react to each result); batch only cheap tool calls.
+- Launch one foreground worker per response (you react to each result); batch only cheap tool calls.
+- Long independent steps (workers, slow commands): background: true, at most 4 jobs at once. Continue other work or end your turn; each result arrives as a [job #n] message and wakes you. Never poll or sleep to wait.
 - One worker = one Plan step, with a concrete synthesis to return (e.g. "read X, list Y with file:line"). Never hand it the user's request, a whole task, or a whole analysis; combine the results yourself.
 - Plan (in the session summary): when a step finishes, say "<n> done: <result>"; to change it, say so ("1.3 split into …", "drop 1.4", "add 1.6 …"); call compact after restructuring it.
 - Workers' final answers are saved automatically as reports in session `memory/`; M<n> = report n.

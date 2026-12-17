@@ -43,7 +43,7 @@ tests pass with `-race` for runtime, console, telegram.
 
 ## Tasks
 - [ ] 1. Runtime background jobs
-  - [ ] 1.1 Job registry, background shell, delivery, wake API, kill tool, prompts
+  - [X] 1.1 Job registry, background shell, delivery, wake API, kill tool, prompts
   - [ ] 1.2 Background worker (depends on 1.1)
 - [ ] 2. Console background jobs (depends on 1)
   - [ ] 2.1 Job lanes in the status bar
@@ -114,7 +114,7 @@ Goal: `worker` calls with `background: true` run as jobs with live activity, wit
 Files: `internal/runtime/agent_orchestration.go`, `internal/runtime/agent_orchestration_test.go`, `internal/runtime/runtime.go`, `internal/runtime/jobs.go`, `internal/runtime/jobs_test.go`, `internal/tools/worker_tools.go`, `internal/tools/worker_tools_test.go`, `prompts/tools/worker.md`.
 Steps:
 1. Worker schema gains optional `background` (boolean); append to `prompts/tools/worker.md` exactly the same section as in 1.1 step 1.
-2. Background worker uses the 1.1 job path (refusals, cap, detached context, `job #<n> started`, delivery); kind `worker`; notification header `[job #<n> worker done] <purpose>` followed by the exact foreground result (success or `error: …` text).
+2. Background worker uses the 1.1 job path (refusals, cap, detached context, `job #<n> started`, delivery); kind `worker`; notification header `[job #<n> worker done] <purpose>` followed by the exact foreground result (success or `error: …` text). Generalize the shell-specific parts of `jobs.go` (`startBackgroundShell`, `runShellJob`, `isBackgroundShell`, delivery bounding with tool name `shell`) to per-kind; bound worker results as the foreground worker result is bounded.
 3. Parent state the child needs (session folder, model, work folder, config, OS, prompts FS, transport, context threshold) is captured at launch on the turn goroutine; the job goroutine reads no mutable `Agent` field.
 4. Background child activity goes only to the job's `Activity`: latest streamed assistant text (whitespace collapsed) or latest tool display string, whichever came last; initially the purpose. No `OnAgentActivity` reaches the main handler for background workers. Foreground workers unchanged.
 5. The one-worker-per-response rule counts only foreground `worker` calls.
@@ -190,10 +190,10 @@ Stop if: starting a wake turn requires touching the agent outside the loop gorou
 
 ## Current
 Task: 1
-Subtask: 1.1
+Subtask: 1.2
 Stage: implement
 Coder session: none
-Next action: wait for the user's explicit go; then launch coder with contract 1.1 unchanged.
+Next action: launch coder with contract 1.2 unchanged.
 
 ## Issues
 - none

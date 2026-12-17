@@ -345,3 +345,15 @@ func TestShellExecuteTimeoutRange(t *testing.T) {
 		t.Errorf("timeout 30: Execute() = %q", result)
 	}
 }
+
+// TestShellArgsBackgroundFlag checks background parses as an optional boolean and defaults to foreground.
+func TestShellArgsBackgroundFlag(t *testing.T) {
+	bg, err := ParseToolCallArgs[ShellArgs](json.RawMessage(`{"purpose":"p","command":"c","background":true}`))
+	if err != nil || !bg.Background {
+		t.Fatalf("background args = %+v, err %v", bg, err)
+	}
+	fg, err := ParseToolCallArgs[ShellArgs](json.RawMessage(`{"purpose":"p","command":"c"}`))
+	if err != nil || fg.Background {
+		t.Fatalf("foreground args = %+v, err %v", fg, err)
+	}
+}
