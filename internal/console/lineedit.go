@@ -99,7 +99,7 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 
 	for {
 		if e.takeWake() {
-			e.endFrame("")
+			e.clearFrame()
 			return "", ErrWake
 		}
 		woke, err := e.waitInput(ctx, e.wakeSignal())

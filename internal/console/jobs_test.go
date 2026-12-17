@@ -114,6 +114,77 @@ func TestJobLaneRowLimitByHeight(t *testing.T) {
 	}
 }
 
+// TestStatusLinesBarFirst verifies the bar leads and job rows follow it, and that
+// without jobs the block is only the bar.
+func TestStatusLinesBarFirst(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	if lines := c.statusLines(24); len(lines) != 1 || lines[0] != c.buildStatusBar() {
+		t.Fatalf("no-job lines = %q, want only the bar", lines)
+	}
+
+	agent := jobTestAgent(t, jobShellStep("c1", "sleep 30"), jobShellStep("c2", "sleep 30"))
+	c, _ = newConsole(agent)
+	runJobTurn(t, agent)
+	lines := c.statusLines(24)
+	if len(lines) != 3 || lines[0] != c.buildStatusBar() {
+		t.Fatalf("job lines = %q, want bar first then two job rows", lines)
+	}
+	if !strings.HasPrefix(plainRow(lines[1]), "#1 shell") || !strings.HasPrefix(plainRow(lines[2]), "#2 shell") {
+		t.Fatalf("job rows out of order: %q", lines[1:])
+	}
+}
+
+// TestPinReservesBlockRows verifies a pin with three block rows first reserves
+// three rows below the cursor, so the scroll region ends above the block.
+func TestPinReservesBlockRows(t *testing.T) {
+	agent := jobTestAgent(t, jobShellStep("c1", "sleep 30"), jobShellStep("c2", "sleep 30"))
+	c, out := newConsole(agent)
+	c.statusBarHeightFn = func() int { return 24 }
+	runJobTurn(t, agent)
+	c.pinStatusBar()
+	if c.barRows != 3 {
+		t.Fatalf("barRows = %d, want 3", c.barRows)
+	}
+	if !strings.HasPrefix(out.String(), "\x1bD\x1bD\x1bD\x1b[3A\x1b7\x1b[1;21r") {
+		t.Fatalf("pin output lacks reservation before region: %q", out.String())
+	}
+	if strings.HasSuffix(out.String(), "\x1b[1A\n") {
+		t.Fatalf("pin output kept the old up-and-newline workaround: %q", out.String())
+	}
+}
+
+// TestRefreshGrowthReservesRows verifies growth from one to three rows reserves the
+// two new rows before the region is re-pinned, and that an unchanged count reserves nothing.
+func TestRefreshGrowthReservesRows(t *testing.T) {
+	agent := jobTestAgent(t, jobShellStep("c1", "sleep 30"), jobShellStep("c2", "sleep 30"))
+	c, out := newConsole(agent)
+	c.statusBarHeightFn = func() int { return 24 }
+	c.pinStatusBar()
+	if c.barRows != 1 {
+		t.Fatalf("zero-job barRows = %d, want 1", c.barRows)
+	}
+	runJobTurn(t, agent)
+
+	out.Reset()
+	c.outMu.Lock()
+	c.refreshPinnedStatusBarLocked()
+	c.outMu.Unlock()
+	if c.barRows != 3 {
+		t.Fatalf("grown barRows = %d, want 3", c.barRows)
+	}
+	if !strings.HasPrefix(out.String(), "\x1bD\x1bD\x1b[2A\x1b7\x1b[1;21r") {
+		t.Fatalf("growth output lacks reservation for two rows before region: %q", out.String())
+	}
+
+	out.Reset()
+	c.outMu.Lock()
+	c.refreshPinnedStatusBarLocked()
+	c.outMu.Unlock()
+	if strings.Contains(out.String(), "\x1bD") {
+		t.Fatalf("unchanged refresh reserved rows: %q", out.String())
+	}
+}
+
 // TestPinBlockRowCounts verifies the pinned block for zero and N job rows,
 // and that a change in row count re-pins with the old rows cleared.
 func TestPinBlockRowCounts(t *testing.T) {

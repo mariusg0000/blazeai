@@ -36,7 +36,7 @@ Main-agent tool `kill` with required `job` (integer): kills a running job (shell
 Sources: `internal/tools/kill_tool.go`, `internal/runtime/runtime.go` (`NewAgent`), `prompts/tools/kill.md`
 
 ### [X] Console job lanes and wake
-- Background jobs print nothing in scrollback; each job has one lane row above the status bar, at idle and during turns: `#<n> <kind> <elapsed> · <activity>` (elapsed `14s`, `2m14s`, `1h02m`), cut to terminal width − 1. A finished, undelivered job shows `#<n> <kind> done · <purpose>`.
+- Background jobs print nothing in scrollback; each job has one lane row below the status bar, at idle and during turns: `#<n> <kind> <elapsed> · <activity>` (elapsed `14s`, `2m14s`, `1h02m`), cut to terminal width − 1. A finished, undelivered job shows `#<n> <kind> done · <purpose>`.
 - At most 4 rows, further limited to height − 3; more jobs show the first rows and `+<k> more`. During a turn the pinned scroll region excludes lanes plus the bar and re-pins when the row count changes. A 1 s ticker repaints while jobs are listed and once more when the last leaves. Without jobs the output is unchanged.
 - Wake: a finished job signals the line editor; with an empty buffer the read ends and a wake turn runs (same pin, ESC/Ctrl+C abort, finish as a normal turn); with a draft the wake waits until the buffer is empty, and submitting the line clears it. A wake pending when a turn ends runs before the next read. The editor reads through a non-blocking poll so a wake never drops a key or leaves a pending read.
 - `/kill <n>` kills one job (user kill, `Killed job #<n>.`); `/kill` kills all running jobs after `Kill <k> background jobs? [y/N]`; no jobs: `No background jobs.`

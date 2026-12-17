@@ -532,7 +532,7 @@ func statusRows(lines []string, height, n int) string {
 //
 // WHAT:  Saves the cursor, restricts scrolling to the rows above the block, clears
 // the old and new block rows, paints lines there without a newline, restores the cursor.
-// PARAMS: lines — block rows top to bottom (job rows then bar); prevRows — rows of the previous block.
+// PARAMS: lines — block rows top to bottom (bar then job rows); prevRows — rows of the previous block.
 func statusPinSequence(lines []string, height, prevRows int) string {
 	return "\x1b7" + fmt.Sprintf("\x1b[1;%dr", height-len(lines)) +
 		statusRows(lines, height, max(len(lines), prevRows)) + "\x1b8"
@@ -587,10 +587,21 @@ func (c *Console) pinStatusBar() {
 	c.barPinned = true
 	c.barHeight = height
 	c.barRows = len(lines)
+	fmt.Fprint(c.Out, reserveRows(len(lines)))
 	fmt.Fprint(c.Out, statusPinSequence(lines, height, 0))
-	// DECRC may restore the cursor outside the scroll region when the screen
-	// is full; step up and back down so the next newline scrolls inside it.
-	fmt.Fprint(c.Out, "\x1b[1A\n")
+}
+
+// reserveRows makes room for d block rows at the bottom of the screen before pinning.
+//
+// WHAT:  Returns d index-down moves followed by one cursor-up of d rows; no output for d<=0.
+// HOW:   IND scrolls the screen up at the bottom edge and keeps the column, unlike LF
+// under ONLCR. Moving the cursor up leaves it inside the region the pin installs,
+// so turn output scrolls above the block instead of being written onto it.
+func reserveRows(d int) string {
+	if d <= 0 {
+		return ""
+	}
+	return strings.Repeat("\x1bD", d) + fmt.Sprintf("\x1b[%dA", d)
 }
 
 // refreshPinnedStatusBarLocked repaints the pinned bar after a state change.
@@ -608,6 +619,9 @@ func (c *Console) refreshPinnedStatusBarLocked() {
 	lines := c.statusLines(height)
 	if height != c.barHeight || len(lines) != c.barRows {
 		prev := c.barRows
+		if len(lines) > prev {
+			fmt.Fprint(c.Out, reserveRows(len(lines)-prev))
+		}
 		c.barHeight = height
 		c.barRows = len(lines)
 		fmt.Fprint(c.Out, statusPinSequence(lines, height, prev))

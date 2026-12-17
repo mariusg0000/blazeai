@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestLineEditorEmptyEnterOmitsNewline verifies an empty submission erases the
@@ -453,6 +455,46 @@ func TestEnterClearsWake(t *testing.T) {
 	e.buf = nil
 	if e.takeWake() {
 		t.Fatal("wake survived a submitted line")
+	}
+}
+
+// TestWakeReadLineClearsEmptyFrame verifies a wake returns ErrWake after erasing the
+// empty frame: no header or prompt newline is left in scrollback.
+func TestWakeReadLineClearsEmptyFrame(t *testing.T) {
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal: %v", err)
+	}
+	t.Cleanup(func() { master.Close() })
+	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatalf("unlock pty: %v", err)
+	}
+	n, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatalf("pty number: %v", err)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("open pty slave: %v", err)
+	}
+	t.Cleanup(func() { slave.Close() })
+
+	out := &bytes.Buffer{}
+	e := NewLineEditor(out, slave, nil)
+	e.SetHeader("[USER]")
+	e.Wake()
+	_, err = e.ReadLine(context.Background())
+	if err != ErrWake {
+		t.Fatalf("ReadLine error = %v, want ErrWake", err)
+	}
+	// The live render before the wake may print the header row; only output after
+	// the frame clear must be newline-free.
+	idx := strings.LastIndex(out.String(), "\r\x1b[J")
+	if idx < 0 {
+		t.Fatalf("wake did not clear the frame: %q", out.String())
+	}
+	if tail := out.String()[idx:]; strings.Contains(tail, "\n") {
+		t.Fatalf("wake committed a newline after clearing: %q", tail)
 	}
 }
 

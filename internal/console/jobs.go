@@ -1,4 +1,4 @@
-// jobs.go — console lanes for background jobs above the status bar.
+// jobs.go — console lanes for background jobs below the status bar.
 // Purpose: Show one row per background job, refreshed every second, without
 // writing job output to scrollback. Layer: console transport. Dependencies:
 // runtime job API (Agent.Jobs), status bar pinning in console.go.
@@ -25,12 +25,12 @@ const (
 	jobTickInterval = time.Second
 )
 
-// statusLines returns the job lane rows followed by the status bar, top to bottom.
+// statusLines returns the status bar followed by the job lane rows, top to bottom.
 //
 // WHAT:  The block drawn at the bottom of the terminal, idle or pinned during a turn.
 // HOW:   Without jobs the result is only the bar, so output stays unchanged.
 func (c *Console) statusLines(height int) []string {
-	return append(jobLaneRows(c.Agent.Jobs(), height, c.terminalWidth(), time.Now()), c.buildStatusBar())
+	return append([]string{c.buildStatusBar()}, jobLaneRows(c.Agent.Jobs(), height, c.terminalWidth(), time.Now())...)
 }
 
 // idleStatusLine is the editor lane renderer: rows joined by newlines.
