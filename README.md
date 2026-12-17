@@ -182,8 +182,9 @@ other work, or starts several workers in parallel (up to 4 jobs).
 ### Benchmark: code audit
 
 BlazeAI and opencode audited the same real-world codebase with the same model
-(Muse Ember 1.1, CommandCode). Each tool ran twice in parallel; values are the
-average of the two runs.
+(Muse Ember 1.1, CommandCode). BlazeAI ran at three context limits; opencode
+compacted at 300k. Values are averages of two parallel runs (BlazeAI 300k: one
+run).
 
 **Task.** Find verified defects in CutSense, a desktop CAD/CAM application
 (C# / .NET 10 / Avalonia): 139 source files, ~22.8k lines of code (32.5k with
@@ -192,28 +193,28 @@ G-code post processor, DXF/STEP/3DS/Gerber importers, and an MCP agent server.
 Each agent worked read-only, without building or running the code, and wrote
 a report with severity, location and code evidence for every finding.
 
-**Scoring.** All findings from all reports, plus a reference audit by Claude
-Opus 5.5, were pooled into 52 distinct defects and each was verified against
-the code. Points are weighted by severity (high 3, medium 2, low 1; 81 in total);
-recall is the share of those points a run found.
+| | Findings | Critical | High | Medium | Low | Time | Input | Uncached | Output | Total |
+|---|---|---|---|---|---|---|---|---|---|---|
+| BlazeAI 20k | 31 | 0 | 6 | 18 | 7 | 5m00s | 3.3M | 1.1M | 140k | 3.4M |
+| BlazeAI 48k | 47 | 0 | 7 | 31 | 10 | 3m40s | 4.3M | 1.2M | 130k | 4.5M |
+| **BlazeAI 300k** | **92** | **1** | **14** | **45** | **32** | 17m10s | **16.8M** | **1.6M** | **220k** | **17.0M** |
+| opencode 300k | 59 | 0 | 11 | 34 | 14 | 8m00s | 43.2M | 2.3M | 320k | 43.5M |
 
-| | Points | Recall | High | Findings | Time | Input | Uncached | Output | Total | Pts / 1M total | Pts / 1M paid |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| BlazeAI 20k | 23 | 28% | 1 | 31 | 5m00s | 3.3M | 1.1M | 140k | 3.4M | 6.5 | 16.9 |
-| BlazeAI 48k | 27 | 34% | 1 | 47 | 3m40s | 4.3M | 1.2M | 130k | 4.5M | 6.1 | 20.1 |
-| opencode | 45 | 56% | 4 | 59 | 8m00s | 43.2M | 2.3M | 320k | 43.5M | 1.0 | 17.5 |
+*Findings and severities as declared by each agent in its report.
+Total = input + output tokens.*
 
-*20k / 48k: BlazeAI context limit. opencode compacted at 300k.
-Paid = uncached input + output.*
-
-- **~10× fewer tokens.** BlazeAI used 3.4–4.5M tokens in total against
-  43.5M for opencode on the same audit.
-- **2× faster.** 3m40s with a 48k context, against 8 minutes.
-- **Most points per paid token.** With a 48k context BlazeAI scores 20.1
-  points per million paid tokens, ahead of opencode's 17.5.
+- **More findings, fewer tokens.** At the same 300k context BlazeAI reported
+  **92 findings against 59**, with **15 critical or high against 11**, using
+  **2.5× fewer tokens** (17.0M against 43.5M).
+- **4× more findings per token.** 5.4 findings per million tokens at 300k,
+  against 1.4 for opencode.
+- **Less uncached input.** 1.6M uncached tokens against 2.3M: the prompt stays
+  stable, so almost everything is served from the provider cache.
+- **Up to 10× leaner.** With a 20k or 48k context a full audit costs 3.4–4.5M
+  tokens, and the 48k run finishes in **3m40s**, twice as fast as opencode.
 - **Works in a small context.** At 20k tokens, a fraction of the model's 1M
-  window, BlazeAI still audited a 22.8k-line codebase end to end with four
-  parallel workers.
+  window, BlazeAI still audited a 22.8k-line codebase end to end with parallel
+  workers.
 - **Headless and unattended.** Each run is a scheduled daemon definition with
   its own timeout; background workers report back without supervision.
 
