@@ -211,6 +211,40 @@ func TestHandleCommandNewResetsConversation(t *testing.T) {
 	}
 }
 
+// TestHandleCommandNewKillsRunningJobs verifies /new stops running jobs and reports the count.
+func TestHandleCommandNewKillsRunningJobs(t *testing.T) {
+	agent, cfg, state, statePath := newScriptedAgent(t,
+		shellJobStep("c1", "sleep 30"),
+		textStep("ok"),
+		shellJobStep("c2", "sleep 30"),
+	)
+	agent.Handler = NewHandler(&mockUpdateClient{}, 42)
+	for _, text := range []string{"first", "second"} {
+		if err := agent.RunTurn(context.Background(), text); err != nil {
+			t.Fatalf("RunTurn() error: %v", err)
+		}
+	}
+	handled, response, err := HandleCommand(context.Background(), "/new", agent, cfg, state, statePath, "")
+	if err != nil {
+		t.Fatalf("HandleCommand() error: %v", err)
+	}
+	if !handled || response != "Session cleared. Killed 2 background jobs." {
+		t.Fatalf("unexpected new response: handled=%v response=%q", handled, response)
+	}
+}
+
+// TestHandleCommandNewWithoutJobsKeepsReply verifies /new without running jobs keeps its plain reply.
+func TestHandleCommandNewWithoutJobsKeepsReply(t *testing.T) {
+	agent, cfg, state, statePath := newTelegramAgent(t)
+	_, response, err := HandleCommand(context.Background(), "/new", agent, cfg, state, statePath, "")
+	if err != nil {
+		t.Fatalf("HandleCommand() error: %v", err)
+	}
+	if response != "Session cleared." {
+		t.Fatalf("response = %q, want %q", response, "Session cleared.")
+	}
+}
+
 func TestHandleCommandClearNotHandled(t *testing.T) {
 	agent, cfg, state, statePath := newTelegramAgent(t)
 	if err := agent.Session.Append(session.Message{Role: "user", Content: "hello"}); err != nil {

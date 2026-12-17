@@ -182,6 +182,7 @@ func runPolling(ctx context.Context, client telegramClient, bridgeCfg *BridgeCon
 	if loop.turn != nil {
 		<-loop.turn.done
 	}
+	agent.StopJobs()
 	return err
 }
 
@@ -201,6 +202,9 @@ func (l *turnLoop) run(offset int) error {
 		}
 		if err := l.settle(); err != nil {
 			return err
+		}
+		if l.turn == nil && l.agent.WakePending() {
+			l.startWake()
 		}
 	}
 }
@@ -316,10 +320,20 @@ func (l *turnLoop) handlePhoto(message *Message) error {
 
 // startTurn runs one turn in a goroutine so the loop keeps polling.
 func (l *turnLoop) startTurn(text string) {
+	l.startRun(func(ctx context.Context) error { return l.agent.RunTurn(ctx, text) })
+}
+
+// startWake runs a wake turn for finished background jobs; the loop calls it only while idle.
+func (l *turnLoop) startWake() {
+	l.startRun(l.agent.RunWake)
+}
+
+// startRun runs one agent turn of the given kind in a goroutine so the loop keeps polling.
+func (l *turnLoop) startRun(run func(context.Context) error) {
 	turnCtx, cancel := context.WithCancel(l.ctx)
 	turn := &activeTurn{cancel: cancel, idle: make(chan struct{}), done: make(chan struct{})}
 	l.turn = turn
-	go l.runTurn(turnCtx, turn, text)
+	go l.runTurn(turnCtx, turn, run)
 }
 
 // runTurn executes one turn and sends its chat reply.
@@ -327,11 +341,11 @@ func (l *turnLoop) startTurn(text string) {
 // WHAT:  Runs the turn with the turn context and returns its result as a chat reply or fatal error.
 // WHY:   Handler output and replies keep the bridge context, so a stopped turn still flushes and reports.
 // HOW:   Signals idle before the reply so the loop can accept input; never touches l.turn.
-func (l *turnLoop) runTurn(ctx context.Context, turn *activeTurn, text string) {
+func (l *turnLoop) runTurn(ctx context.Context, turn *activeTurn, run func(context.Context) error) {
 	defer close(turn.done)
 	defer turn.cancel()
 	l.handler.BeginTurn(l.ctx)
-	turnErr := l.agent.RunTurn(ctx, text)
+	turnErr := run(ctx)
 	flushErr := l.handler.FinishTurn()
 	close(turn.idle)
 	if flushErr != nil {

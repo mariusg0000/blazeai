@@ -56,20 +56,30 @@ func HandleCommand(_ context.Context, input string, agent *runtime.Agent, cfg *c
 		}
 		return true, fmt.Sprintf("Model set to: %s", arg), nil
 	case "/new":
+		killed := agent.StopJobs()
 		if err := agent.ResetConversation(); err != nil {
 			return true, "", fmt.Errorf("cannot reset session: %w", err)
 		}
-		return true, "Session cleared.", nil
+		return true, withKilledJobs("Session cleared.", killed), nil
 	case "/exit":
+		killed := agent.StopJobs()
 		if err := agent.CloseSession(); err != nil {
 			return true, "", fmt.Errorf("cannot close session: %w", err)
 		}
-		return true, "Session closed cleanly. Bridge stays online.", nil
+		return true, withKilledJobs("Session closed cleanly. Bridge stays online.", killed), nil
 	case "/stop":
 		return true, "No active turn.", nil
 	default:
 		return false, "", nil
 	}
+}
+
+// withKilledJobs appends the count of background jobs a session end killed; unchanged when none.
+func withKilledJobs(reply string, killed int) string {
+	if killed == 0 {
+		return reply
+	}
+	return fmt.Sprintf("%s Killed %d background jobs.", reply, killed)
 }
 
 // handleContextCommand shows or changes the bridge compaction threshold.

@@ -44,9 +44,9 @@ Sources: `internal/tools/kill_tool.go`, `internal/runtime/runtime.go` (`NewAgent
 - Session replay renders notification messages as system notices, not user text.
 Sources: `internal/console/jobs.go`, `internal/console/console.go` (`runTTY`, `runAgentRun`, `handleCommand`, `replaySession`), `internal/console/lineedit.go` (`Wake`, `ErrWake`, `RefreshLane`), `internal/console/lineedit_unix.go` (`readByte`, `waitInput`)
 
-### [ ] Telegram delivery
-Description: no lanes, `/kill`, or job listing. Delivery notices arrive through `OnSystem`. Wake turns start from the polling loop after each poll (latency up to the 30 s poll timeout) when no turn runs. `/new`, `/exit`, and bridge shutdown kill all jobs without confirmation; the `/new` and `/exit` replies add `Killed <k> background jobs.` when k > 0.
-Acceptance: a job finishing while the bridge is idle produces a wake turn reply in chat.
+### [X] Telegram delivery
+No lanes, `/kill`, or job listing; delivery notices arrive through `OnSystem`. After each poll is handled, an idle bridge with `WakePending()` starts a wake turn (latency up to the 30 s poll timeout). `/new` and `/exit` kill all jobs without confirmation and append `Killed <k> background jobs.` when k > 0; the polling loop stops all jobs when it returns (bridge shutdown).
+Sources: `internal/telegram/telegram.go` (`turnLoop.run`, `startWake`, `runPolling`), `internal/telegram/commands.go` (`HandleCommand`, `withKilledJobs`)
 Rationale: the bridge has no confirmation dialog, and a 30 s delay is acceptable for chat use while keeping the single-owner polling loop.
 
 ## Constraints

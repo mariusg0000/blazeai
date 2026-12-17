@@ -4,7 +4,9 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -452,6 +454,123 @@ func waitPollingExit(t *testing.T, errCh <-chan error) error {
 	case <-time.After(10 * time.Second):
 		t.Fatal("polling loop did not exit after cancel")
 		return nil
+	}
+}
+
+// writeScriptToolCall streams one tool call answer for a scripted provider request.
+func writeScriptToolCall(w http.ResponseWriter, id, name, args string) {
+	argsJSON, _ := json.Marshal(args)
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":%q,\"function\":{\"name\":%q,\"arguments\":%s}}]}}]}\n\n", id, name, argsJSON)
+	fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "data: [DONE]")
+	fmt.Fprintln(w)
+}
+
+// writeScriptText streams one plain text answer for a scripted provider request.
+func writeScriptText(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n", text)
+	fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "data: [DONE]")
+	fmt.Fprintln(w)
+}
+
+// shellJobStep answers one provider request with a background shell call running command.
+func shellJobStep(id, command string) func(http.ResponseWriter) {
+	args, _ := json.Marshal(map[string]any{"purpose": "sleep", "command": command, "background": true})
+	return func(w http.ResponseWriter) { writeScriptToolCall(w, id, "shell", string(args)) }
+}
+
+// textStep answers one provider request with plain text.
+func textStep(text string) func(http.ResponseWriter) {
+	return func(w http.ResponseWriter) { writeScriptText(w, text) }
+}
+
+// newScriptedAgent returns a Telegram agent whose provider answers requests from steps, in request order.
+//
+// WHAT:  Requests past the script get the text "ok". Running jobs are stopped at cleanup.
+func newScriptedAgent(t *testing.T, steps ...func(http.ResponseWriter)) (*runtime.Agent, *config.Config, *State, string) {
+	t.Helper()
+	var mu sync.Mutex
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		i := calls
+		calls++
+		mu.Unlock()
+		if i < len(steps) {
+			steps[i](w)
+			return
+		}
+		writeScriptText(w, "ok")
+	}))
+	t.Cleanup(server.Close)
+	agent, cfg, state, statePath := newTelegramAgent(t)
+	cfg.Providers[0].Endpoint = server.URL
+	if err := agent.SetModelLocal(state.SelectedModel); err != nil {
+		t.Fatalf("SetModelLocal() error: %v", err)
+	}
+	t.Cleanup(func() { agent.StopJobs() })
+	return agent, cfg, state, statePath
+}
+
+// waitForSentContaining waits until a chat message contains want.
+func waitForSentContaining(t *testing.T, client *turnTestClient, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, text := range client.sentTexts() {
+			if strings.Contains(text, want) {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no chat message containing %q; sent = %q", want, client.sentTexts())
+}
+
+// TestPollingWakesAfterJobFinishes verifies a job finishing while idle runs a wake turn whose reply reaches chat.
+func TestPollingWakesAfterJobFinishes(t *testing.T) {
+	agent, cfg, state, statePath := newScriptedAgent(t,
+		shellJobStep("c1", "sleep 0.5; echo hi"),
+		textStep("ok"),
+		textStep("woke up"),
+	)
+	stopped := make(chan struct{}, 10)
+	jobDone := make(chan struct{})
+	go func() {
+		<-agent.JobEvents()
+		close(jobDone)
+	}()
+	client := newTurnTestClient(stopped,
+		pollStep{updates: []Update{textUpdate(1, "start")}},
+		pollStep{before: jobDone},
+	)
+	cancel, errCh := startPolling(t, client, agent, cfg, state, statePath)
+	waitForSentContaining(t, client, "woke up")
+	cancel()
+	if err := waitPollingExit(t, errCh); !errors.Is(err, context.Canceled) {
+		t.Fatalf("polling error = %v, want context canceled", err)
+	}
+}
+
+// TestPollingLoopReturnStopsJobs verifies the polling loop stops running jobs when it returns.
+func TestPollingLoopReturnStopsJobs(t *testing.T) {
+	agent, cfg, state, statePath := newScriptedAgent(t, shellJobStep("c1", "sleep 30"))
+	agent.Handler = NewHandler(&mockUpdateClient{}, 42)
+	if err := agent.RunTurn(context.Background(), "go"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	stopped := make(chan struct{}, 10)
+	client := newTurnTestClient(stopped, pollStep{})
+	cancel, errCh := startPolling(t, client, agent, cfg, state, statePath)
+	cancel()
+	waitPollingExit(t, errCh)
+	if n := agent.StopJobs(); n != 0 {
+		t.Fatalf("jobs still running after loop return: %d", n)
 	}
 }
 

@@ -1,5 +1,5 @@
 # Background jobs for shell and worker
-Status: active
+Status: completed
 
 ## Request
 Tools must be able to run in the background: shell and worker for sure. Design
@@ -48,8 +48,8 @@ tests pass with `-race` for runtime, console, telegram.
 - [X] 2. Console background jobs (depends on 1) — lanes, wake turns, /kill, confirmations, replay
   - [X] 2.1 Job lanes in the status bar
   - [X] 2.2 Wake, /kill, confirmations, replay (depends on 2.1)
-- [ ] 3. Telegram background jobs (depends on 1)
-  - [ ] 3.1 Wake after poll, kill on session end
+- [X] 3. Telegram background jobs (depends on 1) — wake after poll, kill on session end
+  - [X] 3.1 Wake after poll, kill on session end
 
 ## Contracts
 
@@ -191,9 +191,9 @@ Stop if: starting a wake turn requires touching the agent outside the loop gorou
 ## Current
 Task: 3
 Subtask: 3.1
-Stage: implement
+Stage: close
 Coder session: none
-Next action: launch coder with contract 3.1 unchanged.
+Next action: none; plan completed.
 
 ## Issues
 - none
