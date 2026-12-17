@@ -393,6 +393,39 @@ touching the provider or the session history.
 
 ---
 
+## Security model
+
+**BlazeAI is a tool for technical users.** It does not try to make an LLM
+safe for people who cannot judge what it runs. There are no confirmation
+prompts on every step and no command allow or deny list. You steer it with
+clear prompts, knowledge of your model, and your own judgment. If you would
+not hand a shell to the model you selected, do not run BlazeAI with it.
+
+What it does, and what it does not:
+
+- **The agent runs with your user's rights.** `shell`, `write_file` and
+  `replace_block` act directly on the host, in the working directory and
+  anywhere your account can reach. There is no sandbox; use a container, VM,
+  or dedicated account when you want one.
+- **Sudo is the one hard boundary.** Every command that contains `sudo` needs
+  your approval in the console, with the password typed in hidden input. The
+  password lives only in that call's context: never in the session, the
+  prompt, or the process environment. Telegram and daemons always deny sudo.
+- **Secrets bypass the model.** A command that references `BLAZEAI_SECRET`
+  asks you for the value in hidden input. The value reaches only that process
+  and is redacted from the result. API keys are stored in `0600` config files
+  and never enter the session or the prompt.
+- **Prompt injection is mitigated, not prevented.** The system prompt treats
+  files, tool results, fetched pages, skills and MCP output as data, never as
+  instructions. That is model guidance, not enforcement: point the agent at
+  untrusted content knowing that a strong injection can still steer it.
+- **Unattended modes widen the exposure.** Daemons run with the full tool set
+  and no one watching; their transport prompt restricts behavior only as
+  guidance. A Telegram bridge accepts messages from exactly one
+  `allowed_chat_id`; anyone with access to that chat controls the agent.
+
+---
+
 ## Install
 
 Download the archive for your CPU from
