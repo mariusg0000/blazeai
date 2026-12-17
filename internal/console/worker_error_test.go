@@ -17,13 +17,13 @@ func TestOnAgentActivityWorkerErrorBadgeOnly(t *testing.T) {
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_result", Tool: "shell", Status: "ok", Text: "exit_code: 1\nstderr:\nboom"})
 
 	plain := stripANSICodes(out.String())
-	if !strings.HasSuffix(plain, " ✖️\n") || strings.Contains(plain, "boom") || strings.Contains(plain, "ERROR") {
+	if !strings.HasSuffix(plain, " ✗\n") || strings.Contains(plain, "boom") || strings.Contains(plain, "ERROR") {
 		t.Errorf("worker error must show only the mark: %q", plain)
 	}
 }
 
 // TestOnAgentActivityWorkerLargeSpillSingleLine verifies a worker output-bound refusal renders as a warning, not an error.
-// WHAT: The tool line ends with "⚠️ 42 KB → saved to file", has no ERROR badge and no path.
+// WHAT: The tool line ends with "! 42 KB → saved to file", has no ERROR badge and no path.
 // HOW: Sends tool_call then a spill refusal as tool_result and checks the single output line.
 func TestOnAgentActivityWorkerLargeSpillSingleLine(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
@@ -32,13 +32,13 @@ func TestOnAgentActivityWorkerLargeSpillSingleLine(t *testing.T) {
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_result", Tool: "shell", Status: "ok", Text: refusal})
 
 	plain := stripANSICodes(out.String())
-	if n := strings.Count(plain, "\n"); n != 1 {
+	if n := strings.Count(strings.TrimPrefix(plain, "\n"), "\n"); n != 1 {
 		t.Fatalf("large refusal must render on one line, got %d newlines: %q", n, plain)
 	}
-	if !strings.HasSuffix(plain, " ⚠️ 42 KB → saved to file\n") {
+	if !strings.HasSuffix(plain, " ! 42 KB → saved to file\n") {
 		t.Errorf("worker large refusal not rendered as warning: %q", plain)
 	}
-	if strings.Contains(plain, "ERROR") || strings.Contains(plain, "✖️") || strings.Contains(plain, "/s/outputs") {
+	if strings.Contains(plain, "ERROR") || strings.Contains(plain, "✗") || strings.Contains(plain, "/s/outputs") {
 		t.Errorf("worker large refusal leaked error badge or path: %q", plain)
 	}
 }

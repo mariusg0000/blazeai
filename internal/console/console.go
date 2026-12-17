@@ -34,34 +34,39 @@ import (
 	"golang.org/x/term"
 )
 
-// ANSI color codes for TTY output.
+// ANSI codes for TTY output. The conversation output (turns, tools, workers, status bar)
+// uses only SGR 0, 1, 2, 3, 22, 39 and foreground 31-36, so it follows the terminal theme.
+// Startup splash, menus, and prompts keep the bold styles below.
 const (
 	dividerWidth     = 75
 	statusModelWidth = 29 // maximum model column count in the status bar
 	colorReset       = "\033[0m"
 	colorBold        = "\033[1m"
+	colorDim         = "\033[2m"
+	colorItalic      = "\033[3m"
+	colorFgRed       = "\033[31m"
+	colorFgGreen     = "\033[32m"
+	colorFgYellow    = "\033[33m"
+	colorFgBlue      = "\033[34m"
+	colorFgCyan      = "\033[36m"
 
-	// Status bar CTX colors; all bold. Threshold turns yellow past 80% of max.
-	statusCtxUsedColor      = "\033[1;97m"
-	statusCtxThresholdColor = "\033[1;92m"
-	statusCtxWarnColor      = "\033[1;93m"
-	statusCtxMaxColor       = "\033[1;91m"
-	colorItalic             = "\033[3m"
-	colorRed                = "\033[1;31m" // bold red
-	colorGreen              = "\033[1;32m" // bold green
-	colorBrightGreen        = "\033[1;32m" // bold green (same as colorGreen, for checkmark)
-	colorLightGray          = "\033[37m"   // standard white (subtle separators)
-	colorBlue               = "\033[1;34m" // bold blue
-	colorPurple             = "\033[1;35m" // bold magenta
-	colorOrange             = "\033[1;33m" // bold yellow
-	colorBrightBlue         = "\033[1;34m" // bold blue (same as colorBlue, for borders)
-	colorCtx                = "\033[1;96m"
-	colorCyan               = "\033[1;36m" // bold cyan (session summary block)
-	colorUser               = "\033[1;92m" // bold bright green (user speaker name)
-	colorUserLine           = "\033[92m"   // bright green (user speaker rule)
-	colorUserText           = "\033[32m"   // plain green (submitted user text)
-	colorBlazeLine          = "\033[33m"   // yellow (blaze speaker rule)
+	colorRed         = "\033[1;31m" // bold red
+	colorGreen       = "\033[1;32m" // bold green
+	colorBrightGreen = "\033[1;32m" // bold green (approval prompt)
+	colorLightGray   = "\033[37m"   // standard white (subtle separators)
+	colorBlue        = "\033[1;34m" // bold blue
+	colorPurple      = "\033[1;35m" // bold magenta
+	colorOrange      = "\033[1;33m" // bold yellow
+	colorBrightBlue  = "\033[1;34m" // bold blue (same as colorBlue, for borders)
+	colorCyan        = "\033[1;36m" // bold cyan (session summary header)
+	colorUserText    = "\033[32m"   // plain green (lineedit test fixture)
 )
+
+// userPrompt is the editor prompt and the replayed user message marker.
+const userPrompt = colorGreen + "❯" + colorReset + " "
+
+// workerGutter starts the child tool rows of a worker block.
+const workerGutter = "  " + colorDim + "│ " + colorReset
 
 // slashCmd holds a slash command and its description for the startup splash.
 type slashCmd struct {
@@ -83,7 +88,7 @@ var slashCommands = []slashCmd{
 
 const defaultSpinnerFrameInterval = 120 * time.Millisecond
 
-var spinnerFrames = []string{"|", "/", "-", "\\"}
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 // Console is the console transport implementing runtime.Handler.
 //
@@ -108,10 +113,16 @@ type Console struct {
 	outMu sync.Mutex
 
 	contentStarted           bool
-	blazeLabelShown          bool
+	turnOutputStarted        bool // first output of the turn has been separated from the user line
+	bulletPending            bool // next non-empty content row is the block's first row (● marker)
+	summaryRows              bool // rows are the replayed session summary (│ gutter)
 	assistantContentRendered bool
 	contentBuffer            string
 	inCodeBlock              bool
+	lineFlushed              bool   // the current source line was partly written; its rest is inline text
+	proseCol                 int    // visible column of the open prose row
+	proseStart               int    // content column of the open prose row
+	proseHang                string // continuation prefix of the current prose block
 	lastPromptTokens         int
 	lastCachedTokens         int
 	lastUncachedInputTokens  int
@@ -138,6 +149,7 @@ type Console struct {
 	barRows                  int
 	plainBar                 bool
 	statusBarHeightFn        func() int
+	terminalWidthFn          func() int // test seam; nil reads the terminal
 	// readApproval overrides the approval input for kill confirmations; nil uses Reader.
 	readApproval func(context.Context) (string, error)
 
@@ -290,14 +302,15 @@ func (c *Console) runSpinner(stop <-chan struct{}, done chan<- struct{}) {
 				}
 				countdown = fmt.Sprintf(" %ds", seconds)
 			}
-			line := frame + " " + label + countdown
+			plain := "  " + frame + " " + label + countdown
+			line := colorDim + plain + colorReset
 			if !c.spinnerVisible {
 				fmt.Fprint(c.Out, line)
 				c.spinnerVisible = true
 			} else {
 				fmt.Fprintf(c.Out, "\r%s\r%s", strings.Repeat(" ", c.spinnerWidth), line)
 			}
-			c.spinnerWidth = len(line)
+			c.spinnerWidth = visibleWidth([]rune(plain))
 			c.outMu.Unlock()
 		}
 	}
@@ -357,6 +370,9 @@ func (c *Console) bold(text string) string {
 // WHAT:  Reads terminal width for status bar padding.
 // RETURNS: int — terminal columns, or 80 if unavailable.
 func (c *Console) terminalWidth() int {
+	if c.terminalWidthFn != nil {
+		return c.terminalWidthFn()
+	}
 	w, _, err := term.GetSize(int(os.Stdout.Fd()))
 	if err != nil || w <= 0 {
 		return 80
@@ -364,24 +380,14 @@ func (c *Console) terminalWidth() int {
 	return w
 }
 
-// buildStatusBar constructs a single-line persistent hint with dark background.
+// buildStatusBar constructs the single-line status bar without a background.
 //
-// WHAT:  Builds a full-width ANSI status bar showing CTX tokens, model, and work dir.
+// WHAT:  Left: model · reasoning level (omitted when unset) · work dir. Right: CTX used/threshold[/max].
 // WHY:   The line is pinned to the last terminal row to summarize session state.
-// HOW:   Computes visible width from ASCII text, pads to terminal width, wraps with 256-color background.
+// HOW:   Widths come from the plain text; the right part ends at the bar width (one column
+// short of the terminal), with at least two spaces between the parts.
 // RETURNS: string — ANSI-encoded status bar line.
 func (c *Console) buildStatusBar() string {
-	const (
-		bg     = "\033[48;5;236m"   // dark gray background
-		dim    = "\033[38;5;244m"   // labels
-		val    = "\033[38;5;252m"   // values
-		acc    = "\033[38;5;114m"   // model accent
-		dir    = "\033[38;5;109m"   // directory accent
-		reason = "\033[1;38;5;208m" // reasoning level accent (bold 256-color orange)
-		sep    = "\033[1;34m"       // separators (bold blue)
-		rst    = "\033[0m"
-	)
-
 	// Stop one column short. Filling the exact terminal width can trigger the
 	// terminal's pending-wrap state on the next line.
 	width := c.terminalWidth() - 1
@@ -397,20 +403,16 @@ func (c *Console) buildStatusBar() string {
 		maxTokens = c.contextMax
 	}
 	maxText := ""
-	thresholdColor := statusCtxThresholdColor
+	thresholdColor := colorGreen
 	if maxTokens > 0 {
 		maxText = formatStatusTokens(maxTokens)
 		if thresholdTokens*5 > maxTokens*4 {
-			thresholdColor = statusCtxWarnColor
+			thresholdColor = colorOrange
 		}
 	}
 
-	// Reserve a fixed four-character field when the level is default so the
-	// surrounding separators do not shift.
 	reasoning := c.Agent.ReasoningLevel
-	if reasoning == "" {
-		reasoning = "    "
-	} else if reasoning == "medium" {
+	if reasoning == "medium" {
 		reasoning = "med"
 	} else if reasoning == "minimal" {
 		reasoning = "min"
@@ -419,7 +421,11 @@ func (c *Console) buildStatusBar() string {
 	if maxText != "" {
 		ctxTail += "/" + maxText
 	}
-	fixed := 3*len("|") + visibleWidth([]rune(reasoning)) + visibleWidth([]rune(ctxTail)) + 1
+	// Separators: " · " before the work dir, another before the reasoning field when set; two-column gap.
+	fixed := 3 + visibleWidth([]rune(ctxTail)) + 2
+	if reasoning != "" {
+		fixed += 3 + visibleWidth([]rune(reasoning))
+	}
 	budget := width - fixed
 	if budget < 0 {
 		budget = 0
@@ -462,54 +468,27 @@ func (c *Console) buildStatusBar() string {
 		}
 	}
 
-	// Visible text (ASCII only) for width calculation.
-	vis := model + "|" + reasoning + "|" + workDir + "|" + ctxTail + " "
-	visLen := len(vis)
-
-	// Build ANSI-colored text.
 	var b strings.Builder
-	b.Grow(visLen + 200)
-	b.WriteString(bg)
-	b.WriteString(acc)
-	b.WriteString(model)
-	b.WriteString(sep)
-	b.WriteString("|")
-	b.WriteString("\033[22m\033[39m")
-	b.WriteString(reason)
-	b.WriteString(reasoning)
-	b.WriteString("\033[22m\033[39m")
-	b.WriteString(bg)
-	b.WriteString(sep)
-	b.WriteString("|")
-	b.WriteString("\033[22m\033[39m")
-	b.WriteString(dir)
-	b.WriteString(workDir)
-	b.WriteString(sep)
-	b.WriteString("|")
-	b.WriteString("\033[22m\033[39m")
-	b.WriteString(colorBold)
-	b.WriteString(dim)
-	b.WriteString("CTX ")
-	b.WriteString(statusCtxUsedColor)
-	b.WriteString(ctx)
-	b.WriteString(dim)
-	b.WriteString("/")
-	b.WriteString(thresholdColor)
-	b.WriteString(threshold)
+	dot := colorDim + " · " + colorReset
+	b.WriteString(colorFgGreen + model + colorReset)
+	leftWidth := visibleWidth([]rune(model)) + 3 + visibleWidth([]rune(workDir))
+	if reasoning != "" {
+		b.WriteString(dot + colorFgYellow + reasoning + colorReset)
+		leftWidth += 3 + visibleWidth([]rune(reasoning))
+	}
+	b.WriteString(dot + colorFgBlue + workDir + colorReset)
+
+	right := colorDim + "CTX " + colorReset + colorBold + ctx + colorReset +
+		colorDim + "/" + colorReset + thresholdColor + threshold + colorReset
 	if maxText != "" {
-		b.WriteString(dim)
-		b.WriteString("/")
-		b.WriteString(statusCtxMaxColor)
-		b.WriteString(maxText)
+		right += colorDim + "/" + colorReset + colorRed + maxText + colorReset
 	}
-	b.WriteString("\033[22m")
-	b.WriteString(" ")
-
-	if visLen < width {
-		b.WriteString(strings.Repeat(" ", width-visLen))
+	gap := width - leftWidth - visibleWidth([]rune(ctxTail))
+	if gap < 2 {
+		gap = 2
 	}
-
-	b.WriteString(rst)
+	b.WriteString(strings.Repeat(" ", gap))
+	b.WriteString(right)
 	return b.String()
 }
 
@@ -964,12 +943,13 @@ func (c *Console) replaySession() {
 	if c.Agent.Compactor != nil {
 		if text := c.Agent.Compactor.LoadSummaryText(sess.Folder); text != "" {
 			c.sectionLabel("Session summary", colorCyan)
+			c.summaryRows = true
 			for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-				fmt.Fprint(c.Out, c.color(colorCtx, "│ "))
 				c.renderLine(line, true)
 			}
+			c.summaryRows = false
 			c.inCodeBlock = false
-			fmt.Fprintln(c.Out, c.color(colorLightGray, strings.Repeat("─", dividerWidth)))
+			fmt.Fprintln(c.Out, c.color(colorDim, strings.Repeat("─", dividerWidth)))
 			fmt.Fprintln(c.Out)
 		}
 	}
@@ -981,6 +961,7 @@ func (c *Console) replaySession() {
 		}
 	}
 
+	printedTurn := false
 	for _, m := range sess.Messages {
 		switch m.Role {
 		case "user":
@@ -988,21 +969,31 @@ func (c *Console) replaySession() {
 			if strings.HasPrefix(text, "=== SESSION SUMMARY ===") {
 				continue
 			}
-			if strings.HasPrefix(text, runtime.JobNotificationPrefix) {
-				c.replayJobNotices(text)
-				continue
-			}
 			c.closeOutputLine()
 			c.contentStarted = false
-			c.blazeLabelShown = false
+			c.turnOutputStarted = false
+			c.bulletPending = false
 			c.toolsStarted = false
+			if strings.HasPrefix(text, runtime.JobNotificationPrefix) {
+				// Job notices start a wake turn: they are its header rows, like a user prompt.
+				if printedTurn {
+					fmt.Fprintln(c.Out)
+				}
+				c.replayJobNotices(text)
+				printedTurn = true
+				continue
+			}
 			if text == runtime.UserAbortMessage {
 				c.OnSystem("aborted by user")
 				continue
 			}
-			fmt.Fprintln(c.Out, c.userLabel())
-			fmt.Fprintln(c.Out, c.userText(text))
-			fmt.Fprintln(c.Out)
+			if printedTurn {
+				fmt.Fprintln(c.Out)
+			}
+			fmt.Fprintln(c.Out, c.userRule())
+			fmt.Fprintln(c.Out, userPrompt+c.userText(stripContextMarker(text)))
+			fmt.Fprintln(c.Out, c.userRule())
+			printedTurn = true
 		case "assistant":
 			if text, _ := m.Content.(string); text != "" {
 				c.renderContent(text)
@@ -1017,7 +1008,7 @@ func (c *Console) replaySession() {
 				id, _ := call["id"].(string)
 				c.renderToolCall(name, c.Agent.Tools.FormatArgs(name, json.RawMessage(arguments)))
 				if result, ok := results[id]; ok {
-					c.renderToolResultLine(name, result, false, false)
+					c.renderToolResultLine("  ", result, 0, false)
 				} else {
 					if c.lastToolArgs != "" {
 						fmt.Fprintln(c.Out)
@@ -1028,6 +1019,20 @@ func (c *Console) replaySession() {
 		}
 	}
 	c.closeOutputLine()
+	if printedTurn {
+		fmt.Fprintln(c.Out)
+	}
+}
+
+// stripContextMarker removes the trailing "[context: ...]" marker written by the runtime.
+//
+// WHAT:  Returns the user text without the "\n\n[context: ...]" suffix; other text unchanged.
+func stripContextMarker(text string) string {
+	const marker = "\n\n[context: "
+	if i := strings.LastIndex(text, marker); i >= 0 && strings.HasSuffix(text, "]") {
+		return text[:i]
+	}
+	return text
 }
 
 // replayText returns the text of stored message content: a string, or the text parts of a structured list.
@@ -1095,7 +1100,36 @@ func (c *Console) OnSystem(message string) {
 	c.lockOutput()
 	defer c.unlockOutput()
 	c.ensureLineBreakBeforeBlock()
-	fmt.Fprintln(c.Out, c.color(colorOrange, "⚡ System: "+message))
+	if c.writeJobNotice(message) {
+		return
+	}
+	fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "! "+message))
+}
+
+// writeJobNotice renders a background job notice as the header row of a wake turn.
+//
+// WHAT:  "job #<n> done: <purpose>" prints as a green "✓ " row and "job #<n> killed by user: <purpose>"
+// as a yellow "■ " row, both at column 0 with the job header in bold, like the user prompt row.
+// PARAMS: message — the system notification text. RETURNS: false when message is not a job notice.
+// HOW:   Parsed from the message form built by replayJobNotices; the wording stays unchanged.
+// The caller holds the output lock.
+func (c *Console) writeJobNotice(message string) bool {
+	if !strings.HasPrefix(message, "job #") {
+		return false
+	}
+	id, rest, ok := strings.Cut(strings.TrimPrefix(message, "job #"), " ")
+	if !ok {
+		return false
+	}
+	if purpose, done := strings.CutPrefix(rest, "done: "); done {
+		fmt.Fprintln(c.Out, c.color(colorFgGreen, "✓ ")+c.bold("job #"+id+" done:")+" "+purpose)
+		return true
+	}
+	if purpose, killed := strings.CutPrefix(rest, "killed by user: "); killed {
+		fmt.Fprintln(c.Out, c.color(colorFgYellow, "■ ")+c.bold("job #"+id+" killed by user:")+" "+purpose)
+		return true
+	}
+	return false
 }
 
 // OnAgentActivity renders a worker run as a demarcated indented block in the console transport.
@@ -1110,58 +1144,42 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 
 	if activity.Kind == "started" {
 		c.ensureLineBreakBeforeBlock()
+		c.startTurnOutput()
 		c.toolsStarted = true
+		text := "┌ Worker " + activity.Agent + " started"
 		if activity.Text != "" {
-			fmt.Fprintln(c.Out, c.color(colorOrange, "── Worker "+activity.Agent+" started: "+activity.Text+" ──"))
-		} else {
-			fmt.Fprintln(c.Out, c.color(colorOrange, "── Worker "+activity.Agent+" started ──"))
+			text += ": " + activity.Text
 		}
+		fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, text))
 		return
 	}
 	if activity.Kind == "tool_call" {
 		if activity.Tool == "compaction" && c.agentToolAgent == activity.Agent && c.lastToolArgs != "" && c.openToolName == activity.Tool {
-			fmt.Fprintf(c.Out, " %s …", c.color(colorCtx, activity.Text))
+			fmt.Fprintf(c.Out, " %s …", c.color(colorDim, activity.Text))
 			return
 		}
 		c.ensureLineBreakBeforeBlock()
+		c.startTurnOutput()
 		c.toolsStarted = true
 		c.agentToolAgent = activity.Agent
 		c.lastToolArgs = activity.Text
 		c.openToolName = activity.Tool
-		fmt.Fprintf(c.Out, "  %s %s …", c.color(colorGreen, tools.ToolEmoji(activity.Tool)), c.color(colorCtx, activity.Text))
+		fmt.Fprintf(c.Out, "  %s", c.color(colorDim, "│ ▸ "+activity.Text+" …"))
 		return
 	}
 	if activity.Kind == "tool_result" {
-		badge, content, colorCode := parseToolResult(activity.Text)
 		if c.agentToolAgent != activity.Agent || c.lastToolArgs == "" {
-			c.ensureLineBreakBeforeBlock()
-			fmt.Fprintf(c.Out, "  %s %s", c.color(colorGreen, tools.ToolEmoji(activity.Tool)), c.color(colorCtx, activity.Tool))
-		} else {
 			c.lastToolArgs = ""
-			c.agentToolAgent = ""
 		}
-		if badge == "DONE" {
-			ctx := ""
-			if activity.LastPromptTokens > 0 {
-				ctx = "  " + c.color(colorCtx, "CTX: "+formatCompactInt(activity.LastPromptTokens))
-			}
-			fmt.Fprintf(c.Out, " %s%s\n", c.color(colorBrightGreen, "✔️"), ctx)
-		} else if badge == "LARGE" {
-			ctx := ""
-			if activity.LastPromptTokens > 0 {
-				ctx = "  " + c.color(colorCtx, "CTX: "+formatCompactInt(activity.LastPromptTokens))
-			}
-			fmt.Fprintf(c.Out, " %s%s\n", c.color(colorOrange, "⚠️ "+content), ctx)
-		} else if badge == "ERROR" {
-			fmt.Fprintf(c.Out, " %s\n", c.color(colorCode, "✖️"))
-		} else {
-			content = formatErrorDetail(content)
-			fmt.Fprintf(c.Out, " %s %s\n", c.color(colorCode, badge), c.color(colorCode, content))
-		}
+		c.agentToolAgent = ""
+		c.renderToolResultLine(workerGutter, activity.Text, activity.LastPromptTokens, false)
 		return
 	}
 	if activity.Kind == "completed" {
 		c.ensureLineBreakBeforeBlock()
+		if c.agentToolAgent == activity.Agent && c.lastToolArgs != "" {
+			fmt.Fprintln(c.Out)
+		}
 		if c.agentToolAgent == activity.Agent {
 			c.agentToolAgent = ""
 			c.lastToolArgs = ""
@@ -1170,16 +1188,19 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 		if text == "" {
 			text = "completed"
 		}
-		fmt.Fprintln(c.Out, c.color(colorOrange, "── Worker finished: "+text+" ──"))
+		fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "└ Worker finished: "+text))
 		return
 	}
 	if activity.Status == "error" {
 		c.ensureLineBreakBeforeBlock()
+		if c.agentToolAgent == activity.Agent && c.lastToolArgs != "" {
+			fmt.Fprintln(c.Out)
+		}
 		if c.agentToolAgent == activity.Agent {
 			c.agentToolAgent = ""
 			c.lastToolArgs = ""
 		}
-		fmt.Fprintln(c.Out, c.color(colorOrange, "── Worker finished: "+activity.Kind+": "+activity.Text+" ──"))
+		fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "└ Worker finished: "+activity.Kind+": "+activity.Text))
 		return
 	}
 
@@ -1188,7 +1209,7 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 	if activity.Text != "" {
 		text += ": " + activity.Text
 	}
-	fmt.Fprintln(c.Out, c.color(colorOrange, "⚡ "+text))
+	fmt.Fprintln(c.Out, "  "+c.color(colorDim, "│ ")+c.color(colorFgYellow, "! "+text))
 }
 
 // OnMaintenanceCall renders an internal runtime operation using tool-style inline output.
@@ -1215,7 +1236,7 @@ func (c *Console) appendToOpenToolLine(name string, args string) bool {
 		return false
 	}
 	c.setStatusPhaseLocked("Tool", "", 0)
-	fmt.Fprintf(c.Out, " %s …", c.color(colorCtx, args))
+	fmt.Fprintf(c.Out, " %s …", c.color(colorDim, args))
 	return true
 }
 
@@ -1291,12 +1312,8 @@ func (c *Console) renderContent(delta string) {
 		}
 		c.contentStarted = true
 		c.ensureLineBreakBeforeBlock()
-		// The label marks the assistant's turn once; it is not repeated after tool groups.
-		if !c.blazeLabelShown {
-			c.blazeLabelShown = true
-			fmt.Fprint(c.Out, c.blazeLabel())
-			fmt.Fprintln(c.Out)
-		}
+		c.startTurnOutput()
+		c.bulletPending = true
 	}
 	c.contentBuffer += delta
 	for {
@@ -1309,9 +1326,75 @@ func (c *Console) renderContent(delta string) {
 		c.contentBuffer = c.contentBuffer[idx+1:]
 	}
 	if c.contentBuffer != "" && !c.inCodeBlock && !shouldBufferMarkdownLine(c.contentBuffer) {
-		c.writeRenderedLine(c.renderInline(c.contentBuffer), false)
-		c.contentBuffer = ""
+		// The trailing word (from the last space on) stays buffered until its end is known.
+		if cut := strings.LastIndexByte(c.contentBuffer, ' '); cut > 0 {
+			if !c.lineFlushed {
+				c.proseHang = c.hangFor("")
+			}
+			c.lineFlushed = true
+			c.writeProse(c.renderInline(c.contentBuffer[:cut]), false)
+			c.contentBuffer = c.contentBuffer[cut:]
+		}
 	}
+}
+
+// writeProse writes assistant prose at the wrap width, continuing an open row when one is pending.
+//
+// WHAT:  Writes one prose row, or the rest of one, with word wrap and the block's hanging indent.
+// HOW:   The open row's column is kept in the Console so streamed partial writes wrap from the
+// current column; SGR sequences are zero width and never split.
+func (c *Console) writeProse(text string, terminated bool) {
+	r := proseRow{widthOf: c.proseWidth, w: c.proseWidth(), hang: c.proseHang, col: c.proseCol, start: c.proseStart}
+	if text != "" && !c.lineOpen {
+		r.out.WriteString(c.contentLead())
+		r.col, r.start = 2, 2
+	}
+	r.layout(text)
+	fmt.Fprint(c.Out, r.out.String())
+	c.proseCol, c.proseStart = r.col, r.start
+	if terminated {
+		fmt.Fprintln(c.Out)
+		c.lineOpen = false
+		return
+	}
+	c.lineOpen = text != ""
+}
+
+// userRule returns the dim rule that frames a user message, as wide as the prose wrap.
+//
+// WHAT:  One row of dim "─" at the prose wrap width, starting at column 0.
+// HOW:   Width is read on each call, so a live header rule follows the current terminal width.
+func (c *Console) userRule() string {
+	return c.color(colorDim, strings.Repeat("─", c.proseWidth()))
+}
+
+// startUserTurn prints the bottom rule under a submitted user message.
+//
+// WHAT:  Called once per submitted non-empty message that starts a turn; the submitted text row is
+// already in scrollback above it. startTurnOutput adds the blank row before the first output.
+func (c *Console) startUserTurn() {
+	fmt.Fprintln(c.Out, c.userRule())
+}
+
+// proseWidth returns the wrap width of assistant prose: terminal columns minus one, at most 100.
+func (c *Console) proseWidth() int {
+	if w := c.terminalWidth() - 1; w < maxProseWidth {
+		return w
+	}
+	return maxProseWidth
+}
+
+// marginPrefix returns the gutter that starts every row of a content block, without the marker.
+func (c *Console) marginPrefix() string {
+	if c.summaryRows {
+		return colorDim + "│ " + colorReset
+	}
+	return "  "
+}
+
+// hangFor returns the continuation prefix under a marker: the margin plus spaces for the marker's width.
+func (c *Console) hangFor(marker string) string {
+	return c.marginPrefix() + strings.Repeat(" ", proseTextWidth(marker))
 }
 
 // OnToolCall is called before a tool is executed.
@@ -1334,12 +1417,7 @@ func (c *Console) OnToolCall(name string, args string) {
 // The caller holds the output lock.
 func (c *Console) renderToolCall(name string, args string) {
 	c.ensureLineBreakBeforeBlock()
-	// A turn whose first assistant output is a tool call still opens with the label.
-	if !c.blazeLabelShown {
-		c.blazeLabelShown = true
-		fmt.Fprint(c.Out, c.blazeLabel())
-		fmt.Fprintln(c.Out)
-	}
+	c.startTurnOutput()
 	c.toolsStarted = true
 
 	// Insert blank line before the first tool in a group after content,
@@ -1352,23 +1430,35 @@ func (c *Console) renderToolCall(name string, args string) {
 	c.lastToolArgs = args
 	c.openToolName = name
 
-	if args != "" {
-		fmt.Fprintf(c.Out, "%s %s", c.color(colorGreen, tools.ToolEmoji(name)), c.color(colorCtx, args))
-		if name != "worker" {
-			fmt.Fprint(c.Out, " …")
-		} else {
-			// Child activity follows the delegation call, so it must start on a fresh line.
-			fmt.Fprintln(c.Out)
-			c.lastToolArgs = ""
-		}
+	if args == "" {
+		return
 	}
+	if name != "worker" {
+		fmt.Fprint(c.Out, "  "+c.color(colorDim, "▸ "+args+" …"))
+		return
+	}
+	// Child activity follows the delegation call, so it must start on a fresh line.
+	fmt.Fprintln(c.Out, "  "+c.color(colorDim, "▸ "+args))
+	c.lastToolArgs = ""
+}
+
+// startTurnOutput separates the first output of a turn from the submitted user line.
+//
+// WHAT:  Prints one blank line before the turn's first content or tool output.
+// HOW:   Runs once per turn; replay marks the turn through the same flag.
+func (c *Console) startTurnOutput() {
+	if c.turnOutputStarted {
+		return
+	}
+	c.turnOutputStarted = true
+	fmt.Fprintln(c.Out)
 }
 
 // OnToolResult is called after a tool has finished.
-// Prints a single line: tool emoji + purpose + status symbol.
+// Prints a single line: purpose + status mark.
 // Appends the status to the pending line printed by OnToolCall to avoid broken output
 // when the purpose wraps across multiple terminal lines.
-// Success: ✔️. Error: ✖️ <message>. Timeout: ⏱ <message>.
+// Success: ✓. Error: ✗ <message>. Timeout or LARGE: ! <message>.
 //
 // WHAT:  Displays tool result inline with the deferred tool call line.
 // PARAMS: name — tool name; result — the raw tool output.
@@ -1383,85 +1473,71 @@ func (c *Console) renderToolResult(name string, result string, showContext bool,
 	}
 	c.lockOutput()
 	defer c.unlockOutput()
-	c.renderToolResultLine(name, result, showContext, showDetail)
+	ctxTokens := 0
+	if showContext {
+		ctxTokens = c.lastPromptTokens
+	}
+	c.renderToolResultLine("  ", result, ctxTokens, showDetail)
 	c.startSpinnerLocked("Wait", c.providerTimeout(provider.PhaseWaitingFirstEvent))
 }
 
-// renderToolResultLine prints the result part of a tool line; shared by live output and session replay.
-// The caller holds the output lock.
-func (c *Console) renderToolResultLine(name string, result string, showContext bool, showDetail bool) {
-	badge, content, colorCode := parseToolResult(result)
+// renderToolResultLine prints the result part of a tool line; shared by live output, session replay, and workers.
+//
+// WHAT:  Appends the result to the open tool line, or starts a line with gutter and "▸" when none is open.
+// HOW:   Results: ✓ green, ✗ red, "!" yellow for timeout and LARGE. ctxTokens > 0 adds a dim "ctx" figure to DONE and LARGE;
+// showDetail adds the success or error detail. The caller holds the output lock.
+func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens int, showDetail bool) {
+	c.lineOpen = false
+	badge, content, _ := parseToolResult(result)
 	if showDetail && badge == "DONE" && strings.HasPrefix(strings.TrimSpace(result), "ok") {
 		content = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(result), "ok"))
 	}
-	icon := c.color(colorGreen, tools.ToolEmoji(name))
-	args := c.lastToolArgs
+	open := c.lastToolArgs != ""
 	c.lastToolArgs = ""
 
+	ctx := ""
+	if ctxTokens > 0 && (badge == "DONE" || badge == "LARGE") {
+		ctx = "  " + c.color(colorDim, "ctx "+formatCompactInt(ctxTokens))
+	}
+	var line, extra string
 	switch badge {
 	case "DONE":
-		ctx := ""
-		if showContext && c.lastPromptTokens > 0 {
-			ctx = "  " + c.color(colorCtx, "CTX: "+formatCompactInt(c.lastPromptTokens))
-		}
 		detail := ""
 		if showDetail && content != "" {
-			detail = "  " + c.color(colorBrightGreen, content)
+			detail = "  " + c.color(colorDim, content)
 		}
-		if args != "" {
-			fmt.Fprintf(c.Out, " %s%s%s\n", c.color(colorBrightGreen, "✔️"), detail, ctx)
-		} else {
-			fmt.Fprintf(c.Out, "%s %s%s%s\n",
-				icon,
-				c.color(colorBrightGreen, "✔️"),
-				detail,
-				ctx,
-			)
-		}
+		line = " " + c.color(colorFgGreen, "✓") + detail + ctx
 	case "LARGE":
-		ctx := ""
-		if showContext && c.lastPromptTokens > 0 {
-			ctx = "  " + c.color(colorCtx, "CTX: "+formatCompactInt(c.lastPromptTokens))
-		}
-		warning := c.color(colorOrange, "⚠️ "+content)
-		if args != "" {
-			fmt.Fprintf(c.Out, " %s%s\n", warning, ctx)
-		} else {
-			fmt.Fprintf(c.Out, "%s %s%s\n", icon, warning, ctx)
-		}
+		line = " " + c.color(colorFgYellow, "! "+content) + ctx
 	case "ERROR":
 		if showDetail {
-			content = formatErrorDetail(content)
-			if args != "" {
-				fmt.Fprintf(c.Out, " %s %s\n", c.color(colorCode, "✖️"), c.color(colorCode, content))
-			} else {
-				fmt.Fprintf(c.Out, "%s %s %s\n", icon, c.color(colorCode, "✖️"), c.color(colorCode, content))
-			}
-		} else if args != "" {
-			fmt.Fprintf(c.Out, " %s\n", c.color(colorCode, "✖️"))
+			line = " " + c.color(colorFgRed, "✗ "+formatErrorDetail(content))
 		} else {
-			fmt.Fprintf(c.Out, "%s %s\n", icon, c.color(colorCode, "✖️"))
+			line = " " + c.color(colorFgRed, "✗")
 		}
 	case "TIMEOUT":
-		if content != "" {
-			content = strings.ReplaceAll(content, "\n", " ")
-		}
-		if args != "" && showDetail {
-			fmt.Fprintf(c.Out, " %s %s\n", c.color(colorCode, "⏱"), c.color(colorCode, content))
-		} else if args != "" {
-			fmt.Fprintf(c.Out, " %s\n", c.color(colorCode, "⏱"))
+		content = strings.ReplaceAll(content, "\n", " ")
+		switch {
+		case open && !showDetail:
+			line = " " + c.color(colorFgYellow, "!")
 			if content != "" {
-				fmt.Fprintf(c.Out, "  %s\n", c.color(colorCode, content))
+				extra = "    " + c.color(colorFgYellow, content)
 			}
-		} else {
-			fmt.Fprintf(c.Out, "%s %s %s\n",
-				icon,
-				c.color(colorCode, "⏱"),
-				c.color(colorCode, content),
-			)
+		case content == "":
+			line = " " + c.color(colorFgYellow, "!")
+		default:
+			line = " " + c.color(colorFgYellow, "! "+content)
 		}
+	default:
+		return
 	}
-	c.lineOpen = false
+	if !open {
+		fmt.Fprint(c.Out, gutter+c.color(colorDim, "▸"))
+	}
+	fmt.Fprintln(c.Out, line)
+	if extra != "" {
+		fmt.Fprintln(c.Out, extra)
+	}
 }
 
 // RequestSudoApproval prompts the user for confirmation before executing a sudo command.
@@ -1547,7 +1623,7 @@ func parseToolResult(result string) (badge, content, colorCode string) {
 	case "ERROR":
 		return badge, content, colorRed
 	default:
-		return badge, content, colorBrightGreen
+		return badge, content, colorGreen
 	}
 }
 
@@ -1593,6 +1669,14 @@ func formatTurnError(err error) string {
 // WHY:   Full Markdown parsing is unnecessary for the console REPL, but raw Markdown reads poorly.
 // PARAMS: line — one line without trailing newline; terminated — whether the source line ended with '\n'.
 func (c *Console) renderLine(line string, terminated bool) {
+	if c.lineFlushed {
+		// The rest of a source line already partly written is inline text, never a block marker.
+		if terminated {
+			c.lineFlushed = false
+		}
+		c.writeProse(c.renderInline(line), terminated)
+		return
+	}
 	trimmed := strings.TrimSpace(line)
 
 	if strings.HasPrefix(trimmed, "```") {
@@ -1604,7 +1688,12 @@ func (c *Console) renderLine(line string, terminated bool) {
 	}
 
 	if c.inCodeBlock {
-		c.writeRenderedLine("    "+line, terminated)
+		// The summary bar already supplies the "│ " gutter, so its code rows are only indented.
+		if c.summaryRows {
+			c.writeRenderedLine("    "+line, terminated)
+			return
+		}
+		c.writeRenderedLine(colorDim+"│ "+colorReset+line, terminated)
 		return
 	}
 
@@ -1625,35 +1714,41 @@ func (c *Console) renderLine(line string, terminated bool) {
 		for i, cell := range cells {
 			cells[i] = c.renderInline(cell)
 		}
-		c.writeRenderedLine("  "+strings.Join(cells, "  -  "), terminated)
+		c.proseHang = c.hangFor("")
+		c.writeProse(strings.Join(cells, "  -  "), terminated)
 		return
 	}
 
-	if level, title, ok := parseHeading(line); ok {
-		rendered := c.renderInline(title)
-		rendered = c.color(colorBlue, c.bold(rendered))
-		if level == 1 {
-			rendered = strings.ToUpper(rendered)
-		}
-		c.writeRenderedLine(rendered, terminated)
+	if _, title, ok := parseHeading(line); ok {
+		c.proseHang = c.hangFor("")
+		c.writeProse(c.color(colorBlue, c.bold(c.renderInline(title))), terminated)
 		return
 	}
 
+	indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
 	if item, ok := parseBullet(line); ok {
-		c.writeRenderedLine("  - "+c.renderInline(item), terminated)
+		marker := indent + "• "
+		c.proseHang = c.hangFor(marker)
+		c.writeProse(marker+c.renderInline(item), terminated)
 		return
 	}
 
 	if prefix, item, ok := parseNumbered(line); ok {
-		c.writeRenderedLine("  "+prefix+" "+c.renderInline(item), terminated)
+		marker := indent + prefix + " "
+		c.proseHang = c.hangFor(marker)
+		c.writeProse(marker+c.renderInline(item), terminated)
 		return
 	}
 
-	c.writeRenderedLine(c.renderInline(line), terminated)
+	c.proseHang = c.hangFor("")
+	c.writeProse(c.renderInline(line), terminated)
 }
 
 // writeRenderedLine writes one rendered line and updates line-open tracking.
 func (c *Console) writeRenderedLine(text string, terminated bool) {
+	if text != "" && !c.lineOpen {
+		text = c.contentLead() + text
+	}
 	if terminated {
 		fmt.Fprintln(c.Out, text)
 		c.lineOpen = false
@@ -1661,6 +1756,22 @@ func (c *Console) writeRenderedLine(text string, terminated bool) {
 	}
 	fmt.Fprint(c.Out, text)
 	c.lineOpen = text != ""
+}
+
+// contentLead returns the gutter that starts a content row.
+//
+// WHAT:  The "│ " bar in the session summary; the "● " marker on the first row of a content block;
+// otherwise the two-column margin.
+// HOW:   Called only at the start of a row with text; clears the bullet so later blocks mark again.
+func (c *Console) contentLead() string {
+	if c.summaryRows {
+		return colorDim + "│ " + colorReset
+	}
+	if c.bulletPending {
+		c.bulletPending = false
+		return colorFgYellow + "● " + colorReset
+	}
+	return "  "
 }
 
 // reLink matches Markdown links [text](url).
@@ -1683,7 +1794,7 @@ func (c *Console) renderInline(text string) string {
 		return c.color(colorItalic, s)
 	})
 	text = c.toggleDelimited(text, "`", func(s string) string {
-		return c.color(colorOrange, s)
+		return c.color(colorFgCyan, s)
 	})
 	text = c.renderLinks(text)
 	return text
@@ -1702,7 +1813,7 @@ func (c *Console) renderLinks(text string) string {
 		}
 		label := parts[1]
 		url := parts[2]
-		return label + " " + c.color(colorPurple, "("+url+")")
+		return label + " " + c.color(colorDim, "("+url+")")
 	})
 }
 
@@ -1824,27 +1935,12 @@ func splitTableRow(line string) []string {
 	return cells
 }
 
-// userLabel returns the "──── user" speaker label that heads each user input.
-//
-// WHAT:  Marks user input in the live editor header and in session replay.
-// WHY:   Single source for the label style so editor and replay stay identical.
-// HOW:   Plain colored rule plus bold colored name; rules align at column 0.
-func (c *Console) userLabel() string {
-	return c.color(colorUserLine, "──── ") + c.color(colorUser, "user")
-}
-
-// blazeLabel returns the "──── blaze" speaker label that opens each assistant turn.
-// WHAT:  Same layout as userLabel, in the Blaze orange.
-func (c *Console) blazeLabel() string {
-	return c.color(colorBlazeLine, "──── ") + c.color(colorOrange, "blaze")
-}
-
-// userText returns submitted user text in plain green.
+// userText returns submitted user text in bold with the default foreground.
 //
 // WHAT:  Styles user input in scrollback and in session replay.
 // WHY:   Single source so the submitted editor rows and replayed messages match.
 func (c *Console) userText(text string) string {
-	return c.color(colorUserText, text)
+	return c.bold(text)
 }
 
 // Run starts the REPL loop. Reads input, handles slash commands, and runs agent turns.
@@ -1870,8 +1966,7 @@ func (c *Console) Run() error {
 // WHY:   LineEditor owns cursor movement, redraw, history, bracketed paste, and multiline display.
 // HOW:   Enter accepts the buffer; pasted newlines remain inside it.
 func (c *Console) runTTY() error {
-	c.editor = NewLineEditor(c.Out, os.Stdin, nil)
-	c.editor.SetHeader(c.userLabel())
+	c.editor = NewLineEditor(c.Out, os.Stdin, func() string { return userPrompt })
 	c.editor.SetSubmitStyle(c.userText)
 	defer func() { c.editor = nil }()
 	if c.statusBarHeight() >= 3 {
@@ -1895,6 +1990,7 @@ func (c *Console) runTTY() error {
 			continue
 		}
 		c.refreshContextMax()
+		c.editor.SetHeader(c.userRule())
 		line, err := c.editor.ReadLine(context.Background())
 		if errors.Is(err, ErrInterrupt) || errors.Is(err, ErrWake) {
 			continue
@@ -1938,7 +2034,7 @@ func (c *Console) runTTY() error {
 			}
 		}
 
-		fmt.Fprintln(c.Out)
+		c.startUserTurn()
 		c.resetTurnState()
 		c.pinStatusBar()
 
@@ -1964,6 +2060,7 @@ func (c *Console) finishTurn(turnErr error) {
 	if aborted {
 		c.OnSystem("aborted by user")
 	}
+	fmt.Fprintln(c.Out)
 }
 
 // shortcutNextFavoriteModel cycles the favorite model and shows the updated status bar.
@@ -2099,10 +2196,13 @@ func (c *Console) persistActiveModel() error {
 
 func (c *Console) resetTurnState() {
 	c.contentStarted = false
-	c.blazeLabelShown = false
+	c.turnOutputStarted = false
+	c.bulletPending = false
+	c.summaryRows = false
 	c.assistantContentRendered = false
 	c.contentBuffer = ""
 	c.inCodeBlock = false
+	c.lineFlushed = false
 	c.lineOpen = false
 	c.toolsStarted = false
 	c.lastToolArgs = ""

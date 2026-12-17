@@ -19,14 +19,13 @@ import (
 )
 
 // statusBarBG is the dark background escape that starts every status bar.
-const statusBarBG = "\x1b[48;5;236m"
 
 // TestStartupSplashHasNoStatusBar verifies the splash prints no bar; the bar
 // appears only with the first prompt lane.
 func TestStartupSplashHasNoStatusBar(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.showStartupSplash()
-	if strings.Contains(out.String(), statusBarBG) {
+	if strings.Contains(out.String(), "CTX ") {
 		t.Fatalf("splash printed a status bar:\n%q", out.String())
 	}
 	if !strings.Contains(out.String(), "Session") {
@@ -109,7 +108,7 @@ func TestSwitchCommandsShowNoBarOrConfirmation(t *testing.T) {
 		if strings.Contains(out.String(), "Agent set to") {
 			t.Fatalf("mode switch kept confirmation: %q", out.String())
 		}
-		if strings.Contains(out.String(), statusBarBG) {
+		if strings.Contains(out.String(), "CTX ") {
 			t.Fatalf("mode switch printed a bar line: %q", out.String())
 		}
 	})
@@ -132,7 +131,7 @@ func TestShortcutSwitchesUpdateLane(t *testing.T) {
 		c, out := newConsole(mockAgent(t))
 		laneEditor(c, out)
 		c.shortcutNextFavoriteModel()
-		if !strings.Contains(out.String(), statusBarBG) {
+		if !strings.Contains(out.String(), "CTX ") {
 			t.Fatalf("lane missing after Ctrl+\\: %q", out.String())
 		}
 		if c.Agent.Config.Roles.Default != "test/other-model" {
@@ -157,7 +156,7 @@ func TestShortcutSwitchesUpdateLane(t *testing.T) {
 		if c.Agent.ReasoningLevel == "" {
 			t.Fatal("Ctrl+] did not set a reasoning level")
 		}
-		if !strings.Contains(out.String(), statusBarBG) {
+		if !strings.Contains(out.String(), "CTX ") {
 			t.Fatalf("lane missing after Ctrl+]: %q", out.String())
 		}
 	})
@@ -170,7 +169,7 @@ func TestShortcutSwitchesUpdateLane(t *testing.T) {
 		if !strings.Contains(out.String(), "\x1b[1A\r\x1b[J") {
 			t.Fatalf("switch did not clear the old frame from its origin: %q", out.String())
 		}
-		if !strings.Contains(out.String(), statusBarBG) {
+		if !strings.Contains(out.String(), "CTX ") {
 			t.Fatalf("lane missing after switch repaint: %q", out.String())
 		}
 	})
@@ -228,7 +227,7 @@ func statusBarModelSegment(t *testing.T, c *Console) string {
 	if strings.HasPrefix(plain, "|") {
 		t.Fatalf("status bar %q must not start with a leading separator", plain)
 	}
-	end := strings.Index(plain, "|")
+	end := strings.Index(plain, " · ")
 	if end < 0 {
 		t.Fatalf("status bar %q has no separator after the model segment", plain)
 	}
@@ -395,10 +394,10 @@ func TestStatusBarShowsContextMax(t *testing.T) {
 	if plain := stripANSICodes(bar); !strings.Contains(plain, "CTX 12k/40k/128k") {
 		t.Fatalf("status bar missing CTX 12k/40k/128k: %q", plain)
 	}
-	if !strings.Contains(bar, statusCtxThresholdColor+"40k") {
+	if !strings.Contains(bar, colorGreen+"40k") {
 		t.Fatalf("threshold not green: %q", bar)
 	}
-	if !strings.Contains(bar, statusCtxMaxColor+"128k") {
+	if !strings.Contains(bar, colorRed+"128k") {
 		t.Fatalf("max not red: %q", bar)
 	}
 }
@@ -411,7 +410,7 @@ func TestStatusBarThresholdWarnsAboveEightyPercent(t *testing.T) {
 	c.contextMax = 128000
 	c.contextMaxModel = c.Agent.ModelID
 
-	if bar := c.buildStatusBar(); !strings.Contains(bar, statusCtxWarnColor+"110k") {
+	if bar := c.buildStatusBar(); !strings.Contains(bar, colorOrange+"110k") {
 		t.Fatalf("threshold not yellow above 80%% of max: %q", bar)
 	}
 }

@@ -20,7 +20,7 @@ import (
 
 const (
 	maxJobRows      = 4
-	jobRowColor     = "\033[38;5;252m"
+	jobRowColor     = "\033[2m"
 	jobRowReset     = "\033[0m"
 	jobTickInterval = time.Second
 )
@@ -173,8 +173,10 @@ func (c *Console) startWakeWatcher(ed *LineEditor) func() {
 }
 
 // runWakeTurn runs a turn for finished jobs with the same pin, abort, and finish flow as a normal turn.
+//
+// HOW:   No extra blank line: finishTurn already leaves one, and the editor's cleared frame
+// (ErrWake) leaves the cursor on the row the notices take.
 func (c *Console) runWakeTurn() {
-	fmt.Fprintln(c.Out)
 	c.resetTurnState()
 	c.pinStatusBar()
 

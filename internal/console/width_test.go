@@ -106,13 +106,9 @@ func TestAdvanceRunesWrapAndWide(t *testing.T) {
 	}
 }
 
-// TestVisibleWidthOfSpeakerLabels pins the speaker labels: a 4-column rule, a space, then the name.
-func TestVisibleWidthOfSpeakerLabels(t *testing.T) {
-	c, _ := newConsole(mockAgent(t))
-	if got := visibleWidth([]rune(c.userLabel())); got != 9 {
-		t.Fatalf("userLabel() visible width = %d, want 9: %q", got, c.userLabel())
-	}
-	if got := visibleWidth([]rune(c.blazeLabel())); got != 10 {
-		t.Fatalf("blazeLabel() visible width = %d, want 10: %q", got, c.blazeLabel())
+// TestVisibleWidthOfUserPrompt pins the editor prompt at two columns: the glyph and a space.
+func TestVisibleWidthOfUserPrompt(t *testing.T) {
+	if got := visibleWidth([]rune(userPrompt)); got != 2 {
+		t.Fatalf("userPrompt visible width = %d, want 2: %q", got, userPrompt)
 	}
 }

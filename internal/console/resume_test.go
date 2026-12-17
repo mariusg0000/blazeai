@@ -199,7 +199,7 @@ func TestReplaySessionFull(t *testing.T) {
 		t.Error("spinner label in replay")
 	}
 	pos := -1
-	for _, want := range []string{"Session summary", "│ Goal: test", "│     code", "──── user\nhi", "──── blaze", "hello x", "Reading file", "✔️", "done"} {
+	for _, want := range []string{"Session summary", "│ Goal: test", "│     code", "❯ hi", "●", "hello x", "Reading file", "✓", "done"} {
 		i := strings.Index(out[pos+1:], want)
 		if i < 0 {
 			t.Fatalf("missing or out of order %q in:\n%s", want, out)
@@ -211,11 +211,11 @@ func TestReplaySessionFull(t *testing.T) {
 // TestReplayUserTextGreen verifies replayed user text is plain green under its label.
 func TestReplayUserTextGreen(t *testing.T) {
 	raw := replayFixture(t, "", []session.Message{{Role: "user", Content: "hi"}})
-	if !strings.Contains(stripANSICodes(raw), "──── user\nhi\n") {
+	if !strings.Contains(stripANSICodes(raw), "❯ hi\n") {
 		t.Fatalf("label line not followed by user text:\n%s", stripANSICodes(raw))
 	}
-	if !strings.Contains(raw, "\033[32mhi\033[0m\n") {
-		t.Fatalf("user text not plain green: %q", raw)
+	if !strings.Contains(raw, "\033[1mhi\033[0m\n") {
+		t.Fatalf("user text not bold: %q", raw)
 	}
 }
 
@@ -224,7 +224,7 @@ func TestReplayToolError(t *testing.T) {
 		{Role: "assistant", ToolCalls: readCall("c1")},
 		{Role: "tool", ToolCallID: "c1", Content: "error: boom"},
 	}))
-	if !strings.Contains(out, "✖️") || strings.Contains(out, "Session summary") {
+	if !strings.Contains(out, "✗") || strings.Contains(out, "Session summary") {
 		t.Errorf("got:\n%s", out)
 	}
 }
@@ -238,7 +238,7 @@ func TestReplayAbortAndRepair(t *testing.T) {
 	if !strings.Contains(out, "aborted by user") || strings.Contains(out, "urgent abort") {
 		t.Errorf("abort notice wrong:\n%s", out)
 	}
-	if !strings.Contains(out, "──── user\n"+repair) {
+	if !strings.Contains(out, "❯ "+repair) {
 		t.Errorf("repair text altered:\n%s", out)
 	}
 }
@@ -253,7 +253,7 @@ func TestReplayJobNotices(t *testing.T) {
 			t.Fatalf("missing notice %q in:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "body text") || strings.Contains(out, "──── user") {
+	if strings.Contains(out, "body text") || strings.Contains(out, "❯ ") {
 		t.Fatalf("notification rendered as user text:\n%s", out)
 	}
 }

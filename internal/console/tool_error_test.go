@@ -17,7 +17,7 @@ func TestOnToolResultErrorBadgeOnly(t *testing.T) {
 			c.OnToolResult("shell", result)
 			c.stopSpinner()
 			plain := stripANSICodes(out.String())
-			if !strings.Contains(plain, "✖️") || strings.Contains(plain, "boom") || strings.Contains(plain, "something bad") {
+			if !strings.Contains(plain, "✗") || strings.Contains(plain, "boom") || strings.Contains(plain, "something bad") {
 				t.Errorf("result %q args=%v: want mark only, got %q", result, withArgs, plain)
 			}
 		}
@@ -31,7 +31,7 @@ func TestOnToolResultTimeoutAndLargeKeepDetail(t *testing.T) {
 	c.OnToolResult("shell", "timeout 60s exceeded")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "⏱") || !strings.Contains(plain, "60s exceeded") {
+	if !strings.Contains(plain, "!") || !strings.Contains(plain, "60s exceeded") {
 		t.Errorf("timeout detail missing: %q", plain)
 	}
 
@@ -40,7 +40,7 @@ func TestOnToolResultTimeoutAndLargeKeepDetail(t *testing.T) {
 	c.OnToolResult("shell", "output too large: 42 KB, 120 lines, saved to /s/outputs/001-shell.txt. Last lines:\nx\nExtract what you need.")
 	c.stopSpinner()
 	plain = stripANSICodes(out.String())
-	if !strings.Contains(plain, "⚠️ 42 KB") {
+	if !strings.Contains(plain, "! 42 KB") {
 		t.Errorf("large detail missing: %q", plain)
 	}
 }
@@ -52,7 +52,7 @@ func TestOnMaintenanceResultErrorKeepsDetail(t *testing.T) {
 	c.OnMaintenanceResult("compaction", "error: summary failed")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "✖️") || !strings.Contains(plain, "summary failed") {
+	if !strings.Contains(plain, "✗") || !strings.Contains(plain, "summary failed") {
 		t.Errorf("maintenance error detail missing: %q", plain)
 	}
 }

@@ -109,7 +109,7 @@ func TestStatusBarShowsContextThreshold(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
 	c.Agent.SetMaxContextTokens(40000)
 	plain := stripANSICodes(c.buildStatusBar())
-	if !strings.Contains(plain, "CTX 0/40k ") {
+	if !strings.Contains(plain, "CTX 0/40k") {
 		t.Fatalf("status bar missing threshold field: %q", plain)
 	}
 }

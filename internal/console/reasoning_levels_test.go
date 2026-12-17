@@ -40,14 +40,14 @@ func TestBuildStatusBarReasoningDefaultField(t *testing.T) {
 	workDir := truncatePathTail(c.Agent.WorkDir, 30)
 
 	plain := stripANSICodes(c.buildStatusBar())
-	want := "test/test-model" + "|" + "    " + "|" + workDir + "|CTX "
+	want := "test/test-model · " + workDir
 	if !strings.HasPrefix(plain, want) {
 		t.Fatalf("status bar = %q, want prefix %q", plain, want)
 	}
 	if strings.Contains(plain, " | ") {
 		t.Fatalf("status bar = %q must not contain spaced separators", plain)
 	}
-	if !strings.Contains(c.buildStatusBar(), statusBarReasoningAccent+"    ") {
+	if strings.Contains(c.buildStatusBar(), "\x1b[33m") {
 		t.Fatalf("default reasoning field is not bold orange: %q", c.buildStatusBar())
 	}
 }
@@ -60,14 +60,14 @@ func TestBuildStatusBarReasoningLevel(t *testing.T) {
 	workDir := truncatePathTail(c.Agent.WorkDir, 30)
 
 	plain := stripANSICodes(c.buildStatusBar())
-	want := "test/test-model" + "|" + "high" + "|" + workDir + "|CTX "
+	want := "test/test-model · high · " + workDir
 	if !strings.HasPrefix(plain, want) {
 		t.Fatalf("status bar = %q, want prefix %q", plain, want)
 	}
 	if strings.Contains(plain, " | ") {
 		t.Fatalf("status bar = %q must not contain spaced separators", plain)
 	}
-	if !strings.Contains(c.buildStatusBar(), statusBarReasoningAccent+"high") {
+	if !strings.Contains(c.buildStatusBar(), "\x1b[33mhigh") {
 		t.Fatalf("set reasoning field is not bold orange: %q", c.buildStatusBar())
 	}
 }

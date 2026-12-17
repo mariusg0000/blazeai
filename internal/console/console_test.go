@@ -146,9 +146,10 @@ func TestOnContent(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnContent("hello ")
 	c.OnContent("world")
+	c.flushPendingContent()
 	output := out.String()
-	if !strings.Contains(stripANSICodes(output), "──── blaze") {
-		t.Errorf("output missing ──── blaze label: %q", output)
+	if !strings.Contains(stripANSICodes(output), "● hello") {
+		t.Errorf("output missing ● hello: %q", output)
 	}
 	if !strings.Contains(output, "hello world") {
 		t.Errorf("output missing content: %q", output)
@@ -173,7 +174,7 @@ func TestOnContentBullet(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnContent("- item\n")
 	output := out.String()
-	if !strings.Contains(output, "  - item") {
+	if !strings.Contains(stripANSICodes(output), "● • item") {
 		t.Errorf("output missing normalized bullet: %q", output)
 	}
 }
@@ -188,7 +189,7 @@ func TestOnContentCodeFence(t *testing.T) {
 	if strings.Contains(output, "```") {
 		t.Errorf("output should not contain fence markers: %q", output)
 	}
-	if !strings.Contains(output, "    fmt.Println(42)") {
+	if !strings.Contains(stripANSICodes(output), "│ fmt.Println(42)") {
 		t.Errorf("output missing indented code line: %q", output)
 	}
 }
@@ -328,7 +329,7 @@ func TestOnToolCall(t *testing.T) {
 		t.Errorf("lastToolArgs = %q, want 'inspect package.json scripts'", c.lastToolArgs)
 	}
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "💻 inspect package.json scripts …") {
+	if !strings.Contains(plain, "▸ inspect package.json scripts …") {
 		t.Errorf("output missing tool purpose line: %q", out.String())
 	}
 }
@@ -340,8 +341,8 @@ func TestOnToolCallEmptyArgs(t *testing.T) {
 	c.OnToolResult("shell", "ok")
 	c.stopSpinner()
 	output := out.String()
-	if !strings.Contains(output, "💻") {
-		t.Errorf("output missing wrench icon: %q", output)
+	if !strings.Contains(output, "▸") {
+		t.Errorf("output missing tool marker: %q", output)
 	}
 }
 
@@ -353,7 +354,7 @@ func TestOnToolCallAfterContent(t *testing.T) {
 	c.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "hello\n\n💻 ls …") {
+	if !strings.Contains(plain, "hello\n\n  ▸ ls …") {
 		t.Errorf("output missing blank line before tool call: %q", out.String())
 	}
 }
@@ -365,7 +366,7 @@ func TestOnToolResultSuccess(t *testing.T) {
 	c.OnToolResult("shell", "exit_code: 0\nstdout:\nhi\n")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "💻 inspect package.json scripts … ✔️") {
+	if !strings.Contains(plain, "▸ inspect package.json scripts … ✓") {
 		t.Errorf("output missing appended success line: %q", plain)
 	}
 	if strings.Contains(plain, "exit_code") {
@@ -381,7 +382,7 @@ func TestOnMaintenanceResultOmitsContextAndKeepsDetailInline(t *testing.T) {
 	c.OnMaintenanceResult("compaction", "ok 20 messages pruned and summarized")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "📦 Compacting … ✔️  20 messages pruned and summarized") {
+	if !strings.Contains(plain, "▸ Compacting … ✓  20 messages pruned and summarized") {
 		t.Errorf("maintenance output missing inline completion: %q", plain)
 	}
 	if strings.Contains(plain, "CTX:") {
@@ -393,7 +394,7 @@ func TestOnMaintenanceResultOmitsContextAndKeepsDetailInline(t *testing.T) {
 	c.OnMaintenanceResult("compaction", "error: summarization failed")
 	c.stopSpinner()
 	plain = stripANSICodes(out.String())
-	if !strings.Contains(plain, " … ✖️ summarization failed") {
+	if !strings.Contains(plain, " … ✗ summarization failed") {
 		t.Errorf("maintenance output missing inline error: %q", plain)
 	}
 }
@@ -408,10 +409,10 @@ func TestOnMaintenanceCallRetryAppendsToOpenLine(t *testing.T) {
 	c.OnMaintenanceResult("compaction", "ok summary replaced")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if n := strings.Count(plain, "📦"); n != 1 {
+	if n := strings.Count(plain, "▸ Compacting"); n != 1 {
 		t.Errorf("compaction line count = %d, want 1: %q", n, plain)
 	}
-	if !strings.Contains(plain, "📦 Compacting … Compacting more … ✔️") {
+	if !strings.Contains(plain, "▸ Compacting … Compacting more … ✓") {
 		t.Errorf("retry output missing single line: %q", plain)
 	}
 }
@@ -426,10 +427,10 @@ func TestOnAgentActivityCompactionRetryAppendsToOpenLine(t *testing.T) {
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[code_abc]", Kind: "tool_result", Tool: "compaction", Status: "ok", Text: "ok summary replaced"})
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if n := strings.Count(plain, "📦"); n != 1 {
+	if n := strings.Count(plain, "▸ Compacting"); n != 1 {
 		t.Errorf("worker compaction line count = %d, want 1: %q", n, plain)
 	}
-	if !strings.Contains(plain, "📦 Compacting … Compacting more … ✔️") {
+	if !strings.Contains(plain, "▸ Compacting … Compacting more … ✓") {
 		t.Errorf("worker retry output missing single line: %q", plain)
 	}
 }
@@ -445,7 +446,7 @@ func TestOnToolResultSuccessTTY(t *testing.T) {
 	if strings.Contains(output, "\r\033[K") {
 		t.Errorf("output should not clear and redraw the tool line: %q", output)
 	}
-	if !strings.Contains(plain, "💻 inspect package.json scripts … ✔️\n") {
+	if !strings.Contains(plain, "▸ inspect package.json scripts … ✓\n") {
 		t.Errorf("TTY output missing appended success status: %q", plain)
 	}
 	if strings.Count(plain, "inspect package.json scripts") != 1 {
@@ -453,42 +454,42 @@ func TestOnToolResultSuccessTTY(t *testing.T) {
 	}
 }
 
-// TestOnToolResultErrorExitCode verifies non-zero shell exit shows ✖️ with message.
+// TestOnToolResultErrorExitCode verifies non-zero shell exit shows ✗ with message.
 func TestOnToolResultErrorExitCode(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnToolCall("shell", "inspect config")
 	c.OnToolResult("shell", "exit_code: 1\nstderr:\nfile not found\n")
 	c.stopSpinner()
 	output := out.String()
-	if !strings.Contains(output, "✖️") {
-		t.Errorf("output missing ✖️ badge: %q", output)
+	if !strings.Contains(output, "✗") {
+		t.Errorf("output missing ✗ badge: %q", output)
 	}
 	if strings.Contains(output, "file not found") {
 		t.Errorf("output must not show stderr content: %q", output)
 	}
 }
 
-// TestOnToolResultTimeout verifies timeout messages display ⏱ badge.
+// TestOnToolResultTimeout verifies timeout messages display ! badge.
 func TestOnToolResultTimeout(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnToolCall("shell", "list large directory")
 	c.OnToolResult("shell", "timeout 1s exceeded")
 	c.stopSpinner()
 	output := out.String()
-	if !strings.Contains(output, "⏱") {
-		t.Errorf("output missing ⏱ badge: %q", output)
+	if !strings.Contains(output, "!") {
+		t.Errorf("output missing ! badge: %q", output)
 	}
 }
 
-// TestOnToolResultGenericError verifies error messages display ✖️ badge.
+// TestOnToolResultGenericError verifies error messages display ✗ badge.
 func TestOnToolResultGenericError(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnToolCall("shell", "run unknown command")
 	c.OnToolResult("shell", "error: unknown tool: x")
 	c.stopSpinner()
 	output := out.String()
-	if !strings.Contains(output, "✖️") {
-		t.Errorf("output missing ✖️ badge: %q", output)
+	if !strings.Contains(output, "✗") {
+		t.Errorf("output missing ✗ badge: %q", output)
 	}
 	if strings.Contains(output, "unknown tool") {
 		t.Errorf("output must not show error content: %q", output)
@@ -502,10 +503,10 @@ func TestOnToolResultLargeSpillSingleLine(t *testing.T) {
 	c.OnToolResult("shell", "output too large: 42 KB, 120 lines, saved to /s/outputs/001-shell.txt. Last lines:\nx\nExtract what you need.")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "💻 run big command … ⚠️ 42 KB → saved to file\n") {
+	if !strings.Contains(plain, "▸ run big command … ! 42 KB → saved to file\n") {
 		t.Errorf("large refusal not rendered on the tool line: %q", plain)
 	}
-	if strings.Contains(plain, "ERROR") || strings.Contains(plain, "✖️") || strings.Contains(plain, "/s/outputs") {
+	if strings.Contains(plain, "ERROR") || strings.Contains(plain, "✗") || strings.Contains(plain, "/s/outputs") {
 		t.Errorf("large refusal leaked error badge or path: %q", plain)
 	}
 }
@@ -608,8 +609,7 @@ func TestSpinnerStopsBeforeContent(t *testing.T) {
 	c.lockOutput()
 	c.contentStarted = true
 	c.ensureLineBreakBeforeBlock()
-	fmt.Fprint(c.Out, c.blazeLabel())
-	fmt.Fprintln(c.Out)
+	c.bulletPending = true
 	c.writeRenderedLine("hello", true)
 	c.unlockOutput()
 
@@ -617,7 +617,7 @@ func TestSpinnerStopsBeforeContent(t *testing.T) {
 	if c.statusPhase != "Working" {
 		t.Fatalf("status phase = %q, want Working", c.statusPhase)
 	}
-	if !strings.Contains(plain, "──── blaze\nhello") {
+	if !strings.Contains(plain, "● hello\n") {
 		t.Fatalf("output missing assistant content after spinner: %q", plain)
 	}
 }
@@ -634,8 +634,8 @@ func TestSpinnerStopsBeforeToolCall(t *testing.T) {
 	c.ensureLineBreakBeforeBlock()
 	c.toolsStarted = true
 	c.lastToolArgs = "ls"
-	fmt.Fprintf(c.Out, "%s %s …", c.color(colorGreen, tools.ToolEmoji("shell")), c.color(colorCtx, "ls"))
-	fmt.Fprintln(c.Out, " ✔️")
+	fmt.Fprintf(c.Out, "  %s", c.color(colorDim, "▸ ls …"))
+	fmt.Fprintln(c.Out, " ✓")
 	c.toolsStarted = false
 	c.lastToolArgs = ""
 	c.unlockOutput()
@@ -645,7 +645,7 @@ func TestSpinnerStopsBeforeToolCall(t *testing.T) {
 	if c.statusPhase != "Tool" {
 		t.Fatalf("status phase = %q, want Tool", c.statusPhase)
 	}
-	if !strings.Contains(plain, "💻 ls … ✔️") {
+	if !strings.Contains(plain, "▸ ls … ✓") {
 		t.Fatalf("output missing tool line after spinner: %q", plain)
 	}
 }
@@ -701,13 +701,13 @@ func TestOnToolRoundTripAfterContent(t *testing.T) {
 	c.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
 	c.stopSpinner()
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "──── blaze\nhello") {
-		t.Errorf("content should show ──── blaze label: %q", plain)
+	if !strings.Contains(plain, "● hello") {
+		t.Errorf("content should show ● label: %q", plain)
 	}
-	if !strings.Contains(plain, "💻 inspect package.json scripts … ✔️") {
+	if !strings.Contains(plain, "▸ inspect package.json scripts … ✓") {
 		t.Errorf("tool response formatting unexpected: %q", plain)
 	}
-	if !strings.Contains(plain, "✔️  CTX: 11k") {
+	if !strings.Contains(plain, "✓  ctx 11k") {
 		t.Errorf("CTX should appear on same line after checkmark: %q", plain)
 	}
 }
@@ -725,13 +725,13 @@ func TestToolGroupConsecutive(t *testing.T) {
 	if strings.Contains(plain, "tools ") {
 		t.Errorf("expected no tools header, got %q", plain)
 	}
-	if strings.Count(plain, "CTX: 11k") != 2 {
-		t.Errorf("expected CTX after each tool, got %d: %q", strings.Count(plain, "CTX: 11k"), plain)
+	if strings.Count(plain, "ctx 11k") != 2 {
+		t.Errorf("expected CTX after each tool, got %d: %q", strings.Count(plain, "ctx 11k"), plain)
 	}
-	if !strings.Contains(plain, "💻 list root … ✔️") {
+	if !strings.Contains(plain, "▸ list root … ✓") {
 		t.Errorf("first tool call missing: %q", plain)
 	}
-	if !strings.Contains(plain, "💻 inspect config … ✔️") {
+	if !strings.Contains(plain, "▸ inspect config … ✓") {
 		t.Errorf("second tool call missing: %q", plain)
 	}
 }
@@ -750,19 +750,19 @@ func TestToolGroupInterruptedByContent(t *testing.T) {
 	if strings.Contains(plain, "tools ") {
 		t.Errorf("expected no tools header, got %q", plain)
 	}
-	if strings.Count(plain, "CTX: 11k") != 2 {
-		t.Errorf("expected CTX after each tool, got %d: %q", strings.Count(plain, "CTX: 11k"), plain)
+	if strings.Count(plain, "ctx 11k") != 2 {
+		t.Errorf("expected CTX after each tool, got %d: %q", strings.Count(plain, "ctx 11k"), plain)
 	}
-	if strings.Count(plain, "──── blaze") != 1 || !strings.HasPrefix(plain, "──── blaze\n") {
-		t.Errorf("expected one ──── blaze label at turn start: %q", plain)
+	if strings.Count(plain, "●") != 1 {
+		t.Errorf("expected one ● block at turn start: %q", plain)
 	}
-	if !strings.Contains(plain, "\n\ncontinuing\n") {
-		t.Errorf("resumed content should follow a blank line without a label: %q", plain)
+	if !strings.Contains(plain, "● continuing\n") {
+		t.Errorf("resumed content should start a new ● block: %q", plain)
 	}
-	if !strings.Contains(plain, "💻 list root … ✔️") {
+	if !strings.Contains(plain, "▸ list root … ✓") {
 		t.Errorf("first tool call missing: %q", plain)
 	}
-	if !strings.Contains(plain, "💻 inspect config … ✔️") {
+	if !strings.Contains(plain, "▸ inspect config … ✓") {
 		t.Errorf("second tool call missing: %q", plain)
 	}
 }
@@ -1341,26 +1341,13 @@ func TestDeleteBeforeCursorAcrossNewline(t *testing.T) {
 	}
 }
 
-// TestUserLabel verifies the input header is the stable "──── user" label.
-func TestUserLabel(t *testing.T) {
-	c, _ := newConsole(mockAgent(t))
-	label := stripANSICodes(c.userLabel())
-	if label != "──── user" {
-		t.Errorf("userLabel() = %q, want ──── user", label)
+// TestUserPrompt verifies the editor prompt is a bold green "❯ " with no header row.
+func TestUserPrompt(t *testing.T) {
+	if got := stripANSICodes(userPrompt); got != "❯ " {
+		t.Errorf("userPrompt = %q, want ❯ ", got)
 	}
-	if !strings.Contains(c.userLabel(), colorUser) {
-		t.Errorf("userLabel() = %q, want colorUser styling", c.userLabel())
-	}
-	if strings.Contains(label, "default") || strings.Contains(label, c.Agent.ModelID) {
-		t.Errorf("userLabel() = %q, must not contain session state", label)
-	}
-}
-
-// TestUserLabelWithAgent verifies agent changes do not alter the user label.
-func TestUserLabelWithAgent(t *testing.T) {
-	c, _ := newConsole(mockAgent(t))
-	if got := stripANSICodes(c.userLabel()); got != "──── user" {
-		t.Errorf("userLabel() = %q, want ──── user", got)
+	if !strings.HasPrefix(userPrompt, "\033[1;32m") {
+		t.Errorf("userPrompt = %q, want bold green", userPrompt)
 	}
 }
 
@@ -1590,14 +1577,14 @@ func TestOnAgentActivityResultShowsCTX(t *testing.T) {
 		LastPromptTokens: 12500,
 	})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "  💻 list files … ✔️") {
+	if !strings.Contains(plain, "  │ ▸ list files … ✓") {
 		t.Errorf("output missing one indented tool line: %q", plain)
 	}
 	// formatCompactInt(12500) = "12k" (>=10000 range)
-	if !strings.Contains(plain, "CTX: 12k") {
+	if !strings.Contains(plain, "ctx 12k") {
 		t.Errorf("output missing CTX on agent tool_result: %q", plain)
 	}
-	if !strings.Contains(plain, "✔️") {
+	if !strings.Contains(plain, "✓") {
 		t.Errorf("output missing checkmark on agent tool_result: %q", plain)
 	}
 }
@@ -1653,11 +1640,11 @@ func TestOnAgentActivityResultErrorNoCTX(t *testing.T) {
 		LastPromptTokens: 10000,
 	})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "✖️") || strings.Contains(plain, "command failed") {
+	if !strings.Contains(plain, "✗") || strings.Contains(plain, "command failed") {
 		t.Errorf("output must show only the error mark: %q", plain)
 	}
 	if strings.Contains(plain, "CTX:") {
-		t.Errorf("error output should not contain CTX: %q", plain)
+		t.Errorf("error output should not contain ctx %q", plain)
 	}
 }
 
@@ -1676,13 +1663,13 @@ func TestOnAgentActivityResultStandaloneCTX(t *testing.T) {
 		LastPromptTokens: 8500,
 	})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "  💻 shell") {
+	if !strings.Contains(plain, "  │ ▸ ✓") {
 		t.Errorf("standalone tool_result missing indented emoji+tool line: %q", plain)
 	}
-	if !strings.Contains(plain, "CTX: 8.5k") {
-		t.Errorf("standalone tool_result missing CTX: %q", plain)
+	if !strings.Contains(plain, "ctx 8.5k") {
+		t.Errorf("standalone tool_result missing ctx %q", plain)
 	}
-	if !strings.Contains(plain, "✔️") {
+	if !strings.Contains(plain, "✓") {
 		t.Errorf("standalone tool_result missing checkmark: %q", plain)
 	}
 }
@@ -1694,7 +1681,7 @@ func TestOnAgentActivityStartedWithPurpose(t *testing.T) {
 	if !strings.Contains(plain, "Worker [worker_") || !strings.Contains(plain, "started: check the thing") {
 		t.Errorf("started header missing worker id/purpose: %q", plain)
 	}
-	if !strings.Contains(plain, "── Worker [worker_ab12cd] started: check the thing ──") {
+	if !strings.Contains(plain, "┌ Worker [worker_ab12cd] started: check the thing") {
 		t.Errorf("started header format unexpected: %q", plain)
 	}
 }
@@ -1703,7 +1690,7 @@ func TestOnAgentActivityStartedWithoutText(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "started", Status: "running"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "── Worker [worker_ab12cd] started ──") {
+	if !strings.Contains(plain, "┌ Worker [worker_ab12cd] started") {
 		t.Errorf("started header without purpose unexpected: %q", plain)
 	}
 	if strings.Contains(plain, "started:") {
@@ -1716,7 +1703,7 @@ func TestOnAgentActivityCompletedFooter(t *testing.T) {
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_call", Tool: "shell", Status: "running", Text: "list files"})
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "completed", Status: "ok", Text: "completed"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "── Worker finished: completed ──") {
+	if !strings.Contains(plain, "└ Worker finished: completed") {
 		t.Errorf("completed footer missing: %q", plain)
 	}
 	if c.agentToolAgent != "" || c.lastToolArgs != "" {
@@ -1728,7 +1715,7 @@ func TestOnAgentActivityCompletedWithWarningFooter(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "completed", Status: "ok", Text: "completed-with-warning"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "── Worker finished: completed-with-warning ──") {
+	if !strings.Contains(plain, "└ Worker finished: completed-with-warning") {
 		t.Errorf("completed-with-warning footer missing: %q", plain)
 	}
 }
@@ -1738,7 +1725,7 @@ func TestOnAgentActivityErrorFooter(t *testing.T) {
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_call", Tool: "shell", Status: "running", Text: "list files"})
 	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "failed", Status: "error", Text: "boom"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "── Worker finished: failed: boom ──") {
+	if !strings.Contains(plain, "└ Worker finished: failed: boom") {
 		t.Errorf("error footer missing kind+message: %q", plain)
 	}
 	if c.agentToolAgent != "" || c.lastToolArgs != "" {
