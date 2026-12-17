@@ -134,6 +134,7 @@ type Console struct {
 	pendingRepairContext     string
 	barPinned                bool
 	barHeight                int
+	barRows                  int
 	plainBar                 bool
 	statusBarHeightFn        func() int
 
@@ -509,24 +510,40 @@ func (c *Console) buildStatusBar() string {
 	return b.String()
 }
 
-// statusPinSequence builds the DECSTBM sequence pinning bar to the last row.
+// statusRows paints the bottom n rows of the terminal, clearing each first.
 //
-// WHAT:  Saves the cursor, restricts scrolling to all rows except the last,
-// clears the last row, paints bar there without a newline, restores the cursor.
-// RETURNS: the full escape sequence for a terminal of the given height.
-func statusPinSequence(bar string, height int) string {
-	return "\x1b7" + fmt.Sprintf("\x1b[1;%dr", height-1) + fmt.Sprintf("\x1b[%d;1H", height) + "\x1b[2K" + bar + "\x1b8"
+// WHAT:  Writes lines bottom-aligned into the last n rows; rows without a line are cleared.
+// WHY:   A block that shrinks must not leave a stale row behind the new scroll region.
+func statusRows(lines []string, height, n int) string {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K", height-n+1+i)
+		if j := i - (n - len(lines)); j >= 0 {
+			b.WriteString(lines[j])
+		}
+	}
+	return b.String()
 }
 
-// statusRefreshSequence builds the repaint of an already pinned bar.
-func statusRefreshSequence(bar string, height int) string {
-	return "\x1b7" + fmt.Sprintf("\x1b[%d;1H", height) + "\x1b[2K" + bar + "\x1b8"
+// statusPinSequence builds the DECSTBM sequence pinning lines to the bottom rows.
+//
+// WHAT:  Saves the cursor, restricts scrolling to the rows above the block, clears
+// the old and new block rows, paints lines there without a newline, restores the cursor.
+// PARAMS: lines — block rows top to bottom (job rows then bar); prevRows — rows of the previous block.
+func statusPinSequence(lines []string, height, prevRows int) string {
+	return "\x1b7" + fmt.Sprintf("\x1b[1;%dr", height-len(lines)) +
+		statusRows(lines, height, max(len(lines), prevRows)) + "\x1b8"
+}
+
+// statusRefreshSequence builds the repaint of an already pinned block.
+func statusRefreshSequence(lines []string, height int) string {
+	return "\x1b7" + statusRows(lines, height, len(lines)) + "\x1b8"
 }
 
 // statusUnpinSequence builds the teardown: reset the scroll region and clear
-// the last row, restoring the cursor saved around the repaint.
-func statusUnpinSequence(height int) string {
-	return "\x1b7\x1b[r" + fmt.Sprintf("\x1b[%d;1H", height) + "\x1b[2K\x1b8"
+// the block rows, restoring the cursor saved around the repaint.
+func statusUnpinSequence(height, rows int) string {
+	return "\x1b7\x1b[r" + statusRows(nil, height, rows) + "\x1b8"
 }
 
 // statusBarHeight returns the current terminal height, or 0 when unavailable.
@@ -562,10 +579,12 @@ func (c *Console) pinStatusBar() {
 		c.plainBar = true
 		return
 	}
+	lines := c.statusLines(height)
 	c.plainBar = false
 	c.barPinned = true
 	c.barHeight = height
-	fmt.Fprint(c.Out, statusPinSequence(c.buildStatusBar(), height))
+	c.barRows = len(lines)
+	fmt.Fprint(c.Out, statusPinSequence(lines, height, 0))
 	// DECRC may restore the cursor outside the scroll region when the screen
 	// is full; step up and back down so the next newline scrolls inside it.
 	fmt.Fprint(c.Out, "\x1b[1A\n")
@@ -574,7 +593,7 @@ func (c *Console) pinStatusBar() {
 // refreshPinnedStatusBarLocked repaints the pinned bar after a state change.
 //
 // WHAT:  Rewrites the last row in place without moving the output cursor.
-// HOW:   Caller holds outMu. A height change re-pins with the new region.
+// HOW:   Caller holds outMu. A height or row-count change re-pins with the new region.
 func (c *Console) refreshPinnedStatusBarLocked() {
 	if !c.barPinned {
 		return
@@ -583,12 +602,15 @@ func (c *Console) refreshPinnedStatusBarLocked() {
 	if height < 3 {
 		return
 	}
-	if height != c.barHeight {
+	lines := c.statusLines(height)
+	if height != c.barHeight || len(lines) != c.barRows {
+		prev := c.barRows
 		c.barHeight = height
-		fmt.Fprint(c.Out, statusPinSequence(c.buildStatusBar(), height))
+		c.barRows = len(lines)
+		fmt.Fprint(c.Out, statusPinSequence(lines, height, prev))
 		return
 	}
-	fmt.Fprint(c.Out, statusRefreshSequence(c.buildStatusBar(), height))
+	fmt.Fprint(c.Out, statusRefreshSequence(lines, height))
 }
 
 // finishStatusBar ends the pinned bar installed by pinStatusBar.
@@ -600,8 +622,10 @@ func (c *Console) finishStatusBar() {
 	defer c.outMu.Unlock()
 	if c.barPinned {
 		height := c.barHeight
+		rows := c.barRows
 		c.barPinned = false
-		fmt.Fprint(c.Out, statusUnpinSequence(height))
+		c.barRows = 0
+		fmt.Fprint(c.Out, statusUnpinSequence(height, rows))
 		return
 	}
 	if c.plainBar {
@@ -1829,8 +1853,10 @@ func (c *Console) runTTY() error {
 	c.editor.SetSubmitStyle(c.userText)
 	defer func() { c.editor = nil }()
 	if c.statusBarHeight() >= 3 {
-		c.editor.SetStatusLine(c.buildStatusBar)
+		c.editor.SetStatusLine(c.idleStatusLine)
 	}
+	stopJobTicker := c.startJobTicker()
+	defer stopJobTicker()
 
 	c.editor.SetControlAction(0x1c, c.shortcutNextFavoriteModel)
 	c.editor.SetControlAction(0x1d, c.shortcutCycleReasoning)

@@ -46,7 +46,7 @@ tests pass with `-race` for runtime, console, telegram.
   - [X] 1.1 Job registry, background shell, delivery, wake API, kill tool, prompts
   - [X] 1.2 Background worker (depends on 1.1)
 - [ ] 2. Console background jobs (depends on 1)
-  - [ ] 2.1 Job lanes in the status bar
+  - [X] 2.1 Job lanes in the status bar
   - [ ] 2.2 Wake, /kill, confirmations, replay (depends on 2.1)
 - [ ] 3. Telegram background jobs (depends on 1)
   - [ ] 3.1 Wake after poll, kill on session end
@@ -190,10 +190,10 @@ Stop if: starting a wake turn requires touching the agent outside the loop gorou
 
 ## Current
 Task: 2
-Subtask: 2.1
+Subtask: 2.2
 Stage: implement
 Coder session: none
-Next action: launch coder with contract 2.1 unchanged.
+Next action: launch coder with contract 2.2 unchanged.
 
 ## Issues
 - none

@@ -36,13 +36,31 @@ func TestStartupSplashHasNoStatusBar(t *testing.T) {
 
 // TestStatusPinSequences verifies the exact DECSTBM pin/refresh/unpin bytes.
 func TestStatusPinSequences(t *testing.T) {
-	if got, want := statusPinSequence("BAR", 24), "\x1b7\x1b[1;23r\x1b[24;1H\x1b[2K"+"BAR"+"\x1b8"; got != want {
+	if got, want := statusPinSequence([]string{"BAR"}, 24, 0), "\x1b7\x1b[1;23r\x1b[24;1H\x1b[2K"+"BAR"+"\x1b8"; got != want {
 		t.Fatalf("pin sequence = %q, want %q", got, want)
 	}
-	if got, want := statusRefreshSequence("BAR", 24), "\x1b7\x1b[24;1H\x1b[2K"+"BAR"+"\x1b8"; got != want {
+	if got, want := statusRefreshSequence([]string{"BAR"}, 24), "\x1b7\x1b[24;1H\x1b[2K"+"BAR"+"\x1b8"; got != want {
 		t.Fatalf("refresh sequence = %q, want %q", got, want)
 	}
-	if got, want := statusUnpinSequence(24), "\x1b7\x1b[r\x1b[24;1H\x1b[2K\x1b8"; got != want {
+	if got, want := statusUnpinSequence(24, 1), "\x1b7\x1b[r\x1b[24;1H\x1b[2K\x1b8"; got != want {
+		t.Fatalf("unpin sequence = %q, want %q", got, want)
+	}
+}
+
+// TestStatusPinSequencesMultiRow verifies a two-row block: the region stops
+// above both rows, and a shrink from two rows clears the stale top row.
+func TestStatusPinSequencesMultiRow(t *testing.T) {
+	lines := []string{"JOB", "BAR"}
+	if got, want := statusPinSequence(lines, 24, 0), "\x1b7\x1b[1;22r\x1b[23;1H\x1b[2KJOB\x1b[24;1H\x1b[2KBAR\x1b8"; got != want {
+		t.Fatalf("pin sequence = %q, want %q", got, want)
+	}
+	if got, want := statusRefreshSequence(lines, 24), "\x1b7\x1b[23;1H\x1b[2KJOB\x1b[24;1H\x1b[2KBAR\x1b8"; got != want {
+		t.Fatalf("refresh sequence = %q, want %q", got, want)
+	}
+	if got, want := statusPinSequence([]string{"BAR"}, 24, 2), "\x1b7\x1b[1;23r\x1b[23;1H\x1b[2K\x1b[24;1H\x1b[2KBAR\x1b8"; got != want {
+		t.Fatalf("shrink pin sequence = %q, want %q", got, want)
+	}
+	if got, want := statusUnpinSequence(24, 2), "\x1b7\x1b[r\x1b[23;1H\x1b[2K\x1b[24;1H\x1b[2K\x1b8"; got != want {
 		t.Fatalf("unpin sequence = %q, want %q", got, want)
 	}
 }
@@ -74,7 +92,7 @@ func TestPinRefreshFinishStatusBar(t *testing.T) {
 	if c.barPinned {
 		t.Fatal("finish left the bar pinned")
 	}
-	if got := out.String(); got != statusUnpinSequence(24) {
+	if got := out.String(); got != statusUnpinSequence(24, 1) {
 		t.Fatalf("finish output = %q, want unpin sequence only", got)
 	}
 }

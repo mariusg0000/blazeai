@@ -46,6 +46,7 @@ type LineEditor struct {
 	rows          int
 	cols          int
 	lastCursorRow int
+	laneRows      int
 	raw           bool
 	pasteArmed    bool
 	actions       map[byte]func()
@@ -450,13 +451,18 @@ func (e *LineEditor) renderBody(body string) {
 		lane = e.statusLine()
 	}
 	if lane != "" {
-		// Draw the status lane one row below the buffer, then return the
-		// cursor to the editing target inside the frame. "\r\n" cancels
-		// any deferred wrap before moving down, so the lane row is exact.
-		b.WriteString("\r\n")
-		b.WriteString(lane)
-		b.WriteString("\x1b[K")
-		moveCursor(&b, endRow+1, visibleWidth([]rune(lane)), targetRow, targetCol)
+		// Draw the status lane rows below the buffer, then return the cursor
+		// to the editing target inside the frame. "\r\n" cancels any deferred
+		// wrap before moving down, so each lane row is exact.
+		rows := strings.Split(lane, "\n")
+		e.laneRows = len(rows)
+		for _, row := range rows {
+			b.WriteString("\r\n")
+			b.WriteString(row)
+			b.WriteString("\x1b[K")
+		}
+		last := rows[len(rows)-1]
+		moveCursor(&b, endRow+len(rows), visibleWidth([]rune(last)), targetRow, targetCol)
 	} else {
 		moveCursor(&b, endRow, endCol, targetRow, targetCol)
 	}
@@ -495,7 +501,15 @@ func (e *LineEditor) endFrame(suffix string) {
 	endRow, endCol, _ := advanceRunes(e.buf, e.startCols, e.cols)
 	moveCursor(&b, targetRow, targetCol, endRow, endCol)
 	if e.statusLine != nil {
-		b.WriteString("\r\n\x1b[2K\x1b[A")
+		n := max(e.laneRows, 1)
+		for i := 0; i < n; i++ {
+			b.WriteString("\r\n\x1b[2K")
+		}
+		if n == 1 {
+			b.WriteString("\x1b[A")
+		} else {
+			fmt.Fprintf(&b, "\x1b[%dA", n)
+		}
 		if endCol > 0 {
 			fmt.Fprintf(&b, "\x1b[%dC", endCol)
 		}
@@ -558,6 +572,21 @@ func (e *LineEditor) clearFrame() {
 	e.notifyActive = false
 	e.notify = ""
 	e.lastCursorRow = 0
+}
+
+// RefreshLane repaints the live frame in place so the status lane shows new state.
+//
+// WHAT:  Rerenders the frame at its current origin while raw input is active.
+// WHY:   Job lanes change while the editor waits for input; Repaint would reset the
+// origin to the cursor row, which is wrong when the cursor sits inside the frame.
+// HOW:   No-op outside raw mode, so output is untouched when no read is active.
+func (e *LineEditor) RefreshLane() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.raw {
+		return
+	}
+	e.renderLocked()
 }
 
 // ClearForExternalOutput erases the live frame and re-anchors its origin.
