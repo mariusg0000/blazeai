@@ -141,7 +141,7 @@ func TestBackgroundShellDeliveredInSameTurn(t *testing.T) {
 
 // TestIdleNotificationPrecedesUserMessage checks an idle completion is delivered before the next user input.
 func TestIdleNotificationPrecedesUserMessage(t *testing.T) {
-	agent, _, rec := newJobAgent(t, "console", shellStep("p", "echo hi", true), textStep("ok"), textStep("ok"))
+	agent, _, rec := newJobAgent(t, "console", shellStep("p", "sleep 1; echo hi", true), textStep("ok"), textStep("ok"))
 	if err := agent.RunTurn(context.Background(), "first"); err != nil {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestIdleNotificationPrecedesUserMessage(t *testing.T) {
 
 // TestWakeRunsOneNotificationMessage checks WakePending and RunWake after an idle completion.
 func TestWakeRunsOneNotificationMessage(t *testing.T) {
-	agent, _, rec := newJobAgent(t, "console", shellStep("p", "echo hi", true), textStep("ok"), textStep("woke"))
+	agent, _, rec := newJobAgent(t, "console", shellStep("p", "sleep 1; echo hi", true), textStep("ok"), textStep("woke"))
 	if err := agent.RunTurn(context.Background(), "first"); err != nil {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
