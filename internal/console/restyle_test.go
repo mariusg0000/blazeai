@@ -88,7 +88,7 @@ func TestReplayUserMessageStripsContextMarker(t *testing.T) {
 	}
 }
 
-// TestStatusBarLayoutWidth100 verifies the bar fills 99 columns with CTX at the end and no background.
+// TestStatusBarLayoutWidth100 verifies the bar is left-aligned: model · [reasoning ·] workdir · CTX, no trailing padding, no background.
 func TestStatusBarLayoutWidth100(t *testing.T) {
 	for _, reasoning := range []string{"", "high"} {
 		c, _ := newConsole(mockAgent(t))
@@ -104,21 +104,38 @@ func TestStatusBarLayoutWidth100(t *testing.T) {
 			t.Errorf("reasoning %q: status bar has a background: %q", reasoning, bar)
 		}
 		plain := stripANSICodes(bar)
-		if got := visibleWidth([]rune(plain)); got != 99 {
-			t.Errorf("reasoning %q: visible width = %d, want 99: %q", reasoning, got, plain)
+		dir := truncatePathTail(c.Agent.WorkDir, 30)
+		want := c.Agent.ModelID + " · " + dir + " · CTX 12k/40k/128k"
+		if reasoning != "" {
+			want = c.Agent.ModelID + " · high · " + dir + " · CTX 12k/40k/128k"
 		}
-		if !strings.HasSuffix(plain, "CTX 12k/40k/128k") {
-			t.Errorf("reasoning %q: CTX must end the bar: %q", reasoning, plain)
+		if plain != want {
+			t.Errorf("reasoning %q: bar = %q, want %q", reasoning, plain, want)
 		}
-		if !strings.Contains(plain, " · ") {
-			t.Errorf("reasoning %q: missing separators: %q", reasoning, plain)
+		if got := visibleWidth([]rune(plain)); got > 99 {
+			t.Errorf("reasoning %q: visible width = %d, want <= 99", reasoning, got)
 		}
-		if reasoning == "" && strings.Count(plain, " · ") != 1 {
-			t.Errorf("empty reasoning must omit its field: %q", plain)
-		}
-		if reasoning != "" && !strings.Contains(plain, " · high · ") {
-			t.Errorf("reasoning field missing: %q", plain)
-		}
+	}
+}
+
+// TestStatusBarNarrowWidth verifies a long model and workdir keep CTX fully visible within width-1.
+func TestStatusBarNarrowWidth(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	c.terminalWidthFn = func() int { return 40 }
+	c.Agent.ReasoningLevel = "high"
+	c.Agent.ModelID = "provider/a-very-long-model-identifier-for-testing-19"
+	c.Agent.WorkDir = "/home/someone/projects/a/very/deep/working/directory/tree"
+	c.lastPromptTokens = 12000
+	c.Agent.SetMaxContextTokens(40000)
+	c.contextMax = 128000
+	c.contextMaxModel = c.Agent.ModelID
+
+	plain := stripANSICodes(c.buildStatusBar())
+	if got := visibleWidth([]rune(plain)); got > 39 {
+		t.Errorf("visible width = %d, want <= 39: %q", got, plain)
+	}
+	if !strings.HasSuffix(plain, " · CTX 12k/40k/128k") {
+		t.Errorf("CTX not fully present at end: %q", plain)
 	}
 }
 

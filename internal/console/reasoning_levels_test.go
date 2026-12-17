@@ -12,10 +12,6 @@ import (
 	"github.com/mariusg0000/blazeai/internal/runtime"
 )
 
-// statusBarReasoningAccent is the bold 256-color orange the status bar uses for
-// the reasoning segment (a local constant inside buildStatusBar).
-const statusBarReasoningAccent = "\033[1;38;5;208m"
-
 // mockReasoningAgent returns a console agent whose active model declares the
 // reasoning levels minimal, low, high, rebuilt through SetModelLocal so the
 // provider client exposes them.

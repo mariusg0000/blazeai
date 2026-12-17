@@ -310,8 +310,8 @@ func TestStatusBarModelTruncatedToLast29(t *testing.T) {
 	if width < 1 {
 		width = 1
 	}
-	if got := visibleWidth([]rune(plain)); got != width {
-		t.Fatalf("status bar width = %d, want %d: %q", got, width, plain)
+	if got := visibleWidth([]rune(plain)); got > width || strings.HasSuffix(plain, " ") {
+		t.Fatalf("status bar width = %d, want <= %d without padding: %q", got, width, plain)
 	}
 }
 
@@ -330,8 +330,8 @@ func TestStatusBarFitsTerminalWidth(t *testing.T) {
 	if width < 1 {
 		width = 1
 	}
-	if got := visibleWidth([]rune(plain)); got != width {
-		t.Fatalf("status bar width = %d, want %d: %q", got, width, plain)
+	if got := visibleWidth([]rune(plain)); got > width || strings.HasSuffix(plain, " ") {
+		t.Fatalf("status bar width = %d, want <= %d without padding: %q", got, width, plain)
 	}
 	if got := statusBarModelSegment(t, c); got != wantModel {
 		t.Fatalf("model segment = %q, want last 29 chars %q", got, wantModel)

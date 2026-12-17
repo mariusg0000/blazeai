@@ -54,7 +54,7 @@ func resumeLines(output string) []string {
 	var lines []string
 	_, after, _ := strings.Cut(stripANSICodes(output), "Resume with <n>")
 	for _, l := range strings.Split(after, "\n") {
-		if strings.HasPrefix(l, "  ") && len(l) > 4 && l[2] >= '1' && l[2] <= '9' {
+		if strings.HasPrefix(l, "  ") && len(l) > 4 && l[2] >= '1' && l[2] <= '9' && l[3] == ' ' {
 			lines = append(lines, l)
 		}
 	}
@@ -79,32 +79,51 @@ func TestSplashResumeSection(t *testing.T) {
 		t.Fatalf("got %d lines, want 3: %q", len(lines), lines)
 	}
 	for i, l := range lines {
-		if !strings.HasPrefix(l, "  "+string(rune('1'+i))+" - ") {
+		if !strings.HasPrefix(l, "  "+string(rune('1'+i))+"  2026-") {
 			t.Errorf("line %d = %q", i, l)
 		}
-		if utf8.RuneCountInString(l) > dividerWidth {
+		if utf8.RuneCountInString(l) > 79 {
 			t.Errorf("line %d too long: %q", i, l)
 		}
 		if strings.Contains(l, "hello world") {
 			t.Errorf("line %d shows message text: %q", i, l)
 		}
 	}
-	if !strings.HasSuffix(lines[0], "...") || utf8.RuneCountInString(lines[0]) != dividerWidth {
-		t.Errorf("long line not cut: %q", lines[0])
+	if !strings.HasSuffix(lines[0], "…") || utf8.RuneCountInString(lines[0]) != 79 {
+		t.Errorf("long line not cut to 79 columns: %q", lines[0])
 	}
-	if !strings.HasSuffix(lines[1], " - salut listeaza fisierele") {
+	if !strings.HasSuffix(lines[1], "  salut listeaza fisierele") {
 		t.Errorf("slug name wrong: %q", lines[1])
+	}
+}
+
+func TestResumeLineFormat(t *testing.T) {
+	mt := time.Date(2026, 12, 17, 19, 30, 0, 0, time.Local)
+	r := session.RecentSession{Session: &session.Session{Folder: "/x/20261217-193000-00000002-some-slug"}, Modified: mt}
+	c := &Console{}
+	if got, want := stripANSICodes(c.resumeLine(1, r, 79)), "  1  2026-12-17 19:30  some slug"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	long := session.RecentSession{Session: &session.Session{Folder: "/x/20261217-193000-00000002-" + strings.Repeat("ab-", 30)}, Modified: mt}
+	styled := c.resumeLine(1, long, 40)
+	got := stripANSICodes(styled)
+	if utf8.RuneCountInString(got) != 40 || !strings.HasSuffix(got, "…") || !strings.HasPrefix(got, "  1  2026-12-17 19:30  ") {
+		t.Errorf("long row = %q, want 40 columns ending in … after index and date", got)
+	}
+	if !strings.HasPrefix(styled, "  "+colorBold+"1"+colorReset) || !strings.Contains(styled, colorDim+"2026-12-17 19:30") {
+		t.Errorf("long row lost index/date styling: %q", styled)
 	}
 }
 
 func TestResumeLineNoSlug(t *testing.T) {
 	mt := time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local)
 	r := session.RecentSession{Session: &session.Session{Folder: "/x/20261215-100000-00000002"}, Modified: mt}
-	if got, want := resumeLine(2, r), "  2 - 2026-12-15 10:00"; got != want {
+	c := &Console{}
+	if got, want := stripANSICodes(c.resumeLine(2, r, 79)), "  2  2026-12-15 10:00"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	r.Session.Folder = "/x/sa"
-	if got, want := resumeLine(1, r), "  1 - 2026-12-15 10:00"; got != want {
+	if got, want := stripANSICodes(c.resumeLine(1, r, 79)), "  1  2026-12-15 10:00"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

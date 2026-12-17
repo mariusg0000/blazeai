@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	maxJobRows      = 4
+	maxJobRows      = 5
 	jobRowColor     = "\033[2m"
+	jobBold         = "\033[1m"
 	jobRowReset     = "\033[0m"
 	jobTickInterval = time.Second
 )
@@ -40,9 +41,11 @@ func (c *Console) idleStatusLine() string {
 
 // jobLaneRows formats the job lane rows for a terminal of the given height.
 //
-// WHAT:  Running rows show elapsed time and activity; done rows show the purpose.
-// HOW:   At most min(4, height-3) rows; when jobs exceed that, the last row is "+k more"
-// and the rows before it show the first jobs. Rows are cut to width-1 display columns.
+// WHAT:  One aligned row per job: glyph, #id, kind, state, purpose, and activity when it differs.
+// HOW:   Up to maxJobRows jobs are shown when they fit height-3 rows. Otherwise the last row
+// is "+k more" and the rows before it show the first jobs: maxJobRows, or height-4 when the
+// terminal is smaller. Id, kind, and state columns are padded to the widest value among
+// the shown rows only. Rows are cut to width-1 display columns.
 func jobLaneRows(jobs []runtime.JobInfo, height, width int, now time.Time) []string {
 	limit := min(maxJobRows, height-3)
 	if len(jobs) == 0 || limit <= 0 {
@@ -50,32 +53,138 @@ func jobLaneRows(jobs []runtime.JobInfo, height, width int, now time.Time) []str
 	}
 	shown := len(jobs)
 	if shown > limit {
-		shown = limit - 1
+		shown = min(maxJobRows, height-4)
+	}
+	cells := make([]jobCells, shown)
+	idW, kindW, stateW := 0, 0, 0
+	for i, j := range jobs[:shown] {
+		cells[i] = jobCellsOf(j, now)
+		idW = max(idW, displayWidth(cells[i].id))
+		kindW = max(kindW, displayWidth(cells[i].kind))
+		stateW = max(stateW, displayWidth(cells[i].state))
 	}
 	rows := make([]string, 0, limit)
-	for _, j := range jobs[:shown] {
-		rows = append(rows, jobRow(j, width-1, now))
+	for _, c := range cells {
+		rows = append(rows, jobRow(c, idW, kindW, stateW, width-1))
 	}
 	if shown < len(jobs) {
-		rows = append(rows, jobRowColor+cutDisplay(fmt.Sprintf("+%d more", len(jobs)-shown), width-1)+jobRowReset)
+		more := fmt.Sprintf("  +%d more", len(jobs)-shown)
+		rows = append(rows, jobRowColor+cutDisplay(more, width-1)+jobRowReset)
 	}
 	return rows
 }
 
-// jobRow renders one job as a single row cut to width display columns.
-func jobRow(j runtime.JobInfo, width int, now time.Time) string {
-	var text string
-	if j.Done {
-		text = fmt.Sprintf("#%d %s done · %s", j.ID, j.Kind, j.Purpose)
-	} else {
-		activity := j.Activity
-		if activity == "" {
-			activity = j.Purpose
-		}
-		text = fmt.Sprintf("#%d %s %s · %s", j.ID, j.Kind, runtime.FormatJobElapsed(now.Sub(j.Started)), activity)
+// jobCells holds one job's normalized row fields before column alignment.
+type jobCells struct {
+	glyph, glyphSGR string
+	id, kind        string
+	state           string
+	purpose         string
+	activity        string
+}
+
+// jobCellsOf derives a job's row fields at the given time.
+//
+// WHAT:  Running: spinner frame chosen by elapsed seconds, elapsed state. Done: check mark, "done".
+// HOW:   Activity is kept only for running jobs, when non-empty and different from the purpose.
+func jobCellsOf(j runtime.JobInfo, now time.Time) jobCells {
+	c := jobCells{
+		id:      fmt.Sprintf("#%d", j.ID),
+		kind:    normalizeText(j.Kind),
+		purpose: normalizeText(j.Purpose),
 	}
-	text = strings.Join(strings.Fields(text), " ")
-	return jobRowColor + cutDisplay(text, width) + jobRowReset
+	if j.Done {
+		c.glyph, c.glyphSGR = "✓", "\033[32m"
+		c.state = "done"
+		return c
+	}
+	if activity := normalizeText(j.Activity); activity != c.purpose {
+		c.activity = activity
+	}
+	elapsed := now.Sub(j.Started)
+	c.glyph = spinnerFrames[int(elapsed/time.Second)%len(spinnerFrames)]
+	c.glyphSGR = "\033[33m"
+	c.state = runtime.FormatJobElapsed(elapsed)
+	return c
+}
+
+// jobRow renders one job as a row of aligned columns, cut to width display columns.
+//
+// HOW:   Columns are right-padded (id, kind) or left-padded (state) to the widths
+// given by the caller, which covers all shown rows.
+func jobRow(c jobCells, idW, kindW, stateW, width int) string {
+	spans := []jobSpan{
+		{"", "  "},
+		{c.glyphSGR, c.glyph},
+		{"", " "},
+		{jobBold, c.id},
+		{"", strings.Repeat(" ", idW-displayWidth(c.id)+1)},
+		{"", c.kind},
+		{"", strings.Repeat(" ", kindW-displayWidth(c.kind)+2)},
+		{jobRowColor, strings.Repeat(" ", stateW-displayWidth(c.state)) + c.state},
+		{"", "  "},
+		{"", c.purpose},
+	}
+	if c.activity != "" {
+		spans = append(spans, jobSpan{jobRowColor, " · "}, jobSpan{jobRowColor, c.activity})
+	}
+	return renderSpans(spans, width)
+}
+
+// jobSpan is one run of visible text with its opening SGR, empty for default styling.
+type jobSpan struct {
+	sgr, text string
+}
+
+// renderSpans joins styled spans, cutting the text to width display columns.
+//
+// WHAT:  Returns the row ending with a reset; text beyond width is replaced by a trailing "…".
+// HOW:   Spans are cut at a display column so no SGR sequence is split; the cut span keeps its style.
+func renderSpans(spans []jobSpan, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	total := 0
+	for _, s := range spans {
+		total += displayWidth(s.text)
+	}
+	budget := width
+	if total > width {
+		budget = width - 1
+	}
+	var b strings.Builder
+	used := 0
+	for _, s := range spans {
+		w := displayWidth(s.text)
+		if used+w <= budget {
+			b.WriteString(styledSpan(s.sgr, s.text))
+			used += w
+			continue
+		}
+		b.WriteString(styledSpan(s.sgr, cutDisplay(s.text, budget-used)))
+		b.WriteString(styledSpan(s.sgr, "…"))
+		break
+	}
+	b.WriteString(jobRowReset)
+	return b.String()
+}
+
+// styledSpan wraps text in its SGR, or returns it plain when there is no SGR or no text.
+func styledSpan(sgr, text string) string {
+	if sgr == "" || text == "" {
+		return text
+	}
+	return sgr + text + jobRowReset
+}
+
+// normalizeText collapses runs of whitespace, including newlines, to single spaces.
+func normalizeText(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// displayWidth returns the terminal columns text occupies.
+func displayWidth(text string) int {
+	return visibleWidth([]rune(text))
 }
 
 // cutDisplay returns the longest prefix of text that fits width display columns.

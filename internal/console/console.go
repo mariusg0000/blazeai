@@ -55,9 +55,7 @@ const (
 	colorBrightGreen = "\033[1;32m" // bold green (approval prompt)
 	colorLightGray   = "\033[37m"   // standard white (subtle separators)
 	colorBlue        = "\033[1;34m" // bold blue
-	colorPurple      = "\033[1;35m" // bold magenta
 	colorOrange      = "\033[1;33m" // bold yellow
-	colorBrightBlue  = "\033[1;34m" // bold blue (same as colorBlue, for borders)
 	colorCyan        = "\033[1;36m" // bold cyan (session summary header)
 	colorUserText    = "\033[32m"   // plain green (lineedit test fixture)
 )
@@ -382,10 +380,10 @@ func (c *Console) terminalWidth() int {
 
 // buildStatusBar constructs the single-line status bar without a background.
 //
-// WHAT:  Left: model · reasoning level (omitted when unset) · work dir. Right: CTX used/threshold[/max].
+// WHAT:  model · reasoning level (omitted when unset) · work dir · CTX used/threshold[/max], left-aligned.
 // WHY:   The line is pinned to the last terminal row to summarize session state.
-// HOW:   Widths come from the plain text; the right part ends at the bar width (one column
-// short of the terminal), with at least two spaces between the parts.
+// HOW:   Widths come from the plain text; the fields are separated by " · " and the whole bar
+// stays within the terminal width minus one column; no padding is added.
 // RETURNS: string — ANSI-encoded status bar line.
 func (c *Console) buildStatusBar() string {
 	// Stop one column short. Filling the exact terminal width can trigger the
@@ -421,8 +419,8 @@ func (c *Console) buildStatusBar() string {
 	if maxText != "" {
 		ctxTail += "/" + maxText
 	}
-	// Separators: " · " before the work dir, another before the reasoning field when set; two-column gap.
-	fixed := 3 + visibleWidth([]rune(ctxTail)) + 2
+	// Separators: " · " before the work dir, before CTX, and before the reasoning field when set.
+	fixed := 3 + visibleWidth([]rune(ctxTail)) + 3
 	if reasoning != "" {
 		fixed += 3 + visibleWidth([]rune(reasoning))
 	}
@@ -471,24 +469,16 @@ func (c *Console) buildStatusBar() string {
 	var b strings.Builder
 	dot := colorDim + " · " + colorReset
 	b.WriteString(colorFgGreen + model + colorReset)
-	leftWidth := visibleWidth([]rune(model)) + 3 + visibleWidth([]rune(workDir))
 	if reasoning != "" {
 		b.WriteString(dot + colorFgYellow + reasoning + colorReset)
-		leftWidth += 3 + visibleWidth([]rune(reasoning))
 	}
 	b.WriteString(dot + colorFgBlue + workDir + colorReset)
 
-	right := colorDim + "CTX " + colorReset + colorBold + ctx + colorReset +
-		colorDim + "/" + colorReset + thresholdColor + threshold + colorReset
+	b.WriteString(dot + colorDim + "CTX " + colorReset + colorBold + ctx + colorReset +
+		colorDim + "/" + colorReset + thresholdColor + threshold + colorReset)
 	if maxText != "" {
-		right += colorDim + "/" + colorReset + colorRed + maxText + colorReset
+		b.WriteString(colorDim + "/" + colorReset + colorRed + maxText + colorReset)
 	}
-	gap := width - leftWidth - visibleWidth([]rune(ctxTail))
-	if gap < 2 {
-		gap = 2
-	}
-	b.WriteString(strings.Repeat(" ", gap))
-	b.WriteString(right)
 	return b.String()
 }
 
@@ -747,60 +737,98 @@ func truncateModelTail(model string, maxWidth int) string {
 	return string(runes[start:])
 }
 
-// Splash title box text.
+// Splash header text: "<name> — <subtitle>" on row 1, tagline on row 2.
 const (
-	splashTitle   = "BlazeAI — Blazing-fast AI terminal agent"
-	splashTagline = "Built for small contexts and minimal token use"
+	splashName     = "BlazeAI"
+	splashSubtitle = "Blazing-fast AI terminal agent"
+	splashTagline  = "Built for small contexts and minimal token use"
 )
 
-// centeredBoxLine prints text centered between the title box borders of the given inner width.
-func (c *Console) centeredBoxLine(text, textColor string, width int) {
-	pad := max(width-visibleWidth([]rune(text)), 0)
-	left := pad / 2
-	fmt.Fprint(c.Out, c.color(colorBrightBlue, "│"))
-	fmt.Fprint(c.Out, strings.Repeat(" ", left)+c.color(textColor, text)+strings.Repeat(" ", pad-left))
-	fmt.Fprintln(c.Out, c.color(colorBrightBlue, "│"))
+// splashKeyRow is one Commands or Shortcuts row: a key and its description.
+type splashKeyRow struct {
+	key  string
+	desc string
+}
+
+// writeSplashHeader prints the two header rows and the blank row after them.
+//
+// WHAT:  Row 1 is the name in bold yellow, a dim " — ", the subtitle, and the dim build version ending at column width.
+// HOW:   The version moves right after the title with two spaces when it does not fit with a two-space gap.
+func (c *Console) writeSplashHeader(width int) {
+	version := buildinfo.Short()
+	plain := splashName + " — " + splashSubtitle
+	row := c.color(colorOrange, splashName) + c.color(colorDim, " — ") + splashSubtitle
+	gap := width - visibleWidth([]rune(plain)) - visibleWidth([]rune(version))
+	if gap < 2 {
+		gap = 2
+	}
+	row += strings.Repeat(" ", gap) + c.color(colorDim, version)
+	fmt.Fprintln(c.Out, row)
+	fmt.Fprintln(c.Out, c.color(colorDim, splashTagline))
+	fmt.Fprintln(c.Out)
+}
+
+// splashHeading prints a splash section label in bold blue at column 0.
+func (c *Console) splashHeading(label string) {
+	fmt.Fprintln(c.Out, c.color(colorBlue, label))
+}
+
+// writeKeyRows prints "  <key>  <desc>" rows with the key column cyan and padded to keyWidth.
+func (c *Console) writeKeyRows(rows []splashKeyRow, keyWidth int) {
+	for _, r := range rows {
+		pad := strings.Repeat(" ", max(keyWidth-visibleWidth([]rune(r.key)), 0))
+		fmt.Fprintf(c.Out, "  %s%s  %s\n", c.color(colorFgCyan, r.key), pad, r.desc)
+	}
+}
+
+// writeFlowList prints names as flowing rows joined by dim " · ".
+//
+// WHAT:  Each row starts with two spaces; rows wrap only between names.
+// HOW:   A name that would pass width starts a new row; a name wider than the row is placed alone, unwrapped.
+func (c *Console) writeFlowList(names []string, width int) {
+	col := 0
+	for _, name := range names {
+		w := visibleWidth([]rune(name))
+		switch {
+		case col == 0:
+			fmt.Fprint(c.Out, "  ")
+			col = 2
+		case col+3+w > width:
+			fmt.Fprint(c.Out, "\n  ")
+			col = 2
+		default:
+			fmt.Fprint(c.Out, c.color(colorDim, " · "))
+			col += 3
+		}
+		fmt.Fprint(c.Out, name)
+		col += w
+	}
+	if col > 0 {
+		fmt.Fprintln(c.Out)
+	}
 }
 
 // showStartupSplash prints the welcome screen with title, commands, skills, model and work folder.
 //
 // WHAT:  Renders the startup welcome screen once at session start.
 // WHY:   Gives the user an immediate overview of available commands, skills, and current state.
-// HOW:   Boxed centered title and tagline, the short build version right-aligned below, section labels with muted separators, columnar skill names, session info.
+// HOW:   Unboxed header with the build version at the prose width, bold blue section headings, aligned key columns, flowing skill and helper lists, session info; all rows fit proseWidth.
 //
 //	While no session exists (fresh start) a "Resume with <n>" section lists up to 3
 //	recent sessions of the project; the list is kept in c.resumable for tryResume.
 func (c *Console) showStartupSplash() {
-	// Title box: centered title and tagline, build version right-aligned below.
-	width := dividerWidth - 2
-	char := "─"
-	fmt.Fprintln(c.Out, c.color(colorBrightBlue, "┌"+strings.Repeat(char, width)+"┐"))
-	c.centeredBoxLine(splashTitle, colorOrange, width)
-	c.centeredBoxLine(splashTagline, colorLightGray, width)
-	fmt.Fprintln(c.Out, c.color(colorBrightBlue, "└"+strings.Repeat(char, width)+"┘"))
-	version := buildinfo.Short()
-	fmt.Fprintln(c.Out, strings.Repeat(" ", max(dividerWidth-visibleWidth([]rune(version)), 0))+c.color(colorLightGray, version))
-	fmt.Fprintln(c.Out)
+	// All splash rows fit the prose width, read once for this splash.
+	width := c.proseWidth()
+	c.writeSplashHeader(width)
 
-	// Commands section.
-	c.sectionLabel("Commands", colorBlue)
-	maxCmd := 0
-	for _, sc := range slashCommands {
-		if len(sc.cmd) > maxCmd {
-			maxCmd = len(sc.cmd)
-		}
+	// Commands and shortcuts share one key column width so descriptions align.
+	commands := make([]splashKeyRow, len(slashCommands))
+	keyWidth := 0
+	for i, sc := range slashCommands {
+		commands[i] = splashKeyRow{sc.cmd, sc.desc}
+		keyWidth = max(keyWidth, visibleWidth([]rune(sc.cmd)))
 	}
-	for _, sc := range slashCommands {
-		fmt.Fprintf(c.Out, "  %-*s  %s\n", maxCmd, sc.cmd, sc.desc)
-	}
-	fmt.Fprintln(c.Out)
-
-	// Keyboard shortcuts section.
-	c.sectionLabel("Shortcuts", colorBlue)
-	shortcuts := []struct {
-		key  string
-		desc string
-	}{
+	shortcuts := []splashKeyRow{
 		{"Ctrl+\\", "cycle favorite model"},
 		{"Ctrl+]", "cycle reasoning level"},
 		{"Ctrl+F", "add model to favorites"},
@@ -810,19 +838,20 @@ func (c *Console) showStartupSplash() {
 		{"Ctrl+C", "cancel input or active turn"},
 		{"Ctrl+D", "exit (empty line)"},
 	}
-	maxKey := 0
 	for _, s := range shortcuts {
-		if len(s.key) > maxKey {
-			maxKey = len(s.key)
-		}
+		keyWidth = max(keyWidth, visibleWidth([]rune(s.key)))
 	}
-	for _, s := range shortcuts {
-		fmt.Fprintf(c.Out, "  %-*s  %s\n", maxKey, s.key, s.desc)
-	}
+
+	c.splashHeading("Commands")
+	c.writeKeyRows(commands, keyWidth)
+	fmt.Fprintln(c.Out)
+
+	c.splashHeading("Shortcuts")
+	c.writeKeyRows(shortcuts, keyWidth)
 	fmt.Fprintln(c.Out)
 
 	// Skills section.
-	c.sectionLabel("Skills", colorPurple)
+	c.splashHeading("Skills")
 	all, diags, err := skills.DiscoverAll(c.Agent.WorkDir, c.Agent.Builder.BuiltinSkillsFS)
 	if err != nil {
 		fmt.Fprintf(c.Out, "  unavailable: %v\n", err)
@@ -838,7 +867,7 @@ func (c *Console) showStartupSplash() {
 			for i, name := range names {
 				displayNames[i] = formatSkillName(name)
 			}
-			fmt.Fprint(c.Out, c.formatColumns(displayNames, 2, dividerWidth))
+			c.writeFlowList(displayNames, width)
 		} else {
 			fmt.Fprintln(c.Out, "  (none)")
 		}
@@ -846,39 +875,26 @@ func (c *Console) showStartupSplash() {
 	fmt.Fprintln(c.Out)
 
 	// Helpers section.
-	c.sectionLabel("Helpers", colorOrange)
+	c.splashHeading("Helpers")
 	helperStatuses := helpers.Detect(helpers.DefaultLookup)
 	availableHelpers := helpers.Available(helperStatuses, c.Agent.WorkDir)
 	if len(availableHelpers) == 0 {
 		fmt.Fprintln(c.Out, "  (none)")
 	} else {
-		maxName := 0
-		for _, helper := range availableHelpers {
-			if len(helper.Name) > maxName {
-				maxName = len(helper.Name)
-			}
-		}
-		colWidth := maxName + 3
-		if colWidth < 18 {
-			colWidth = 18
-		}
-		cols := 3
+		helperNames := make([]string, len(availableHelpers))
 		for i, helper := range availableHelpers {
-			fmt.Fprintf(c.Out, "  %-*s", colWidth, helper.Name)
-			if (i+1)%cols == 0 {
-				fmt.Fprintln(c.Out)
-			}
+			helperNames[i] = helper.Name
 		}
-		if len(availableHelpers)%cols != 0 {
-			fmt.Fprintln(c.Out)
-		}
+		c.writeFlowList(helperNames, width)
 	}
 	fmt.Fprintln(c.Out)
 
-	// Session section.
-	c.sectionLabel("Session", colorGreen)
-	fmt.Fprintf(c.Out, "  %-6s  %s\n", c.bold("Model"), c.Agent.ModelID)
-	fmt.Fprintf(c.Out, "  %-6s %s\n", c.bold("Folder"), c.Agent.WorkDir)
+	// Session section: dim labels padded to a shared width, values colored like the status bar.
+	c.splashHeading("Session")
+	fmt.Fprintf(c.Out, "  %s  %s\n", c.color(colorDim, fmt.Sprintf("%-6s", "Model")),
+		c.color(colorFgGreen, truncateModelTail(c.Agent.ModelID, width-10)))
+	fmt.Fprintf(c.Out, "  %s  %s\n", c.color(colorDim, fmt.Sprintf("%-6s", "Folder")),
+		c.color(colorFgBlue, frontCutToWidth(c.Agent.WorkDir, width-10)))
 	fmt.Fprintln(c.Out)
 
 	// Resume section: only before a session exists.
@@ -886,12 +902,12 @@ func (c *Console) showStartupSplash() {
 		recent, err := session.Recent(c.Agent.WorkDir, 3)
 		c.resumable = recent
 		if err != nil || len(recent) > 0 {
-			c.sectionLabel("Resume with <n>", colorGreen)
+			c.splashHeading("Resume with <n>")
 			if err != nil {
 				fmt.Fprintf(c.Out, "  unavailable: %v\n", err)
 			}
 			for i, r := range recent {
-				fmt.Fprintln(c.Out, resumeLine(i+1, r))
+				fmt.Fprintln(c.Out, c.resumeLine(i+1, r, width))
 			}
 			fmt.Fprintln(c.Out)
 		}
@@ -1054,22 +1070,77 @@ func replayText(content interface{}) string {
 	return ""
 }
 
-// resumeLine formats one splash resume entry, at most dividerWidth runes.
+// resumeLine formats one splash resume entry, at most width columns.
 //
-// WHAT:  "  <i> - <YYYY-MM-DD HH:MM> - <name>", cut with "..." when too long; no name: date only.
+// WHAT:  "  <i>  <YYYY-MM-DD HH:MM>  <name>" with a bold index and dim date; no name: date only.
 // HOW:   Name is the slug after the 24-char "<YYYYMMDD-HHMMSS>-<hex8>" folder base, dashes as spaces;
 //
-//	a folder without that base pattern or without a slug yields no name.
-func resumeLine(i int, r session.RecentSession) string {
-	line := fmt.Sprintf("  %d - %s", i, r.Modified.Local().Format("2006-01-02 15:04"))
+//	a folder without that base pattern or without a slug yields no name. A row wider than width
+//	keeps its styling and cuts only the name, ending in "…"; when index and date alone do not fit,
+//	the plain row is cut instead.
+func (c *Console) resumeLine(i int, r session.RecentSession, width int) string {
+	date := r.Modified.Local().Format("2006-01-02 15:04")
+	name := ""
 	base := filepath.Base(r.Session.Folder)
 	if sessionBaseRe.MatchString(base) && len(base) > 25 && base[24] == '-' {
-		line += " - " + strings.ReplaceAll(base[25:], "-", " ")
+		name = strings.ReplaceAll(base[25:], "-", " ")
 	}
-	if runes := []rune(line); len(runes) > dividerWidth {
-		line = string(runes[:dividerWidth-3]) + "..."
+	head := fmt.Sprintf("  %d  %s", i, date)
+	headWidth := visibleWidth([]rune(head))
+	if name != "" && headWidth+2+visibleWidth([]rune(name)) > width {
+		avail := width - headWidth - 2
+		if avail < 1 {
+			return cutToWidth(head, width)
+		}
+		name = cutToWidth(name, avail)
+	}
+	line := "  " + c.bold(fmt.Sprint(i)) + "  " + c.color(colorDim, date)
+	if name != "" {
+		line += "  " + name
 	}
 	return line
+}
+
+// frontCutToWidth returns s unchanged when it fits width columns, else "…" plus its longest tail within width.
+//
+// WHAT:  Front-truncates a plain-text path so the cut is visible, keeping the distinguishing tail.
+// HOW:   Fills width-1 columns from the end by runeWidth; the one-column "…" marks the cut.
+func frontCutToWidth(s string, width int) string {
+	runes := []rune(s)
+	if visibleWidth(runes) <= width {
+		return s
+	}
+	used, start := 0, len(runes)
+	for start > 0 {
+		w := runeWidth(runes[start-1])
+		if used+w > width-1 {
+			break
+		}
+		used += w
+		start--
+	}
+	return "…" + string(runes[start:])
+}
+
+// cutToWidth returns s unchanged when it fits width columns, else its prefix plus "…" within width.
+//
+// WHAT:  Cuts a plain-text row to width display columns with a one-column ellipsis.
+// HOW:   Counts columns per rune with runeWidth so wide runes never overflow the cut.
+func cutToWidth(s string, width int) string {
+	runes := []rune(s)
+	if visibleWidth(runes) <= width {
+		return s
+	}
+	used, end := 0, 0
+	for end < len(runes) {
+		w := runeWidth(runes[end])
+		if used+w > width-1 {
+			break
+		}
+		used += w
+		end++
+	}
+	return string(runes[:end]) + "…"
 }
 
 // sessionBaseRe matches the timestamp and hex id prefix of a session folder name.

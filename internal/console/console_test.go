@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -1183,7 +1184,7 @@ func TestHandleCommandNew(t *testing.T) {
 		t.Fatalf("kept session wrong: %+v, %v", loaded, err)
 	}
 	lines := resumeLines(out.String())
-	if !strings.Contains(out.String(), "Resume with <n>") || len(lines) == 0 || !strings.HasPrefix(lines[0], "  1 - ") {
+	if !strings.Contains(out.String(), "Resume with <n>") || len(lines) == 0 || !strings.HasPrefix(lines[0], "  1  ") {
 		t.Fatalf("splash missing resume list: %q", out.String())
 	}
 	if _, err := c.tryResume("1"); err != nil {
@@ -1901,35 +1902,133 @@ func TestResetTurnStateKeepsLastPromptTokens(t *testing.T) {
 	}
 }
 
-func TestStartupSplashWidth(t *testing.T) {
-	agent := mockAgent(t)
-	out := &bytes.Buffer{}
-	c := &Console{Out: out, Agent: agent}
+// splashOutput renders the splash at the given terminal width and returns the raw output.
+func splashOutput(t *testing.T, width int) string {
+	t.Helper()
+	c, out := newConsole(mockAgent(t))
+	c.terminalWidthFn = func() int { return width }
 	c.showStartupSplash()
-	lines := strings.Split(stripANSICodes(out.String()), "\n")
-	boxLines, seps, versionLines := 0, 0, 0
-	for _, l := range lines {
-		n := utf8.RuneCountInString(l)
-		switch {
-		case strings.HasPrefix(l, "┌"), strings.HasPrefix(l, "└"), strings.HasPrefix(l, "│"):
-			boxLines++
-			if n != dividerWidth {
-				t.Errorf("box line is %d runes: %q", n, l)
-			}
-		case strings.TrimSpace(l) == buildinfo.Short():
-			versionLines++
-			if n != dividerWidth {
-				t.Errorf("version line is %d runes, want right-aligned to %d: %q", n, dividerWidth, l)
-			}
-		case strings.HasSuffix(l, "──"):
-			seps++
-			if n != dividerWidth {
-				t.Errorf("separator is %d runes: %q", n, l)
+	return out.String()
+}
+
+func TestStartupSplashWidth(t *testing.T) {
+	raw := splashOutput(t, 80)
+	rows := strings.Split(stripANSICodes(raw), "\n")
+	for _, l := range rows {
+		if n := visibleWidth([]rune(l)); n > 79 {
+			t.Errorf("row is %d columns: %q", n, l)
+		}
+		if strings.ContainsAny(l, "┌└│") {
+			t.Errorf("box glyph in row: %q", l)
+		}
+	}
+	want := "BlazeAI — Blazing-fast AI terminal agent"
+	if !strings.HasPrefix(rows[0], want) {
+		t.Fatalf("first row = %q", rows[0])
+	}
+	if !strings.HasSuffix(rows[0], buildinfo.Short()) || visibleWidth([]rune(rows[0])) != 79 {
+		t.Errorf("version not at column 79: %q", rows[0])
+	}
+}
+
+func TestStartupSplashWideTerminalCapsAt100(t *testing.T) {
+	rows := strings.Split(stripANSICodes(splashOutput(t, 200)), "\n")
+	for _, l := range rows {
+		if n := visibleWidth([]rune(l)); n > 100 {
+			t.Errorf("row is %d columns: %q", n, l)
+		}
+	}
+	if n := visibleWidth([]rune(rows[0])); n != 100 {
+		t.Errorf("first row is %d columns, want 100: %q", n, rows[0])
+	}
+}
+
+func TestStartupSplashLongFolderFrontCut(t *testing.T) {
+	agent := mockAgent(t)
+	agent.WorkDir = "/" + strings.Repeat("deep-folder/", 12) + "project"
+	c, out := newConsole(agent)
+	c.terminalWidthFn = func() int { return 80 }
+	c.showStartupSplash()
+	var folder string
+	for _, l := range strings.Split(stripANSICodes(out.String()), "\n") {
+		if strings.HasPrefix(l, "  Folder  ") {
+			folder = l
+		}
+	}
+	if visibleWidth([]rune(folder)) != 79 || !strings.HasPrefix(folder, "  Folder  …") || !strings.HasSuffix(folder, "/project") {
+		t.Errorf("folder row = %q, want 79 columns, leading … and tail kept", folder)
+	}
+}
+
+func TestStartupSplashPalette(t *testing.T) {
+	raw := splashOutput(t, 80)
+	for _, bad := range []string{"38;5", "38;2"} {
+		if strings.Contains(raw, bad) {
+			t.Errorf("splash contains %q", bad)
+		}
+	}
+	for _, m := range regexp.MustCompile(`\x1b\[([0-9;]*)m`).FindAllStringSubmatch(raw, -1) {
+		for _, p := range strings.Split(m[1], ";") {
+			code, _ := strconv.Atoi(p)
+			if (code >= 40 && code <= 49) || (code >= 100 && code <= 107) || (code >= 90 && code <= 97) {
+				t.Errorf("forbidden SGR %q", m[0])
 			}
 		}
 	}
-	if boxLines != 4 || seps == 0 || versionLines != 1 {
-		t.Fatalf("boxLines=%d seps=%d versionLines=%d", boxLines, seps, versionLines)
+}
+
+func TestStartupSplashKeyColumnsAlign(t *testing.T) {
+	rows := strings.Split(stripANSICodes(splashOutput(t, 80)), "\n")
+	col := func(label string) int {
+		for _, l := range rows {
+			if strings.HasPrefix(l, "  ") && strings.Contains(l, label) {
+				return visibleWidth([]rune(l[:strings.Index(l, label)]))
+			}
+		}
+		t.Fatalf("row %q missing", label)
+		return 0
+	}
+	// Shortcut and command descriptions start at the same column.
+	if a, b := col("cycle favorite model"), col("cycle reasoning level"); a != b {
+		t.Errorf("shortcut desc columns differ: %d vs %d", a, b)
+	}
+	cmd := slashCommands[0]
+	if a, b := col(cmd.desc), col("cycle reasoning level"); a != b {
+		t.Errorf("command desc column %d != shortcut column %d", a, b)
+	}
+}
+
+func TestWriteFlowListWrapsBetweenNames(t *testing.T) {
+	var names []string
+	for i := 0; i < 12; i++ {
+		names = append(names, fmt.Sprintf("skill-%02d", i))
+	}
+	out := &bytes.Buffer{}
+	c := &Console{Out: out}
+	c.writeFlowList(names, 40)
+	rows := strings.Split(strings.TrimRight(stripANSICodes(out.String()), "\n"), "\n")
+	if len(rows) < 2 {
+		t.Fatalf("12 names at width 40 must wrap: %q", rows)
+	}
+	var got []string
+	for _, r := range rows {
+		if !strings.HasPrefix(r, "  ") {
+			t.Errorf("row does not start with two spaces: %q", r)
+		}
+		if n := visibleWidth([]rune(r)); n > 39 {
+			t.Errorf("row is %d columns: %q", n, r)
+		}
+		got = append(got, strings.Split(strings.TrimSpace(r), " · ")...)
+	}
+	if strings.Join(got, ",") != strings.Join(names, ",") {
+		t.Errorf("wrapped names = %q, want %q", got, names)
+	}
+	long := []string{"a-single-name-that-is-wider-than-the-row-itself-for-sure", "b"}
+	out.Reset()
+	c.writeFlowList(long, 40)
+	rows = strings.Split(strings.TrimRight(stripANSICodes(out.String()), "\n"), "\n")
+	if len(rows) != 2 || rows[0] != "  "+long[0] || rows[1] != "  b" {
+		t.Errorf("long name not placed alone: %q", rows)
 	}
 }
 

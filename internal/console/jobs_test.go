@@ -16,18 +16,19 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/mariusg0000/blazeai/internal/runtime"
 )
 
-// plainRow strips the lane row styling for width and text assertions.
+// plainRow strips all SGR sequences for width and text assertions.
 func plainRow(row string) string {
-	return strings.TrimSuffix(strings.TrimPrefix(row, jobRowColor), jobRowReset)
+	return sgrPattern.ReplaceAllString(row, "")
 }
 
-// TestJobRowFormatting verifies running, worker activity, done, and elapsed formats.
+// TestJobRowFormatting verifies aligned running, activity, done, and elapsed columns.
 func TestJobRowFormatting(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	jobs := []runtime.JobInfo{
@@ -36,9 +37,9 @@ func TestJobRowFormatting(t *testing.T) {
 		{ID: 3, Kind: "shell", Purpose: "build", Done: true, Started: now.Add(-3720 * time.Second)},
 	}
 	want := []string{
-		"#1 shell 14s · sleep 2",
-		"#2 worker 2m14s · reading files now",
-		"#3 shell done · build",
+		"  ⠼ #1 shell     14s  sleep 2",
+		"  ⠼ #2 worker  2m14s  audit · reading files now",
+		"  ✓ #3 shell    done  build",
 	}
 	rows := jobLaneRows(jobs, 24, 80, now)
 	if len(rows) != len(want) {
@@ -65,7 +66,7 @@ func TestJobRowWidthCut(t *testing.T) {
 	}
 }
 
-// TestJobLaneMoreRow verifies at most four rows, with "+k more" beyond four jobs.
+// TestJobLaneMoreRow verifies five job rows, with "+k more" as a sixth row beyond five jobs.
 func TestJobLaneMoreRow(t *testing.T) {
 	now := time.Now()
 	mk := func(n int) []runtime.JobInfo {
@@ -77,17 +78,80 @@ func TestJobLaneMoreRow(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		jobs     int
+		wantRows int
 		wantMore string
-	}{{4, ""}, {5, "+2 more"}, {6, "+3 more"}} {
+	}{{4, 4, ""}, {5, 5, ""}, {6, 6, "  +1 more"}, {9, 6, "  +4 more"}} {
 		rows := jobLaneRows(mk(tc.jobs), 24, 80, now)
-		if tc.wantMore == "" {
-			if len(rows) != 4 {
-				t.Fatalf("%d jobs: rows = %d, want 4", tc.jobs, len(rows))
-			}
-			continue
+		if len(rows) != tc.wantRows {
+			t.Fatalf("%d jobs: rows = %d, want %d", tc.jobs, len(rows), tc.wantRows)
 		}
-		if len(rows) != 4 || plainRow(rows[3]) != tc.wantMore {
-			t.Fatalf("%d jobs: rows = %q, want 3 rows plus %q", tc.jobs, rows, tc.wantMore)
+		if tc.wantMore != "" && plainRow(rows[len(rows)-1]) != tc.wantMore {
+			t.Fatalf("%d jobs: last row = %q, want %q", tc.jobs, plainRow(rows[len(rows)-1]), tc.wantMore)
+		}
+	}
+}
+
+// TestJobRowAlignment verifies ids #4 and #12 share purpose and state columns, and
+// that the done row matches the running row's purpose column.
+func TestJobRowAlignment(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	jobs := []runtime.JobInfo{
+		{ID: 4, Kind: "worker", Purpose: "Test worker 1/10", Activity: "shell: sleep 3", Started: now.Add(-12 * time.Second)},
+		{ID: 12, Kind: "worker", Purpose: "Test worker 2/10", Done: true, Started: now.Add(-20 * time.Second)},
+	}
+	rows := jobLaneRows(jobs, 24, 80, now)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	col := func(row, sub string) int {
+		plain := plainRow(row)
+		return utf8.RuneCountInString(plain[:strings.Index(plain, sub)])
+	}
+	if a, b := col(rows[0], "Test"), col(rows[1], "Test"); a != b {
+		t.Fatalf("purpose columns %d and %d differ: %q / %q", a, b, plainRow(rows[0]), plainRow(rows[1]))
+	}
+	if got, want := plainRow(rows[0]), "  ⠹ #4  worker   12s  Test worker 1/10 · shell: sleep 3"; got != want {
+		t.Fatalf("row 0 = %q, want %q", got, want)
+	}
+}
+
+// TestJobRowActivityOmitted verifies no " · " when activity is empty or equals the purpose.
+func TestJobRowActivityOmitted(t *testing.T) {
+	now := time.Now()
+	for _, activity := range []string{"", "same"} {
+		jobs := []runtime.JobInfo{{ID: 1, Kind: "shell", Purpose: "same", Activity: activity, Started: now}}
+		rows := jobLaneRows(jobs, 24, 80, now)
+		if strings.Contains(plainRow(rows[0]), " · ") {
+			t.Fatalf("activity %q: row %q has separator", activity, plainRow(rows[0]))
+		}
+	}
+}
+
+// TestJobRowNarrowEllipsis verifies a cut row fills width-1 columns and ends with "…".
+func TestJobRowNarrowEllipsis(t *testing.T) {
+	now := time.Now()
+	jobs := []runtime.JobInfo{{ID: 1, Kind: "shell", Purpose: "abcdefghijklmnopqrstuvwxyz", Started: now}}
+	rows := jobLaneRows(jobs, 24, 20, now)
+	got := plainRow(rows[0])
+	if w := displayWidth(got); w != 19 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("row = %q (width %d), want 19 columns ending in …", got, w)
+	}
+}
+
+// TestJobRowPalette verifies lane rows use only SGR 0, 1, 2, 22, 39, and 31-36.
+func TestJobRowPalette(t *testing.T) {
+	now := time.Now()
+	jobs := []runtime.JobInfo{
+		{ID: 1, Kind: "worker", Purpose: "a", Activity: "b", Started: now},
+		{ID: 2, Kind: "shell", Purpose: "c", Done: true, Started: now},
+	}
+	allowed := map[string]bool{"0": true, "1": true, "2": true, "22": true, "39": true,
+		"31": true, "32": true, "33": true, "34": true, "35": true, "36": true}
+	for _, row := range jobLaneRows(jobs, 24, 80, now) {
+		for _, m := range sgrPattern.FindAllStringSubmatch(row, -1) {
+			if !allowed[m[1]] {
+				t.Fatalf("row %q uses disallowed SGR %q", row, m[0])
+			}
 		}
 	}
 }
@@ -100,7 +164,7 @@ func TestJobLaneRowLimitByHeight(t *testing.T) {
 		{ID: 2, Kind: "shell", Purpose: "b", Started: now},
 		{ID: 3, Kind: "shell", Purpose: "c", Started: now},
 	}
-	if rows := jobLaneRows(jobs, 5, 80, now); len(rows) != 2 || plainRow(rows[1]) != "+2 more" {
+	if rows := jobLaneRows(jobs, 5, 80, now); len(rows) != 2 || plainRow(rows[1]) != "  +2 more" {
 		t.Fatalf("height 5 rows = %q, want one job plus +2 more", rows)
 	}
 	if rows := jobLaneRows(jobs, 3, 80, now); rows != nil {
@@ -126,7 +190,7 @@ func TestStatusLinesBarFirst(t *testing.T) {
 	if len(lines) != 3 || lines[0] != c.buildStatusBar() {
 		t.Fatalf("job lines = %q, want bar first then two job rows", lines)
 	}
-	if !strings.HasPrefix(plainRow(lines[1]), "#1 shell") || !strings.HasPrefix(plainRow(lines[2]), "#2 shell") {
+	if !strings.Contains(plainRow(lines[1]), " #1 shell") || !strings.Contains(plainRow(lines[2]), " #2 shell") {
 		t.Fatalf("job rows out of order: %q", lines[1:])
 	}
 }
@@ -561,5 +625,18 @@ func waitJobEvent(t *testing.T, agent *runtime.Agent) {
 	case <-agent.JobEvents():
 	case <-time.After(10 * time.Second):
 		t.Fatal("no job finished signal")
+	}
+}
+
+// TestJobLaneDoneRowPurposeOnly checks that a finished job shows its purpose without its last activity.
+func TestJobLaneDoneRowPurposeOnly(t *testing.T) {
+	now := time.Now()
+	jobs := []runtime.JobInfo{{ID: 5, Kind: "worker", Purpose: "Test worker 2/10", Activity: "shell: sleep 3", Started: now.Add(-time.Minute), Done: true}}
+	rows := jobLaneRows(jobs, 40, 120, now)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if got := plainRow(rows[0]); strings.Contains(got, "sleep") || !strings.HasSuffix(got, "done  Test worker 2/10") {
+		t.Fatalf("done row = %q, want purpose only", got)
 	}
 }
