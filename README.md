@@ -179,6 +179,44 @@ other work, or starts several workers in parallel (up to 4 jobs).
   run ends; the deadline kills what is left. Worker children refuse
   background launches explicitly, so nothing outlives its parent unnoticed.
 
+### Benchmark: code audit
+
+BlazeAI and opencode audited the same real-world codebase with the same model
+(Muse Ember 1.1, CommandCode). Each tool ran twice in parallel; values are the
+average of the two runs.
+
+**Task.** Find verified defects in CutSense, a desktop CAD/CAM application
+(C# / .NET 10 / Avalonia): 139 source files, ~22.8k lines of code (32.5k with
+tests), 60 specification files. Domains: geometry, toolpath generation, a
+G-code post processor, DXF/STEP/3DS/Gerber importers, and an MCP agent server.
+Each agent worked read-only, without building or running the code, and wrote
+a report with severity, location and code evidence for every finding.
+
+**Scoring.** All findings from all reports, plus a reference audit by Claude
+Opus 5.5, were pooled into 52 distinct defects and each was verified against
+the code. Points are weighted by severity (high 3, medium 2, low 1; 81 in total);
+recall is the share of those points a run found.
+
+| | Points | Recall | High | Findings | Time | Input | Uncached | Output | Total | Pts / 1M total | Pts / 1M paid |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| BlazeAI 20k | 23 | 28% | 1 | 31 | 5m00s | 3.3M | 1.1M | 140k | 3.4M | 6.5 | 16.9 |
+| BlazeAI 48k | 27 | 34% | 1 | 47 | 3m40s | 4.3M | 1.2M | 130k | 4.5M | 6.1 | 20.1 |
+| opencode | 45 | 56% | 4 | 59 | 8m00s | 43.2M | 2.3M | 320k | 43.5M | 1.0 | 17.5 |
+
+*20k / 48k: BlazeAI context limit. opencode compacted at 300k.
+Paid = uncached input + output.*
+
+- **~10× fewer tokens.** BlazeAI used 3.4–4.5M tokens in total against
+  43.5M for opencode on the same audit.
+- **2× faster.** 3m40s with a 48k context, against 8 minutes.
+- **Most points per paid token.** With a 48k context BlazeAI scores 20.1
+  points per million paid tokens, ahead of opencode's 17.5.
+- **Works in a small context.** At 20k tokens, a fraction of the model's 1M
+  window, BlazeAI still audited a 22.8k-line codebase end to end with four
+  parallel workers.
+- **Headless and unattended.** Each run is a scheduled daemon definition with
+  its own timeout; background workers report back without supervision.
+
 ### Token-frugal by construction
 
 - **Telegraphic machine text.** Everything only an LLM reads (worker tasks,
@@ -301,7 +339,8 @@ touching the provider or the session history.
   hot-reload, overlap skip, and process-group timeout kills. Each run is a full
   agent with all tools and skills, and its own compaction. A run knows its
   own deadline and stops 30 seconds before its `timeout`, so it always writes
-  a complete log instead of being killed mid-sentence.
+  a complete log instead of being killed mid-sentence. Background jobs
+  included: the run waits for them and wakes on each result.
 
 ---
 
