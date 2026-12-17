@@ -217,7 +217,11 @@ func RunOnce(ctx context.Context, cfg *config.Config, osType platform.OS, prompt
 		}
 	}
 
-	turnErr := agent.RunTurn(ctx, userMessage)
+	deadline := start.Add(def.Timeout - timeoutMargin)
+	turnCtx, cancelTurn := context.WithDeadline(ctx, deadline)
+	defer cancelTurn()
+	agent.Deadline = deadline
+	turnErr := agent.RunTurn(turnCtx, userMessage)
 	return finish(turnErr)
 }
 

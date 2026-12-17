@@ -26,6 +26,11 @@ Sources: `internal/daemons/scheduler.go`, `main.go`
 A run is one turn: the user message is `[<tick 2006-01-02 15:04 -07:00>]\n<body>`; the agent uses transport `daemon` (embedded `prompts/transport.daemon.md`: unattended, no questions or approvals, never sudo — the handler always denies sudo), the full tool registry and all skills like the main agent, and `dir` as working folder. Exit code 0 means a clean turn. Manual `-daemon` runs use the same path with tick = now truncated to the minute. A per-daemon `run.lock` (TryLock) prevents a manual and a scheduled run from overlapping; the loser exits non-zero before building an agent.
 Sources: `internal/daemons/run.go`, `prompts/transport.daemon.md`
 
+### [X] Run deadline
+`timeout` must be greater than 30 s (definition error otherwise). A `-daemon` run sets its turn context deadline and `Agent.Deadline` to `start + timeout − 30 s`: the turn stops on its own (footer `status: failed`, `error: turn aborted`) before the scheduler's SIGKILL at `timeout`, which stays as the backstop. The agent sees the time left in its context marker ([context limits](../sessions/context-limits.md)).
+Rationale: the 30 s margin lets the run end cleanly with a complete log instead of being killed mid-write.
+Sources: `internal/daemons/daemons.go` (`parseDefinition`), `internal/daemons/run.go` (`RunOnce`)
+
 ### [X] Session persistence modes
 `persistent: true` resumes the fixed session in the daemon state folder (never project session history) and records its model in `meta.json`; a model change against that record is an explicit error before the agent is built; automatic compaction applies. `persistent: false` uses a temporary on-disk session in `transient-<pid>/` (workers, memory files, and compaction work as usual): the run first deletes, under the run lock, leftover `transient-*` folders and any `session/` and `meta.json` from earlier persistent runs, then deletes its own folder before the log footer, joining a deletion failure to the run error. The log header `session:` names the folder in use. Only the run log and files the daemon writes itself remain.
 Sources: `internal/daemons/run.go`

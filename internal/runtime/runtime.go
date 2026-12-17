@@ -130,6 +130,10 @@ type Agent struct {
 	// TurnBudget is the max LLM iterations for a worker child run; 0 = unlimited (main agent).
 	TurnBudget int
 
+	// Deadline is the time the agent must finish by; zero means no deadline.
+	// WHAT: Shown as "<T> left" in the context marker; set by runChild (child's own overall timeout) and daemon runs.
+	Deadline time.Time
+
 	// baseline anchors the context estimate; nil until a response reports usage.
 	baseline *contextBaseline
 	// compactionRequested is set by the compact tool and consumed by the next pre-call check.
@@ -380,10 +384,14 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 				return compactErr
 			}
 		}
+		var markerErr error
 		if hasEstimate && !compacted {
-			if err := a.appendContextMarker(estimate); err != nil {
-				return err
-			}
+			markerErr = a.appendContextMarker(estimate)
+		} else {
+			markerErr = a.writeContextMarker("")
+		}
+		if markerErr != nil {
+			return markerErr
 		}
 
 		// Build full prompt from disk + session history.
@@ -834,22 +842,55 @@ func messageChars(msg session.Message) int {
 
 // appendContextMarker tags the newest user or tool message with the context usage before a model call.
 //
-// WHAT:  Appends "[context: ~Nk/Mk tokens used, ~F KB free]" to the last session message when it is user or tool, then persists.
+// WHAT:  Appends "[context: ~Nk/Mk tokens used, ~F KB free]" (plus ", <T> left" when Deadline is set) to the last session message when it is user or tool, then persists.
 // WHY:   The model sees its usage against the threshold and can request compaction at a natural break.
 // HOW:   k values round to the nearest thousand. F = max(0, threshold-estimate)*3 bytes, rounded to the nearest KB:
 // the factor 3 matches the estimate's characters per token; the clamp covers markers shown at or above the
 // threshold (compaction size gate).
 func (a *Agent) appendContextMarker(estimate int) error {
+	threshold := a.Compactor.MaxContextTokens()
+	freeBytes := max(0, threshold-estimate) * 3
+	return a.writeContextMarker(fmt.Sprintf("~%dk/%dk tokens used, ~%d KB free", (estimate+500)/1000, (threshold+500)/1000, (freeBytes+500)/1000))
+}
+
+// writeContextMarker writes the context marker from its estimate part (empty when omitted) and the deadline part.
+//
+// WHAT:  Appends "[context: <parts joined by ', '>]" to the last session message when it is user or tool, then persists.
+// WHY:   Agents with a deadline see the time left even without a context estimate or after a compaction.
+// HOW:   Writes nothing when there are no parts. T = Deadline-now: >=60s as whole minutes (rounded down), 0<T<60s as whole seconds, <=0 as "0s".
+func (a *Agent) writeContextMarker(estimatePart string) error {
+	var parts []string
+	if estimatePart != "" {
+		parts = append(parts, estimatePart)
+	}
+	if !a.Deadline.IsZero() {
+		parts = append(parts, formatTimeLeft(time.Until(a.Deadline))+" left")
+	}
+	if len(parts) == 0 {
+		return nil
+	}
 	last := len(a.Session.Messages) - 1
 	if last < 0 || (a.Session.Messages[last].Role != "user" && a.Session.Messages[last].Role != "tool") {
 		return nil
 	}
-	threshold := a.Compactor.MaxContextTokens()
-	freeBytes := max(0, threshold-estimate) * 3
-	marker := fmt.Sprintf("\n\n[context: ~%dk/%dk tokens used, ~%d KB free]", (estimate+500)/1000, (threshold+500)/1000, (freeBytes+500)/1000)
 	msg := &a.Session.Messages[last]
-	msg.Content = appendContentSuffix(msg.Content, marker)
+	msg.Content = appendContentSuffix(msg.Content, "\n\n[context: "+strings.Join(parts, ", ")+"]")
 	return a.Session.Save()
+}
+
+// formatTimeLeft renders a remaining duration for the context marker.
+//
+// WHAT:  Returns "<m>m" for at least a minute (rounded down), "<s>s" below a minute, and "0s" when expired.
+// WHY:   Coarse units keep the marker short and token-cheap.
+func formatTimeLeft(d time.Duration) string {
+	switch {
+	case d >= time.Minute:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	case d > 0:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	default:
+		return "0s"
+	}
 }
 
 // maintenanceErrorResult maps runtime errors to the tool-style UI status protocol.

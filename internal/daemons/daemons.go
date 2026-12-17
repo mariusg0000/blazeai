@@ -25,6 +25,9 @@ import (
 const (
 	defaultPersistent = true
 	defaultRetain     = 20
+	// timeoutMargin is how long before the scheduler's timeout a run's turn stops,
+	// so the run log footer is written by the run itself.
+	timeoutMargin = 30 * time.Second
 )
 
 // Definition is one parsed daemon definition file.
@@ -184,8 +187,8 @@ func parseDefinition(path, content string) (Definition, error) {
 	if err != nil {
 		return Definition{}, fmt.Errorf("invalid timeout %q: %w", values["timeout"], err)
 	}
-	if timeout <= 0 {
-		return Definition{}, fmt.Errorf("timeout must be > 0, got %q", values["timeout"])
+	if timeout <= timeoutMargin {
+		return Definition{}, fmt.Errorf("timeout must be > 30s, got %q", values["timeout"])
 	}
 	def.Timeout = timeout
 

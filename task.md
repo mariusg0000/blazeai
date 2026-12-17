@@ -1,73 +1,104 @@
-# Replace the kill tool with a jobs tool
+# Time left in the context marker for workers and daemons
 Status: completed
 
 ## Request
-New `jobs` tool: without parameters it returns the jobs and how long they
-have been running; optional parameter `kill` with a list of job numbers.
-Remove the `kill` tool.
+A daemon does not know its own timeout, so it can launch workers with
+timeouts it cannot honor. Show the remaining time in the context marker:
+the daemon session from its frontmatter `timeout`, every worker (any
+parent, foreground or background) from its own timeout only. 30 s margin
+before the scheduler kill for daemons.
 
 ## Scope
-Done: `jobs` tool (listing, multi-kill), `kill` tool and its description
-removed, shared elapsed formatter.
-Not done: console `/kill` and Telegram behavior (unchanged), notification
-formats, background launch rules.
-Acceptance: `specs/runtime/background-jobs.md` → "jobs tool"; tests pass
-with `-race` for runtime, tools, console.
+Done: `Agent.Deadline`; time-left part in the context marker; worker child
+deadlines; daemon run deadline with 30 s margin and `timeout > 30s`
+validation; prompt lines in `worker.md` and `transport.daemon.md`.
+Not done: clamping or rejecting tool timeouts against the time left;
+console/Telegram main agents (no deadline, marker unchanged).
+Acceptance: `specs/sessions/context-limits.md` → "Time left in the context
+marker"; `specs/daemons/daemons.md` → "Run deadline"; tests pass with
+`-race` for runtime, daemons, prompt.
 
 ## Decisions
-- "pid list" means background job numbers (`#n`), not OS process ids: the
-  model only knows job numbers.
-- Listing shows running and finished-undelivered jobs, like the console
-  lanes; finished ones show `done` instead of elapsed time.
-- Elapsed format is the console lane format; one formatter in runtime,
-  reused by console (no duplicate).
-- `kill` given: kill results only, no listing appended (fewest tokens).
+- Deadline is an Agent field, not derived from `ctx.Deadline()`: a worker
+  shows only its own timeout (user decision), while its context also
+  inherits the parent's deadline; background jobs run on a detached context.
+- With a deadline the marker is appended on every call, also without an
+  estimate (first call of a new/resumed session) and after compaction, as
+  `[context: <T> left]`; the first call is where a daemon often launches
+  its first worker.
+- T rounds down (conservative): `7m` from 60 s, `40s` below, `0s` past.
+- Daemon deadline = start + timeout − 30 s on both the turn context and
+  `Agent.Deadline`; the scheduler SIGKILL at `timeout` stays as backstop.
+  `timeout` ≤ 30 s becomes a definition error (no silent margin rule).
+- Deferred: runtime rejection of tool timeouts above the time left.
 
 ## Tasks
-- [X] 1. jobs tool replaces kill — delivered
-  - [X] 1.1 Implement jobs tool, remove kill tool — this commit
+- [X] 1. Time left in the context marker — done
+  - [X] 1.1 Agent deadline, marker, worker deadlines, worker prompt — d351db3
+  - [X] 1.2 Daemon run deadline, validation, daemon prompt (depends on 1.1) — ffcba65
 
 ## Contracts
-### 1.1 Implement jobs tool, remove kill tool
-Goal: Replace the main-agent `kill` tool with a `jobs` tool that lists background jobs with elapsed time and optionally kills a list of jobs.
+### 1.1 Agent deadline, marker, worker deadlines, worker prompt
+Goal: Agents with a deadline see the time left in the context marker, and every worker child gets a deadline from its own timeout.
 
-Files: internal/tools/kill_tool.go (delete), internal/tools/kill_tool_test.go (delete), internal/tools/jobs_tool.go (new), internal/tools/jobs_tool_test.go (new), internal/tools/tool_docs_test.go, prompts/tools/kill.md (delete), prompts/tools/jobs.md (new), internal/runtime/runtime.go, internal/runtime/jobs.go, internal/runtime/jobs_test.go, internal/runtime/runtime_test.go, internal/console/jobs.go, internal/console/jobs_test.go
+Files: internal/runtime/runtime.go, internal/runtime/agent_orchestration.go, internal/runtime/runtime_test.go, internal/runtime/agent_orchestration_test.go, prompts/worker.md
 
 Steps:
-1. Runtime: move the elapsed formatter from console (`formatJobElapsed`: `14s`, `2m14s`, `1h02m`) to runtime as exported `FormatJobElapsed(time.Duration) string`; console lanes call it (delete the console copy, keep lane output identical).
-2. Runtime: add an Agent method returning the job listing text from `Jobs()` at the current time: one line per job, by id, `#<n> <kind> <elapsed> · <purpose>` for running, `#<n> <kind> done · <purpose>` for finished-undelivered, joined by "\n"; no jobs: `no background jobs`.
-3. Tools: `jobs` tool (`jobs_tool.go`) with two runtime callbacks (listing text; kill one job returning error). Schema: object, property `kill` = array of integers, nothing required. Execute: `kill` absent or empty → listing text; otherwise for each id in order call kill and emit `job #<n> killed` or the callback error text unchanged, one line each, joined by "\n". Invalid args → `error: invalid arguments: <err>` as other tools. FormatArgs: empty without kill, else `kill #a #b`.
-4. `NewAgent` registers `jobs` instead of `kill`, same condition (not for transport `daemon`; never in worker children). Kill callback: `agent.KillJob(job, false)`.
-5. Delete the kill tool, its test, and `prompts/tools/kill.md`. Add `prompts/tools/jobs.md` with exactly:
+1. Add exported `Agent.Deadline time.Time` (zero = no deadline) with a doc comment.
+2. Context marker (`appendContextMarker` and its call site in `RunTurn`): parts = estimate part `~Nk/Mk tokens used, ~F KB free` when an estimate exists and no compaction ran (unchanged rule), plus `<T> left` when Deadline is set. Marker = `\n\n[context: ` + parts joined by `, ` + `]`; nothing when there are no parts. Placement unchanged (last message user or tool, persisted). Without a deadline the output must be byte-identical to today.
+3. T = Deadline − now: `>= 60s` → whole minutes rounded down + `m` (`7m`); `0 < d < 60s` → whole seconds + `s`; `<= 0` → `0s`.
+4. `runChild`: set the child agent's Deadline to the time the child starts + its overall timeout (own timeout only, never the parent's deadline). Applies to foreground and background workers and resumes (each call gets a fresh deadline).
+5. `prompts/worker.md`: insert this paragraph, as its own line, directly after the paragraph that starts "Before reading a large file":
 ```
-# jobs
-
-List background jobs with elapsed time.
-
-## kill (integer array, optional)
-Job numbers to kill instead; no result message follows for them.
+Time left in the context marker is your remaining time; when it is too short for the rest of the task, stop and finish with `worker_done` status `followup`: what is done, what remains.
 ```
 
 Tests:
-- jobs tool: no args → listing callback text; `{"kill":[]}` → listing; `{"kill":[2,5]}` with 2 ok and 5 failing → `job #2 killed\n<error text for 5>`, kill called in order; bad JSON → `error: invalid arguments: …`.
-- runtime listing: none → `no background jobs`; running shell job → `#1 shell <elapsed> · <purpose>`; finished undelivered → `#1 shell done · <purpose>`.
-- `FormatJobElapsed`: 14s, 2m14s, 1h02m (move the existing console test cases).
-- tool docs test: `jobs` definition loads and matches its schema (replace the kill case); main agent registers `jobs` and not `kill`; daemon transport and worker children get neither (adapt existing kill registration tests).
-- Console lane tests unchanged in expected output.
+- No deadline: marker text identical to the existing tests' expectations (existing tests keep passing unchanged).
+- Deadline 7m30s ahead with estimate → `[context: ~Nk/Mk tokens used, ~F KB free, 7m left]`.
+- Deadline 40s ahead, no estimate → `[context: 40s left]` appended to the last user message.
+- Deadline passed → `0s left`.
+- Deadline set and compaction ran this iteration → time-only marker.
+- Worker child: its Deadline ≈ start + the call's timeout (default 20m when omitted), independent of a parent Deadline set earlier/later.
 
-Do NOT: change console `/kill`, Telegram, notification formats, `KillJob` semantics or error texts, background launch rules, sysprompt.
+Do NOT: change the estimate formula, compaction logic, tool timeouts, console/Telegram code, or sysprompt.md.
 
 Verify:
-cd /mnt/DATA/Work/AI/PROJECTS/BlazeAI && go build ./... && go vet ./internal/runtime/ ./internal/tools/ ./internal/console/ && set -o pipefail && go test -race ./internal/runtime/ ./internal/tools/ ./internal/console/ ./internal/prompt/ 2>&1 | tail -20 && ! grep -rn '"kill"' --include=*.go internal/tools internal/runtime | grep -v _test
+cd /mnt/DATA/Work/AI/PROJECTS/BlazeAI && go build ./... && go vet ./internal/runtime/ && set -o pipefail && go test -race ./internal/runtime/ ./internal/prompt/ 2>&1 | tail -20
 
-Stop if: another package references `NewKillTool` or the `kill` tool name, or the prompt loader needs changes beyond adding/removing files.
+Stop if: the marker call site cannot reach the time-only case without restructuring RunTurn's compaction flow, or worker child creation does not pass through runChild for some path.
+
+### 1.2 Daemon run deadline, validation, daemon prompt
+Goal: A daemon run stops 30 s before its scheduler timeout and its agent sees the time left.
+
+Files: internal/daemons/daemons.go, internal/daemons/run.go, internal/daemons/daemons_test.go, internal/daemons/run_test.go, prompts/transport.daemon.md, skills/daemons-crud/ (only if it states timeout limits)
+
+Steps:
+1. Definition validation: `timeout` must be greater than 30s; error text `timeout must be > 30s, got %q`, aggregated like other definition errors.
+2. `RunOnce`: deadline = start + def.Timeout − 30s; run the turn with `context.WithDeadline(ctx, deadline)` and set `agent.Deadline = deadline` before `RunTurn`. The footer path is unchanged (a deadline-exceeded turn error goes through `finish` like any error).
+3. `prompts/transport.daemon.md`: add this bullet after the sudo bullet:
+```
+- Time left in the context marker is the time until this run is stopped. Give worker and shell calls timeouts below it, keeping time for the final message.
+```
+
+Tests:
+- Definitions with timeout `30s` and `10s` → error; `31s` and `5m` → valid. Update fixtures using ≤ 30s.
+- RunOnce with a short timeout (e.g. 31s via a fake provider that blocks until ctx done) ends with a context-deadline footer written by the run itself, well before the timeout (use a test seam for the margin only if needed to keep the test fast).
+- Agent created by RunOnce has Deadline = start + timeout − 30s (±1 s).
+
+Do NOT: change scheduler kill/footer behavior, journal lines, session modes, or runtime marker code.
+
+Verify:
+cd /mnt/DATA/Work/AI/PROJECTS/BlazeAI && go build ./... && go vet ./internal/daemons/ && set -o pipefail && go test -race ./internal/daemons/ ./internal/prompt/ 2>&1 | tail -20
+
+Stop if: RunOnce's agent creation is not reachable for setting the deadline without changing runtime APIs beyond `Agent.Deadline`, or existing daemon definitions in tests/docs rely on timeouts ≤ 30s in a way that changes documented behavior.
 
 ## Current
 Task: 1
-Subtask: 1.1
+Subtask: 1.2
 Stage: close
-Coder session: ae0855f104f310bd3
-Next action: none; plan completed.
+Coder session: none
+Next action: none.
 
 ## Issues
-- Contract Verify grep for '"kill"' matches the required `kill` argument; check superseded by review.
+- none

@@ -652,7 +652,7 @@ func TestRunOneChildPersistsInitialTaskAsUserMessage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load worker session: %v", err)
 	}
-	if len(child.Messages) == 0 || child.Messages[0].Role != "user" || child.Messages[0].Content != "[CHILD TASK]\nComplete the request in the system prompt." {
+	if len(child.Messages) == 0 || child.Messages[0].Role != "user" || !strings.HasPrefix(child.Messages[0].Content.(string), "[CHILD TASK]\nComplete the request in the system prompt.") {
 		t.Fatalf("child first message = %#v, want short child-task directive", child.Messages)
 	}
 
@@ -1107,7 +1107,7 @@ func TestRunWorkerResumeRebuildsSummaries(t *testing.T) {
 	}
 	foundResumeMarker := false
 	for _, msg := range resumedChild.Messages {
-		if msg.Role == "user" && msg.Content == "[RESUME TASK]\nComplete the updated request in the system prompt." {
+		if msg.Role == "user" && strings.HasPrefix(msg.Content.(string), "[RESUME TASK]\nComplete the updated request in the system prompt.") {
 			foundResumeMarker = true
 		}
 	}
@@ -1316,5 +1316,42 @@ func TestWorkerReportNumbersDistinctUnderConcurrency(t *testing.T) {
 	}
 	if len(seen) != count {
 		t.Fatalf("distinct report numbers = %d, want %d: %v", len(seen), count, seen)
+	}
+}
+
+// TestRunOneChildDeadlineFromOwnTimeout verifies the child's context marker shows time left from its own overall timeout.
+func TestRunOneChildDeadlineFromOwnTimeout(t *testing.T) {
+	cases := []struct {
+		name    string
+		timeout time.Duration
+		want    string
+	}{
+		{name: "default timeout", timeout: defaultChildOverallTimeout, want: "[context: 19m left]"},
+		{name: "explicit timeout", timeout: 2 * time.Minute, want: "[context: 1m left]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var body string
+			agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+				data, _ := io.ReadAll(r.Body)
+				mu.Lock()
+				body = string(data)
+				mu.Unlock()
+				writeSSEText(w, "done")
+			})
+			defer server.Close()
+			agent.Builder.PromptsFS = workerPromptsFS()
+			agent.Deadline = time.Now().Add(time.Hour)
+
+			if _, err := agent.runOneChild(context.Background(), "task", "purpose", "", tc.timeout); err != nil {
+				t.Fatalf("runOneChild() error: %v", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !strings.Contains(body, tc.want) {
+				t.Errorf("child request missing %q", tc.want)
+			}
+		})
 	}
 }

@@ -261,6 +261,7 @@ func runChild(parentCtx context.Context, parent childParent, task string, purpos
 
 	otctx, otCancel := context.WithTimeout(parentCtx, overallTimeout)
 	defer otCancel()
+	child.Deadline = time.Now().Add(overallTimeout)
 
 	input := buildChildInput(resumed)
 	if err := child.RunTurn(otctx, input); err != nil {

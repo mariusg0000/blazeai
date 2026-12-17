@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -360,5 +361,104 @@ func TestRunOnceTransientTurnRemovesSession(t *testing.T) {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("run log missing %q:\n%s", want, data)
 		}
+	}
+}
+
+// TestRunOnceDeadlineStopsTurnWithOwnFooter verifies a turn blocked past the run deadline
+// (timeout minus the 30 s margin) ends with a footer written by the run itself.
+func TestRunOnceDeadlineStopsTurnWithOwnFooter(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, "blazeai", "daemons", "job")
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	cfg := daemonTestConfig()
+	cfg.Roles.Default = "prov/model-x"
+	cfg.Providers[0].Endpoint = server.URL
+	cfg.Providers[0].APIKey = "sk-test"
+	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{
+		Protocol:     config.ProtocolOpenAIChat,
+		Capabilities: config.ModelCapabilities{Tools: true},
+		OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+	}
+	def := Definition{
+		Name: "job", Path: filepath.Join(stateDir, "job.md"), Model: "prov/model-x",
+		Dir: home, Persistent: false, Retain: 5, Body: "work",
+		Timeout: 31 * time.Second, MaxContextTokens: 100000,
+	}
+	began := time.Now()
+	err := RunOnce(context.Background(), cfg, platform.Linux, daemonTestPrompts(), fstest.MapFS{}, def, time.Now())
+	if err == nil {
+		t.Fatal("RunOnce() = nil, want turn error at the run deadline")
+	}
+	if elapsed := time.Since(began); elapsed > 10*time.Second {
+		t.Errorf("RunOnce() took %v, want well before the 31s timeout", elapsed)
+	}
+	logs, _ := filepath.Glob(filepath.Join(stateDir, "run-*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("run logs = %v, want exactly one", logs)
+	}
+	data, err := os.ReadFile(logs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--- footer ---", "status: failed"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("run log missing %q:\n%s", want, data)
+		}
+	}
+}
+
+// TestRunOnceAgentDeadlineFromTimeout verifies the agent's context marker shows the time left
+// until the run deadline, start + timeout - 30 s.
+func TestRunOnceAgentDeadlineFromTimeout(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, "blazeai", "daemons", "job")
+	var requestBody atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requestBody.Store(string(body))
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"Hello!"}}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	}))
+	defer server.Close()
+
+	cfg := daemonTestConfig()
+	cfg.Roles.Default = "prov/model-x"
+	cfg.Providers[0].Endpoint = server.URL
+	cfg.Providers[0].APIKey = "sk-test"
+	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{
+		Protocol:     config.ProtocolOpenAIChat,
+		Capabilities: config.ModelCapabilities{Tools: true},
+		OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+	}
+	def := Definition{
+		Name: "job", Path: filepath.Join(stateDir, "job.md"), Model: "prov/model-x",
+		Dir: home, Persistent: false, Retain: 5, Body: "work",
+		Timeout: 5 * time.Minute, MaxContextTokens: 100000,
+	}
+	if err := RunOnce(context.Background(), cfg, platform.Linux, daemonTestPrompts(), fstest.MapFS{}, def, time.Now()); err != nil {
+		t.Fatalf("RunOnce() error = %v, want nil", err)
+	}
+	body, _ := requestBody.Load().(string)
+	// Timeout 5m minus 30 s is 4m30s, shown as whole minutes: "4m left".
+	if !strings.Contains(body, "4m left") {
+		t.Errorf("request body lacks deadline marker %q: %.300s", "4m left", body)
 	}
 }

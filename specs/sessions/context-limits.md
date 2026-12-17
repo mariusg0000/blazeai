@@ -13,6 +13,11 @@ After each response with usage the runtime keeps a baseline in memory (prompt to
 Rationale: reported usage lags one call (it excludes the previous answer), and persisting the marker keeps the request prefix stable for prompt caching.
 Sources: `internal/runtime/runtime.go` (`appendContextMarker`)
 
+### [X] Time left in the context marker
+An agent with a deadline (`Agent.Deadline`, zero = none) gets `, <T> left` in the context marker: `[context: ~Nk/Mk tokens used, ~F KB free, <T> left]`. With a deadline the marker is written before every model call, also without an estimate or after compaction, then as `[context: <T> left]`; same placement rule (last message user or tool, persisted). T = time until the deadline: whole minutes rounded down (`7m`) from 60 s, whole seconds below (`40s`), `0s` once past. Deadlines: every worker child (foreground, background, resume) gets `start + its own overall timeout`, never its parent's; a daemon run, see [daemons](../daemons/daemons.md). Console and Telegram main agents have none: marker unchanged. `worker.md` tells workers to finish with `worker_done` status `followup` when time is short; `transport.daemon.md` tells daemons to keep worker and shell timeouts below it.
+Rationale: a worker or daemon killed at its timeout loses its report; knowing the remaining time lets it report progress first.
+Sources: `internal/runtime/runtime.go` (`writeContextMarker`, `formatTimeLeft`), `internal/runtime/agent_orchestration.go` (`runChild`), `prompts/worker.md`, `prompts/transport.daemon.md`
+
 ### [X] Output bound
 After each tool call (not `worker_done`) plain-string results are bounded, in bytes: free = max(0, threshold − estimate) × 3 (no estimate: threshold × 3), total = threshold × 3, max = 200000.
 - A result passes unchanged when at most 4000 bytes or at most min(max, 90% of free).

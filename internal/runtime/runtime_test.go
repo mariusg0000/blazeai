@@ -2310,3 +2310,54 @@ func TestOneWorkerPerResponse(t *testing.T) {
 		t.Fatalf("second worker result = %q, want exact refusal", contents[2])
 	}
 }
+
+// TestContextMarkerDeadlineParts verifies the deadline part joins the estimate part, or stands alone without an estimate.
+func TestContextMarkerDeadlineParts(t *testing.T) {
+	cases := []struct {
+		name     string
+		deadline time.Duration
+		estimate *int
+		want     string
+	}{
+		{name: "estimate and minutes", deadline: 7*time.Minute + 30*time.Second, estimate: intPtr(5000), want: "\n\n[context: ~5k/100k tokens used, ~285 KB free, 7m left]"},
+		{name: "seconds only", deadline: 40*time.Second + 500*time.Millisecond, want: "\n\n[context: 40s left]"},
+		{name: "expired", deadline: -time.Second, want: "\n\n[context: 0s left]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {})
+			defer server.Close()
+			agent.SetMaxContextTokens(100000)
+			agent.Deadline = time.Now().Add(tc.deadline)
+			agent.Session.Messages = []session.Message{{Role: "user", Content: "hi"}}
+			var err error
+			if tc.estimate != nil {
+				err = agent.appendContextMarker(*tc.estimate)
+			} else {
+				err = agent.writeContextMarker("")
+			}
+			if err != nil {
+				t.Fatalf("marker error: %v", err)
+			}
+			got, _ := agent.Session.Messages[0].Content.(string)
+			if !strings.HasSuffix(got, tc.want) {
+				t.Errorf("content = %q, want suffix %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestContextMarkerNoPartsWritesNothing verifies no marker is written without an estimate or deadline.
+func TestContextMarkerNoPartsWritesNothing(t *testing.T) {
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {})
+	defer server.Close()
+	agent.Session.Messages = []session.Message{{Role: "user", Content: "hi"}}
+	if err := agent.writeContextMarker(""); err != nil {
+		t.Fatalf("writeContextMarker() error: %v", err)
+	}
+	if got := agent.Session.Messages[0].Content; got != "hi" {
+		t.Errorf("content = %q, want unchanged", got)
+	}
+}
+
+func intPtr(v int) *int { return &v }

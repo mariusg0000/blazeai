@@ -218,12 +218,22 @@ func TestParseDefinitionErrors(t *testing.T) {
 		{
 			name:    "zero duration",
 			mutate:  func(c, _ string) string { return strings.Replace(c, "timeout: 10m", "timeout: 0s", 1) },
-			wantSub: "timeout must be > 0",
+			wantSub: "timeout must be > 30s",
 		},
 		{
 			name:    "negative duration",
 			mutate:  func(c, _ string) string { return strings.Replace(c, "timeout: 10m", "timeout: -5m", 1) },
-			wantSub: "timeout must be > 0",
+			wantSub: "timeout must be > 30s",
+		},
+		{
+			name:    "timeout equal to margin",
+			mutate:  func(c, _ string) string { return strings.Replace(c, "timeout: 10m", "timeout: 30s", 1) },
+			wantSub: "timeout must be > 30s",
+		},
+		{
+			name:    "timeout below margin",
+			mutate:  func(c, _ string) string { return strings.Replace(c, "timeout: 10m", "timeout: 10s", 1) },
+			wantSub: "timeout must be > 30s",
 		},
 		{
 			name:    "retain zero",
@@ -315,6 +325,22 @@ func TestParseDefinitionErrors(t *testing.T) {
 				t.Errorf("error %q does not name file %q", err.Error(), path)
 			}
 		})
+	}
+}
+
+// TestParseDefinitionTimeoutAboveMargin verifies timeouts just above the 30 s margin are valid.
+func TestParseDefinitionTimeoutAboveMargin(t *testing.T) {
+	for _, value := range []string{"31s", "5m"} {
+		dir := t.TempDir()
+		content := strings.Replace(validContent(dir), "timeout: 10m", "timeout: "+value, 1)
+		path := writeDef(t, dir, "job.md", content)
+		def, err := ParseDefinition(path)
+		if err != nil {
+			t.Fatalf("ParseDefinition(timeout %s) error = %v, want nil", value, err)
+		}
+		if def.Timeout <= timeoutMargin {
+			t.Errorf("Timeout = %v, want > %v", def.Timeout, timeoutMargin)
+		}
 	}
 }
 
