@@ -1,5 +1,5 @@
 # Replace the kill tool with a jobs tool
-Status: active
+Status: completed
 
 ## Request
 New `jobs` tool: without parameters it returns the jobs and how long they
@@ -24,8 +24,8 @@ with `-race` for runtime, tools, console.
 - `kill` given: kill results only, no listing appended (fewest tokens).
 
 ## Tasks
-- [ ] 1. jobs tool replaces kill
-  - [ ] 1.1 Implement jobs tool, remove kill tool
+- [X] 1. jobs tool replaces kill — delivered
+  - [X] 1.1 Implement jobs tool, remove kill tool — this commit
 
 ## Contracts
 ### 1.1 Implement jobs tool, remove kill tool
@@ -65,9 +65,9 @@ Stop if: another package references `NewKillTool` or the `kill` tool name, or th
 ## Current
 Task: 1
 Subtask: 1.1
-Stage: implement
-Coder session: none
-Next action: launch coder with contract 1.1 unchanged.
+Stage: close
+Coder session: ae0855f104f310bd3
+Next action: none; plan completed.
 
 ## Issues
-- none
+- Contract Verify grep for '"kill"' matches the required `kill` argument; check superseded by review.

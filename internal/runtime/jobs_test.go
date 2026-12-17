@@ -282,16 +282,50 @@ func TestBackgroundRefusedInWorkerAndDaemon(t *testing.T) {
 	if got := toolResultContents(daemon); len(got) != 1 || got[0] != "error: background is not available in daemon runs" {
 		t.Fatalf("daemon results = %q", got)
 	}
-	if daemon.Tools.Get("kill") != nil {
-		t.Fatal("kill registered for daemon transport")
+	if daemon.Tools.Get("jobs") != nil {
+		t.Fatal("jobs registered for daemon transport")
 	}
-	if agent.Tools.Get("kill") == nil {
-		t.Fatal("kill not registered for console transport")
+	if agent.Tools.Get("jobs") == nil {
+		t.Fatal("jobs not registered for console transport")
+	}
+	if agent.Tools.Get("kill") != nil {
+		t.Fatal("kill still registered for console transport")
 	}
 }
 
-// TestKillToolStopsProcessGroupWithoutNotice checks kill, its not-running texts, and the absence of a notice.
-func TestKillToolStopsProcessGroupWithoutNotice(t *testing.T) {
+// TestFormatJobElapsed checks the elapsed formats used by job listings and lanes.
+func TestFormatJobElapsed(t *testing.T) {
+	cases := map[time.Duration]string{
+		14 * time.Second:   "14s",
+		134 * time.Second:  "2m14s",
+		3720 * time.Second: "1h02m",
+	}
+	for d, want := range cases {
+		if got := FormatJobElapsed(d); got != want {
+			t.Fatalf("FormatJobElapsed(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestJobListingStates checks the listing text with no jobs, a running job, and a finished undelivered job.
+func TestJobListingStates(t *testing.T) {
+	agent, _, _ := newJobAgent(t, "console")
+	if got := agent.JobListing(); got != "no background jobs" {
+		t.Fatalf("JobListing() empty = %q", got)
+	}
+	agent.jobs.initLocked()
+	agent.jobs.jobs[1] = &job{id: 1, kind: "shell", purpose: "p", started: time.Now().Add(-14 * time.Second)}
+	if got := agent.JobListing(); got != "#1 shell 14s · p" {
+		t.Fatalf("JobListing() running = %q", got)
+	}
+	agent.jobs.jobs[1].finished = true
+	if got := agent.JobListing(); got != "#1 shell done · p" {
+		t.Fatalf("JobListing() finished = %q", got)
+	}
+}
+
+// TestJobsToolStopsProcessGroupWithoutNotice checks kill, its not-running texts, and the absence of a notice.
+func TestJobsToolStopsProcessGroupWithoutNotice(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
 	agent, _, rec := newJobAgent(t, "console",
@@ -303,18 +337,18 @@ func TestKillToolStopsProcessGroupWithoutNotice(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	pid := waitPID(t, pidFile)
-	killTool := agent.Tools.Get("kill")
+	jobsTool := agent.Tools.Get("jobs")
 	ctx := context.Background()
-	if got := killTool.Execute(ctx, json.RawMessage(`{"job":9}`)); got != "error: job #9 is not running; running: #1 shell long" {
+	if got := jobsTool.Execute(ctx, json.RawMessage(`{"kill":[9]}`)); got != "error: job #9 is not running; running: #1 shell long" {
 		t.Fatalf("unknown job text = %q", got)
 	}
-	if got := killTool.Execute(ctx, json.RawMessage(`{"job":1}`)); got != "job #1 killed" {
+	if got := jobsTool.Execute(ctx, json.RawMessage(`{"kill":[1]}`)); got != "job #1 killed" {
 		t.Fatalf("kill text = %q, want job #1 killed", got)
 	}
 	if err := syscall.Kill(-pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("process group %d still exists: %v", pid, err)
 	}
-	if got := killTool.Execute(ctx, json.RawMessage(`{"job":1}`)); got != "error: job #1 is not running; running: none" {
+	if got := jobsTool.Execute(ctx, json.RawMessage(`{"kill":[1]}`)); got != "error: job #1 is not running; running: none" {
 		t.Fatalf("second kill text = %q", got)
 	}
 	if agent.WakePending() {

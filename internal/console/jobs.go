@@ -72,23 +72,10 @@ func jobRow(j runtime.JobInfo, width int, now time.Time) string {
 		if activity == "" {
 			activity = j.Purpose
 		}
-		text = fmt.Sprintf("#%d %s %s · %s", j.ID, j.Kind, formatJobElapsed(now.Sub(j.Started)), activity)
+		text = fmt.Sprintf("#%d %s %s · %s", j.ID, j.Kind, runtime.FormatJobElapsed(now.Sub(j.Started)), activity)
 	}
 	text = strings.Join(strings.Fields(text), " ")
 	return jobRowColor + cutDisplay(text, width) + jobRowReset
-}
-
-// formatJobElapsed formats a duration as 14s, 2m14s, or 1h02m.
-func formatJobElapsed(d time.Duration) string {
-	s := int(d / time.Second)
-	switch {
-	case s < 60:
-		return fmt.Sprintf("%ds", s)
-	case s < 3600:
-		return fmt.Sprintf("%dm%02ds", s/60, s%60)
-	default:
-		return fmt.Sprintf("%dh%02dm", s/3600, (s%3600)/60)
-	}
 }
 
 // cutDisplay returns the longest prefix of text that fits width display columns.

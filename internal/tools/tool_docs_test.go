@@ -121,8 +121,8 @@ func TestDefinitionErrors(t *testing.T) {
 	}
 }
 
-// TestShellAndKillDocsCoverNewParameters checks the background and kill descriptions load and match their schemas.
-func TestShellAndKillDocsCoverNewParameters(t *testing.T) {
+// TestShellAndJobsDocsCoverNewParameters checks the background and jobs descriptions load and match their schemas.
+func TestShellAndJobsDocsCoverNewParameters(t *testing.T) {
 	docs, err := LoadDocs(os.DirFS("../../prompts"))
 	if err != nil {
 		t.Fatal(err)
@@ -130,11 +130,11 @@ func TestShellAndKillDocsCoverNewParameters(t *testing.T) {
 	if _, _, err := docs.Definition("shell", NewShellTool(platform.Linux, nil).Parameters()); err != nil {
 		t.Fatalf("shell definition: %v", err)
 	}
-	desc, params, err := docs.Definition("kill", NewKillTool(nil).Parameters())
+	desc, params, err := docs.Definition("jobs", NewJobsTool(nil, nil).Parameters())
 	if err != nil {
-		t.Fatalf("kill definition: %v", err)
+		t.Fatalf("jobs definition: %v", err)
 	}
-	if !strings.HasPrefix(desc, "Kill a running background job.") || !strings.Contains(string(params), `"job"`) {
-		t.Fatalf("kill definition = %q %s", desc, params)
+	if !strings.HasPrefix(desc, "List background jobs with elapsed time.") || !strings.Contains(string(params), `"kill"`) {
+		t.Fatalf("jobs definition = %q %s", desc, params)
 	}
 }

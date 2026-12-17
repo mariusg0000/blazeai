@@ -400,6 +400,40 @@ func (a *Agent) RunWake(ctx context.Context) error {
 	return err
 }
 
+// FormatJobElapsed formats a job's elapsed time as 14s, 2m14s, or 1h02m.
+func FormatJobElapsed(d time.Duration) string {
+	s := int(d / time.Second)
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%ds", s)
+	case s < 3600:
+		return fmt.Sprintf("%dm%02ds", s/60, s%60)
+	default:
+		return fmt.Sprintf("%dh%02dm", s/3600, (s%3600)/60)
+	}
+}
+
+// JobListing returns the job lines shown by the jobs tool, at the current time.
+//
+// WHAT:  One line per job by id: "#<n> <kind> <elapsed> · <purpose>" when running,
+// "#<n> <kind> done · <purpose>" when finished; no jobs returns "no background jobs".
+func (a *Agent) JobListing() string {
+	jobs := a.Jobs()
+	if len(jobs) == 0 {
+		return "no background jobs"
+	}
+	now := time.Now()
+	lines := make([]string, 0, len(jobs))
+	for _, j := range jobs {
+		state := "done"
+		if !j.Done {
+			state = FormatJobElapsed(now.Sub(j.Started))
+		}
+		lines = append(lines, fmt.Sprintf("#%d %s %s · %s", j.ID, j.Kind, state, j.Purpose))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // KillJob cancels a running job and waits until it has stopped.
 //
 // WHAT:  byUser queues a killed-by-user notice (no wake); a model kill queues nothing.

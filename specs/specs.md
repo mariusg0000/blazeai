@@ -56,7 +56,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## runtime
 
-- [~] [runtime/background-jobs.md](runtime/background-jobs.md) — Background shell and worker jobs: launch, notifications, wake turns, jobs tool, console lanes, Telegram delivery.
+- [X] [runtime/background-jobs.md](runtime/background-jobs.md) — Background shell and worker jobs: launch, notifications, wake turns, jobs tool, console lanes, Telegram delivery.
   Keywords: background, jobs, notifications, wake, kill, shell, worker, lanes, concurrency, statusbar
 - [X] [runtime/core.md](runtime/core.md) — Main agent turn loop, sudo pipeline, secret input, model switching, handler contract.
   Keywords: runtime, turn, agent, loop, sudo, secrets, dispatch, handler, abort, models

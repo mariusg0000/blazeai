@@ -49,9 +49,6 @@ func TestJobRowFormatting(t *testing.T) {
 			t.Fatalf("row %d = %q, want %q", i, got, want[i])
 		}
 	}
-	if got := formatJobElapsed(3720 * time.Second); got != "1h02m" {
-		t.Fatalf("elapsed 1h = %q, want 1h02m", got)
-	}
 }
 
 // TestJobRowWidthCut verifies rows are cut to width-1 display columns, counting wide runes.
