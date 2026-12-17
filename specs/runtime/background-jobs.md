@@ -31,9 +31,9 @@ Sources: `internal/runtime/jobs.go` (`startBackgroundCall`, `jobActivityFeed`), 
 Sources: `internal/runtime/jobs.go` (`deliverJobNotices`, `RunWake`, `WakePending`, `KillJob`, `StopJobs`), `internal/runtime/runtime.go` (`RunTurn`, `CloseSession`, `DetachSession`, `ResetConversation`)
 Rationale: push delivery with wake avoids polling turns, which would cost tokens on every check.
 
-### [X] kill tool
-Main-agent tool `kill` with required `job` (integer): kills a running job (shell process group or worker child) and waits for it; returns `job #<n> killed`, no notification follows. A job that is not running returns `error: job #<n> is not running; running: #<a> <kind> <purpose>; …` or `running: none`. Registered by `NewAgent` except for transport `daemon`; worker children never get it.
-Sources: `internal/tools/kill_tool.go`, `internal/runtime/runtime.go` (`NewAgent`), `prompts/tools/kill.md`
+### [ ] jobs tool
+Description: Main-agent tool `jobs` replaces `kill`. Optional `kill` (integer array). Without `kill` (absent or empty): one line per listed job (running and finished-undelivered, by id): `#<n> <kind> <elapsed> · <purpose>` (elapsed `14s`, `2m14s`, `1h02m`, same format as console lanes) or `#<n> <kind> done · <purpose>`; no jobs: `no background jobs`. With `kill`: each id in order is killed as before (process group or worker child, waited for, no notification), one line each: `job #<n> killed` or the not-running error `error: job #<n> is not running; running: #<a> <kind> <purpose>; …` / `running: none`. Registered by `NewAgent` except for transport `daemon`; worker children never get it.
+Acceptance: `kill` tool and `prompts/tools/kill.md` removed; listing and multi-kill outputs as above; tests pass with `-race` for runtime, tools, console.
 
 ### [X] Console job lanes and wake
 - Background jobs print nothing in scrollback; each job has one lane row below the status bar, at idle and during turns: `#<n> <kind> <elapsed> · <activity>` (elapsed `14s`, `2m14s`, `1h02m`), cut to terminal width − 1. A finished, undelivered job shows `#<n> <kind> done · <purpose>`.
