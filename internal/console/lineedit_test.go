@@ -6,7 +6,10 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -390,5 +393,89 @@ func TestLineEditorSubmitWithNotifyLeavesCursorBelowBuffer(t *testing.T) {
 				t.Fatalf("cursor at (%d,%d), want (%d,0)", screen.row, screen.col, len(tc.want))
 			}
 		})
+	}
+}
+
+// wakePipeEditor returns an editor reading from a pipe; the write end is closed by the caller.
+func wakePipeEditor(t *testing.T, input string) (*LineEditor, *os.File) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe() error: %v", err)
+	}
+	t.Cleanup(func() { r.Close() })
+	if input != "" {
+		if _, err := w.Write([]byte(input)); err != nil {
+			t.Fatalf("write input: %v", err)
+		}
+	}
+	return NewLineEditor(io.Discard, r, nil), w
+}
+
+// TestWakeEmptyBufferFiresOnce verifies a wake with an empty buffer fires once and disarms.
+func TestWakeEmptyBufferFiresOnce(t *testing.T) {
+	e, w := wakePipeEditor(t, "")
+	defer w.Close()
+	e.Wake()
+	if !e.takeWake() {
+		t.Fatal("wake with empty buffer did not fire")
+	}
+	if e.takeWake() {
+		t.Fatal("wake fired twice")
+	}
+}
+
+// TestWakeWithDraftWaitsUntilEmpty verifies a wake with a draft is kept and fires once the draft is deleted.
+func TestWakeWithDraftWaitsUntilEmpty(t *testing.T) {
+	e, w := wakePipeEditor(t, "")
+	defer w.Close()
+	e.buf = []rune("draft")
+	e.Wake()
+	if e.takeWake() {
+		t.Fatal("wake fired with a draft in the buffer")
+	}
+	if string(e.buf) != "draft" {
+		t.Fatalf("draft changed to %q", string(e.buf))
+	}
+	e.buf = nil
+	if !e.takeWake() {
+		t.Fatal("remembered wake did not fire after the draft was deleted")
+	}
+}
+
+// TestEnterClearsWake verifies submitting a line drops a remembered wake.
+func TestEnterClearsWake(t *testing.T) {
+	e, w := wakePipeEditor(t, "")
+	defer w.Close()
+	e.buf = []rune("draft")
+	e.Wake()
+	e.clearWake()
+	e.buf = nil
+	if e.takeWake() {
+		t.Fatal("wake survived a submitted line")
+	}
+}
+
+// TestWaitInputKeepsBytes verifies a wake interrupts the wait without consuming input,
+// and a later key read still returns the typed byte.
+func TestWaitInputKeepsBytes(t *testing.T) {
+	e, w := wakePipeEditor(t, "")
+	defer w.Close()
+	wake := e.wakeSignal()
+	e.Wake()
+	woke, err := e.waitInput(context.Background(), wake)
+	if err != nil || !woke {
+		t.Fatalf("waitInput() = %v, %v; want wake", woke, err)
+	}
+	if _, err := w.Write([]byte("y")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	woke, err = e.waitInput(context.Background(), wake)
+	if err != nil || woke {
+		t.Fatalf("waitInput() on input = %v, %v; want input", woke, err)
+	}
+	event, err := e.readKey(context.Background())
+	if err != nil || event.key != keyRune || string(event.runes) != "y" {
+		t.Fatalf("readKey() = %+v, %v; want rune y", event, err)
 	}
 }

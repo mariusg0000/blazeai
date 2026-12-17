@@ -47,7 +47,7 @@ tests pass with `-race` for runtime, console, telegram.
   - [X] 1.2 Background worker (depends on 1.1)
 - [ ] 2. Console background jobs (depends on 1)
   - [X] 2.1 Job lanes in the status bar
-  - [ ] 2.2 Wake, /kill, confirmations, replay (depends on 2.1)
+  - [X] 2.2 Wake, /kill, confirmations, replay (depends on 2.1)
 - [ ] 3. Telegram background jobs (depends on 1)
   - [ ] 3.1 Wake after poll, kill on session end
 
@@ -135,7 +135,7 @@ Stop if: child construction needs mutable parent state that cannot be captured a
 
 ### 2.1 Job lanes in the status bar
 Goal: The console shows one lane row per background job above the status bar, at idle and during turns, refreshed every second.
-Files: `internal/console/console.go`, `internal/console/lineedit.go`, `internal/console/jobs.go` (new), `internal/console/jobs_test.go` (new), `internal/console/status_test.go`, `internal/console/lineedit_test.go`.
+Files: `internal/console/console.go`, `internal/console/lineedit.go`, `internal/console/lineedit_unix.go`, `internal/console/jobs.go` (new), `internal/console/jobs_test.go` (new), `internal/console/status_test.go`, `internal/console/lineedit_test.go`.
 Steps:
 1. Rows from `Agent.Jobs()`: running `#<n> <kind> <elapsed> · <Activity>`, done `#<n> <kind> done · <Purpose>`; elapsed `14s`, `2m14s`, `1h02m`; each row cut to terminal width − 1 display columns (existing width helpers); style consistent with the status bar palette.
 2. At most 4 rows; more than 4 jobs: first 3 rows plus `+<k> more`. Rows limited to `height − 3` (none when ≤ 0); the status bar rules for height < 3 unchanged.
@@ -155,7 +155,7 @@ Stop if: multi-row idle lanes cannot be drawn without breaking frame cursor math
 
 ### 2.2 Wake, /kill, confirmations, replay
 Goal: The console runs wake turns, offers `/kill`, confirms every kill-all, stops jobs on exit, and replays notifications as notices.
-Files: `internal/console/console.go`, `internal/console/lineedit.go`, `internal/console/jobs.go`, `internal/console/jobs_test.go`, `internal/console/console_test.go`, `internal/console/lineedit_test.go`, `internal/console/resume_test.go`.
+Files: `internal/console/console.go`, `internal/console/lineedit.go`, `internal/console/lineedit_unix.go`, `internal/console/jobs.go`, `internal/console/jobs_test.go`, `internal/console/console_test.go`, `internal/console/lineedit_test.go`, `internal/console/resume_test.go`.
 Steps:
 1. Editor `Wake()` (safe from any goroutine): `ReadLine` returns a new `ErrWake` when a wake is signaled and the buffer is empty; with a non-empty buffer the wake is remembered and fires as soon as an edit leaves the buffer empty; submitting a line clears it. The draft is never lost.
 2. `runTTY` watches `Agent.JobEvents()`: when `Agent.WakePending()`, call `editor.Wake()`. On `ErrWake` run a wake turn exactly like a normal turn (pin, ESC/SIGINT abort, finish) but via `Agent.RunWake`. After every turn, if `WakePending()`, run a wake turn before reading input again.
@@ -191,9 +191,9 @@ Stop if: starting a wake turn requires touching the agent outside the loop gorou
 ## Current
 Task: 2
 Subtask: 2.2
-Stage: implement
+Stage: specify
 Coder session: none
-Next action: launch coder with contract 2.2 unchanged.
+Next action: rewrite console section of specs/runtime/background-jobs.md to [X], close task 2.
 
 ## Issues
 - none

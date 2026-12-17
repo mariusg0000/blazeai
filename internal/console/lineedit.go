@@ -19,6 +19,9 @@ import (
 // ErrInterrupt is returned by ReadLine when the user presses Ctrl+C.
 var ErrInterrupt = errors.New("interrupt")
 
+// ErrWake is returned by ReadLine when a background job wake is signaled with an empty buffer.
+var ErrWake = errors.New("wake")
+
 // Bracketed paste DECSET/DECRST sequences. Arming makes the terminal wrap
 // pasted text in ESC[200~ ... ESC[201~, so pasted newlines stay in the buffer.
 const (
@@ -52,6 +55,8 @@ type LineEditor struct {
 	actions       map[byte]func()
 	keyActions    map[int]func()
 	mu            sync.Mutex
+	wakeCh        chan struct{}
+	wakeArmed     bool
 }
 
 // NewLineEditor creates a line editor writing to out and reading raw keys from in.
@@ -93,7 +98,18 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 	e.render()
 
 	for {
-		event, err := e.readKey(ctx)
+		if e.takeWake() {
+			e.endFrame("")
+			return "", ErrWake
+		}
+		woke, err := e.waitInput(ctx, e.wakeSignal())
+		if err == nil && woke {
+			continue
+		}
+		var event keyEvent
+		if err == nil {
+			event, err = e.readKey(ctx)
+		}
 		if err != nil {
 			e.endFrame("")
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -105,6 +121,7 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 		switch event.key {
 		case keyEnter:
 			line := string(e.buf)
+			e.clearWake()
 			e.acceptLine(line)
 			return line, nil
 		case keyCtrlC:
@@ -162,6 +179,49 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 		}
 		e.render()
 	}
+}
+
+// Wake asks a blocked ReadLine to return ErrWake; safe to call from any goroutine.
+//
+// WHAT:  Remembers the wake until the buffer is empty, so a draft is never lost.
+// HOW:   Sets the armed flag, then nudges the wake channel without blocking.
+func (e *LineEditor) Wake() {
+	e.mu.Lock()
+	e.wakeArmed = true
+	e.mu.Unlock()
+	select {
+	case e.wakeSignal() <- struct{}{}:
+	default:
+	}
+}
+
+// wakeSignal returns the wake channel, creating it on first use.
+func (e *LineEditor) wakeSignal() chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.wakeCh == nil {
+		e.wakeCh = make(chan struct{}, 1)
+	}
+	return e.wakeCh
+}
+
+// takeWake reports whether ReadLine must return ErrWake now and disarms it.
+// It fires only with an empty buffer; a remembered wake waits for the draft to be cleared.
+func (e *LineEditor) takeWake() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.wakeArmed || len(e.buf) > 0 {
+		return false
+	}
+	e.wakeArmed = false
+	return true
+}
+
+// clearWake drops a remembered wake when a line is submitted.
+func (e *LineEditor) clearWake() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.wakeArmed = false
 }
 
 // SetControlAction registers fn to run when raw control byte ctrl is read.

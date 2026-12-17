@@ -32,10 +32,16 @@ import (
 // mockAgent creates a minimal agent for console tests (no real provider needed).
 func mockAgent(t *testing.T) *runtime.Agent {
 	t.Helper()
+	return mockAgentAt(t, "http://localhost")
+}
+
+// mockAgentAt is mockAgent with the provider endpoint set, for scripted SSE servers.
+func mockAgentAt(t *testing.T, endpoint string) *runtime.Agent {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	cfg := &config.Config{
-		Providers: []config.Provider{{Name: "test", Endpoint: "http://localhost", APIKey: "sk-test"}},
+		Providers: []config.Provider{{Name: "test", Endpoint: endpoint, APIKey: "sk-test"}},
 		AdapterCatalog: config.ModelAdapterCatalog{Adapters: map[string]config.ModelDefinition{
 			"test/test-model":  {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true}},
 			"test/other-model": {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true}},

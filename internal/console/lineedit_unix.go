@@ -1,11 +1,13 @@
 // lineedit_unix.go — Unix raw-mode terminal control for the console line editor.
-// Layer: console transport input boundary. Dependencies: context, x/term.
+// Layer: console transport input boundary. Dependencies: context, x/term, x/sys/unix.
 package console
 
 import (
 	"context"
 	"fmt"
+	"io"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -46,34 +48,75 @@ func (e *LineEditor) exitRaw() {
 }
 
 // readByte reads one byte from the terminal, honoring context cancellation.
+//
+// WHAT:  Returns the next input byte, io.EOF at end of input, or the context error.
+// HOW:   Polls the non-blocking fd so no read is ever left pending, which would take
+// the next key from a later reader (ESC aborts during turns).
 func (e *LineEditor) readByte(ctx context.Context) (byte, bool, error) {
-	type result struct {
-		b   byte
-		ok  bool
-		err error
+	fd := int(e.in.Fd())
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil {
+		return 0, false, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		var buf [1]byte
-		n, err := e.in.Read(buf[:])
-		if n > 0 {
-			ch <- result{b: buf[0], ok: true}
-			return
+	if _, err = unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
+		return 0, false, err
+	}
+	defer unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags)
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, false, err
 		}
-		if err != nil {
-			ch <- result{err: err}
-			return
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		if _, err := unix.Poll(fds, inputPollMillis); err != nil {
+			if err == unix.EINTR {
+				continue
+			}
+			return 0, false, err
 		}
-		ch <- result{}
-	}()
+		if fds[0].Revents&(unix.POLLIN|unix.POLLHUP) == 0 {
+			continue
+		}
+		var one [1]byte
+		n, err := unix.Read(fd, one[:])
+		if n == 1 {
+			return one[0], true, nil
+		}
+		if n == 0 && err == nil {
+			return 0, false, io.EOF
+		}
+		if err != nil && err != unix.EAGAIN && err != unix.EWOULDBLOCK {
+			return 0, false, err
+		}
+	}
+}
 
-	select {
-	case <-ctx.Done():
-		return 0, false, ctx.Err()
-	case res := <-ch:
-		if res.err != nil {
-			return 0, false, res.err
+// inputPollMillis bounds how long waitInput sleeps before rechecking its wake channel.
+const inputPollMillis = 10
+
+// waitInput blocks until input is readable or wake is signaled, without consuming input.
+//
+// WHAT:  Returns true when wake fired first, false when a key byte can be read.
+// HOW:   Only polls the fd; the byte is read later by readByte, so a wake never drops input.
+func (e *LineEditor) waitInput(ctx context.Context, wake <-chan struct{}) (bool, error) {
+	fd := int(e.in.Fd())
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-wake:
+			return true, nil
+		default:
 		}
-		return res.b, res.ok, nil
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		n, err := unix.Poll(fds, inputPollMillis)
+		if err != nil {
+			if err == unix.EINTR {
+				continue
+			}
+			return false, err
+		}
+		if n > 0 {
+			return false, nil
+		}
 	}
 }

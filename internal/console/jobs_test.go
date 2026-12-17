@@ -6,9 +6,18 @@ package console
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/mariusg0000/blazeai/internal/runtime"
 )
@@ -201,5 +210,288 @@ func TestRefreshLaneRawOnly(t *testing.T) {
 	e.RefreshLane()
 	if !strings.Contains(out.String(), "hi") {
 		t.Fatalf("RefreshLane in raw mode did not repaint: %q", out.String())
+	}
+}
+
+// TestKillWithoutJobs verifies /kill reports no jobs and rejects bad or unknown ids.
+func TestKillWithoutJobs(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	if err := c.handleKill(""); err != nil {
+		t.Fatalf("handleKill() error: %v", err)
+	}
+	if !strings.Contains(out.String(), "No background jobs.") {
+		t.Fatalf("missing no-jobs message: %q", out.String())
+	}
+	if err := c.handleKill("99"); err == nil {
+		t.Fatal("unknown job id did not return an error")
+	}
+	if err := c.handleKill("x"); err == nil {
+		t.Fatal("non-numeric id did not return a usage error")
+	}
+}
+
+// TestExitWithoutJobsSkipsPrompt verifies exit and new-session confirmations are skipped with no running jobs.
+func TestExitWithoutJobsSkipsPrompt(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.readApproval = func(context.Context) (string, error) {
+		t.Fatal("approval read with no running jobs")
+		return "", nil
+	}
+	if !c.confirmExit("and exit") {
+		t.Fatal("confirmExit declined with no running jobs")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("unexpected prompt: %q", out.String())
+	}
+}
+
+// writeJobTestToolCall streams one tool call with the given id, name, and JSON arguments.
+func writeJobTestToolCall(w http.ResponseWriter, id, name, args string) {
+	argsJSON, _ := json.Marshal(args)
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":%q,\"function\":{\"name\":%q,\"arguments\":%s}}]}}]}\n\n", id, name, argsJSON)
+	fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "data: [DONE]")
+	fmt.Fprintln(w)
+}
+
+// writeJobTestText streams one plain text answer.
+func writeJobTestText(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n", text)
+	fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "data: [DONE]")
+	fmt.Fprintln(w)
+}
+
+// jobShellStep answers the request with a background shell call running command.
+func jobShellStep(id, command string) func(http.ResponseWriter) {
+	args, _ := json.Marshal(map[string]any{"purpose": "sleep", "command": command, "background": true})
+	return func(w http.ResponseWriter) { writeJobTestToolCall(w, id, "shell", string(args)) }
+}
+
+// jobTestAgent builds a console agent whose provider answers from steps, in request order.
+// Requests past the script get the text "ok". Running jobs are stopped at cleanup.
+func jobTestAgent(t *testing.T, steps ...func(http.ResponseWriter)) *runtime.Agent {
+	t.Helper()
+	var mu sync.Mutex
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		i := calls
+		calls++
+		mu.Unlock()
+		if i < len(steps) {
+			steps[i](w)
+			return
+		}
+		writeJobTestText(w, "ok")
+	}))
+	t.Cleanup(server.Close)
+	agent := mockAgentAt(t, server.URL)
+	t.Cleanup(func() { agent.StopJobs() })
+	return agent
+}
+
+// withTTYStdin points os.Stdin at a fresh pseudo-terminal for the test, because turn
+// abort watching requires a terminal on stdin.
+func withTTYStdin(t *testing.T) {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal: %v", err)
+	}
+	fd := int(master.Fd())
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+		master.Close()
+		t.Fatalf("unlock pty: %v", err)
+	}
+	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+	if err != nil {
+		master.Close()
+		t.Fatalf("pty number: %v", err)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR, 0)
+	if err != nil {
+		master.Close()
+		t.Fatalf("open pty slave: %v", err)
+	}
+	old := os.Stdin
+	os.Stdin = slave
+	t.Cleanup(func() {
+		os.Stdin = old
+		slave.Close()
+		master.Close()
+	})
+}
+
+// runJobTurn runs one agent turn that starts jobs, failing the test on error.
+func runJobTurn(t *testing.T, agent *runtime.Agent) {
+	t.Helper()
+	if err := agent.RunTurn(context.Background(), "go"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+}
+
+// fixedApproval returns an approval reader that always answers line.
+func fixedApproval(line string) func(context.Context) (string, error) {
+	return func(context.Context) (string, error) { return line, nil }
+}
+
+// TestKillAllConfirm verifies /kill asks before killing every running job, and declining keeps them.
+func TestKillAllConfirm(t *testing.T) {
+	agent := jobTestAgent(t, jobShellStep("c1", "sleep 30"))
+	c, out := newConsole(agent)
+	runJobTurn(t, agent)
+	if n := runningJobs(agent.Jobs()); n != 1 {
+		t.Fatalf("running jobs = %d, want 1", n)
+	}
+
+	c.readApproval = fixedApproval("n")
+	if err := c.handleKill(""); err != nil {
+		t.Fatalf("handleKill() decline error: %v", err)
+	}
+	if !strings.Contains(out.String(), "Kill 1 background jobs? [y/N]") {
+		t.Fatalf("missing confirm prompt: %q", out.String())
+	}
+	if n := runningJobs(agent.Jobs()); n != 1 {
+		t.Fatalf("decline killed jobs: running = %d", n)
+	}
+
+	c.readApproval = fixedApproval("y")
+	if err := c.handleKill(""); err != nil {
+		t.Fatalf("handleKill() accept error: %v", err)
+	}
+	if n := len(agent.Jobs()); n != 0 {
+		t.Fatalf("accept left %d jobs", n)
+	}
+	if !strings.Contains(out.String(), "Killed job #1.") {
+		t.Fatalf("missing kill line: %q", out.String())
+	}
+}
+
+// TestKillOneJobById verifies /kill <n> kills the named job and rejects a stale id.
+func TestKillOneJobById(t *testing.T) {
+	agent := jobTestAgent(t, jobShellStep("c1", "sleep 30"))
+	c, out := newConsole(agent)
+	runJobTurn(t, agent)
+	if err := c.handleKill("1"); err != nil {
+		t.Fatalf("handleKill(1) error: %v", err)
+	}
+	if !strings.Contains(out.String(), "Killed job #1.") {
+		t.Fatalf("missing kill line: %q", out.String())
+	}
+	if err := c.handleKill("1"); err == nil {
+		t.Fatal("killing an already-killed job did not fail")
+	}
+}
+
+// TestSessionCommandsConfirmWithJobs verifies /exit and /new keep the session and jobs on decline and stop jobs on accept.
+func TestSessionCommandsConfirmWithJobs(t *testing.T) {
+	for _, cmd := range []string{"/exit", "/new"} {
+		t.Run(cmd+" decline", func(t *testing.T) {
+			agent := jobTestAgent(t, jobShellStep("c1", "sleep 30"))
+			c, _ := newConsole(agent)
+			runJobTurn(t, agent)
+			c.readApproval = fixedApproval("n")
+			handled, exit, err := c.handleCommand(cmd)
+			if !handled || exit || err != nil {
+				t.Fatalf("handleCommand(%s) = %v, %v, %v; want handled, no exit", cmd, handled, exit, err)
+			}
+			if runningJobs(agent.Jobs()) != 1 || agent.Session == nil {
+				t.Fatal("decline changed jobs or session")
+			}
+		})
+		t.Run(cmd+" accept", func(t *testing.T) {
+			agent := jobTestAgent(t, jobShellStep("c1", "sleep 30"))
+			c, _ := newConsole(agent)
+			runJobTurn(t, agent)
+			c.readApproval = fixedApproval("y")
+			_, exit, err := c.handleCommand(cmd)
+			if err != nil {
+				t.Fatalf("handleCommand(%s) error: %v", cmd, err)
+			}
+			if exit != (cmd == "/exit") {
+				t.Fatalf("handleCommand(%s) exit = %v", cmd, exit)
+			}
+			if n := len(agent.Jobs()); n != 0 {
+				t.Fatalf("accept left %d jobs", n)
+			}
+		})
+	}
+}
+
+// TestEOFExitConfirm verifies the Ctrl+D exit path uses the same confirmation as /exit.
+func TestEOFExitConfirm(t *testing.T) {
+	agent := jobTestAgent(t, jobShellStep("c1", "sleep 30"))
+	c, _ := newConsole(agent)
+	runJobTurn(t, agent)
+	c.readApproval = fixedApproval("n")
+	if c.confirmExit("and exit") {
+		t.Fatal("Ctrl+D exit confirmed on decline")
+	}
+	if runningJobs(agent.Jobs()) != 1 {
+		t.Fatal("decline stopped jobs")
+	}
+	c.readApproval = fixedApproval("y")
+	if !c.confirmExit("and exit") {
+		t.Fatal("Ctrl+D exit declined on accept")
+	}
+}
+
+// TestWakeTurnAfterIdleCompletion verifies a job finishing at idle leaves a wake for a turn that replays its notice.
+func TestWakeTurnAfterIdleCompletion(t *testing.T) {
+	withTTYStdin(t)
+	agent := jobTestAgent(t, jobShellStep("c1", "sleep 0.2; echo hi"))
+	c, out := newConsole(agent)
+	agent.Handler = c
+	c.statusBarHeightFn = func() int { return 24 }
+	runJobTurn(t, agent)
+	waitJobEvent(t, agent)
+	if !agent.WakePending() {
+		t.Fatal("no wake pending after idle completion")
+	}
+	c.runWakeTurn()
+	if agent.WakePending() {
+		t.Fatal("wake still pending after wake turn")
+	}
+	if !strings.Contains(stripANSICodes(out.String()), "job #1 done: sleep") {
+		t.Fatalf("missing job notice: %q", out.String())
+	}
+}
+
+// TestWakePendingAtTurnEnd verifies a job finishing during a turn leaves a wake pending at turn end.
+func TestWakePendingAtTurnEnd(t *testing.T) {
+	withTTYStdin(t)
+	var agent *runtime.Agent
+	agent = jobTestAgent(t,
+		jobShellStep("c1", "sleep 0.2; echo hi"),
+		func(w http.ResponseWriter) {
+			waitJobEvent(t, agent)
+			writeJobTestText(w, "ok")
+		},
+	)
+	c, _ := newConsole(agent)
+	agent.Handler = c
+	c.statusBarHeightFn = func() int { return 24 }
+	runJobTurn(t, agent)
+	if !agent.WakePending() {
+		t.Fatal("job finished during turn but no wake pending at turn end")
+	}
+	c.runWakeTurn()
+	if agent.WakePending() {
+		t.Fatal("wake still pending after wake turn")
+	}
+}
+
+// waitJobEvent waits for a finished-job signal from the agent.
+func waitJobEvent(t *testing.T, agent *runtime.Agent) {
+	t.Helper()
+	select {
+	case <-agent.JobEvents():
+	case <-time.After(10 * time.Second):
+		t.Fatal("no job finished signal")
 	}
 }

@@ -6,7 +6,11 @@
 package console
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -151,4 +155,149 @@ func (c *Console) tickJobLanes(listed bool) bool {
 		c.editor.RefreshLane()
 	}
 	return now
+}
+
+// startWakeWatcher forwards finished-job events to the editor as wake requests.
+//
+// WHAT:  Returns a stop function that ends the watcher and waits for its goroutine.
+// HOW:   Wake is sent only while WakePending holds; the editor keeps a draft and wakes once it is empty.
+func (c *Console) startWakeWatcher(ed *LineEditor) func() {
+	done := make(chan struct{})
+	events := c.Agent.JobEvents()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-done:
+				return
+			case <-events:
+				if c.Agent.WakePending() {
+					ed.Wake()
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		wg.Wait()
+	}
+}
+
+// runWakeTurn runs a turn for finished jobs with the same pin, abort, and finish flow as a normal turn.
+func (c *Console) runWakeTurn() {
+	fmt.Fprintln(c.Out)
+	c.resetTurnState()
+	c.pinStatusBar()
+
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	turnErr := c.runAgentRun(c.Agent.RunWake, interrupts)
+	signal.Stop(interrupts)
+	c.finishTurn(turnErr)
+	c.finishStatusBar()
+}
+
+// handleKill implements /kill [n]: one job by id, or every running job after confirmation.
+//
+// WHAT:  Prints "Killed job #<n>." per killed job; unknown ids return the runtime error.
+func (c *Console) handleKill(arg string) error {
+	if arg != "" {
+		id, err := strconv.Atoi(arg)
+		if err != nil || id <= 0 {
+			return fmt.Errorf("usage: /kill [n]")
+		}
+		if err := c.Agent.KillJob(id, true); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.Out, "Killed job #%d.\n", id)
+		return nil
+	}
+	jobs := c.Agent.Jobs()
+	if len(jobs) == 0 {
+		fmt.Fprintln(c.Out, "No background jobs.")
+		return nil
+	}
+	running := runningJobs(jobs)
+	if running == 0 {
+		fmt.Fprintln(c.Out, "No running background jobs.")
+		return nil
+	}
+	if !c.confirmKill(fmt.Sprintf("Kill %d background jobs?", running)) {
+		return nil
+	}
+	for _, j := range jobs {
+		if j.Done {
+			continue
+		}
+		if err := c.Agent.KillJob(j.ID, true); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.Out, "Killed job #%d.\n", j.ID)
+	}
+	return nil
+}
+
+// confirmExit asks before a session-ending command stops running jobs; no running jobs means no prompt.
+//
+// WHAT:  action completes "Kill <k> background jobs <action>?"; returns false on decline.
+func (c *Console) confirmExit(action string) bool {
+	running := runningJobs(c.Agent.Jobs())
+	if running == 0 {
+		return true
+	}
+	return c.confirmKill(fmt.Sprintf("Kill %d background jobs %s?", running, action))
+}
+
+// confirmKill asks a y/N question on the auxiliary approval input; anything but y declines.
+func (c *Console) confirmKill(question string) bool {
+	fmt.Fprintf(c.Out, "%s [y/N] ", question)
+	read := c.readApproval
+	if read == nil {
+		read = c.Reader.ReadApproval
+	}
+	line, err := read(context.Background())
+	fmt.Fprintln(c.Out)
+	if err != nil {
+		return false
+	}
+	line = strings.TrimSpace(line)
+	return line == "y" || line == "Y"
+}
+
+// runningJobs counts jobs that have not finished.
+func runningJobs(jobs []runtime.JobInfo) int {
+	n := 0
+	for _, j := range jobs {
+		if !j.Done {
+			n++
+		}
+	}
+	return n
+}
+
+// replayJobNotices renders the header lines of a stored job notification as system notices.
+//
+// WHAT:  Each "[job #<n> <kind> done|killed by user] <purpose>" header becomes a notice; the body is not shown.
+func (c *Console) replayJobNotices(text string) {
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(line, runtime.JobNotificationPrefix) {
+			continue
+		}
+		id, rest, ok := strings.Cut(strings.TrimPrefix(line, "[job #"), " ")
+		if !ok {
+			continue
+		}
+		_, rest, ok = strings.Cut(rest, " ")
+		if !ok {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(rest, "done] "):
+			c.OnSystem(fmt.Sprintf("job #%s done: %s", id, strings.TrimPrefix(rest, "done] ")))
+		case strings.HasPrefix(rest, "killed by user] "):
+			c.OnSystem(fmt.Sprintf("job #%s killed by user: %s", id, strings.TrimPrefix(rest, "killed by user] ")))
+		}
+	}
 }

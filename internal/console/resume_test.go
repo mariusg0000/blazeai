@@ -242,3 +242,18 @@ func TestReplayAbortAndRepair(t *testing.T) {
 		t.Errorf("repair text altered:\n%s", out)
 	}
 }
+
+// TestReplayJobNotices verifies a stored job notification replays as notices only, without its body or a user label.
+func TestReplayJobNotices(t *testing.T) {
+	out := stripANSICodes(replayFixture(t, "", []session.Message{
+		{Role: "user", Content: "[job #1 shell done] build\nbody text\n\n[job #2 worker killed by user] scan"},
+	}))
+	for _, want := range []string{"job #1 done: build", "job #2 killed by user: scan"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing notice %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "body text") || strings.Contains(out, "──── user") {
+		t.Fatalf("notification rendered as user text:\n%s", out)
+	}
+}

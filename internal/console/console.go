@@ -78,6 +78,7 @@ var slashCommands = []slashCmd{
 	{"/cd <path>", "change working folder"},
 	{"/new", "start a clean session"},
 	{"/exit", "close session cleanly"},
+	{"/kill [n]", "kill background jobs"},
 }
 
 const defaultSpinnerFrameInterval = 120 * time.Millisecond
@@ -137,6 +138,8 @@ type Console struct {
 	barRows                  int
 	plainBar                 bool
 	statusBarHeightFn        func() int
+	// readApproval overrides the approval input for kill confirmations; nil uses Reader.
+	readApproval func(context.Context) (string, error)
 
 	// contextMax is the local server's context window for contextMaxModel; 0 means unknown.
 	contextMax      int
@@ -969,6 +972,10 @@ func (c *Console) replaySession() {
 		case "user":
 			text, _ := m.Content.(string)
 			if strings.HasPrefix(text, "=== SESSION SUMMARY ===") {
+				continue
+			}
+			if strings.HasPrefix(text, runtime.JobNotificationPrefix) {
+				c.replayJobNotices(text)
 				continue
 			}
 			c.closeOutputLine()
@@ -1834,6 +1841,7 @@ func (c *Console) userText(text string) string {
 // HOW:   Uses raw-mode input for shortcuts, loops reading input.
 // RETURNS: error if a fatal error occurs.
 func (c *Console) Run() error {
+	defer c.Agent.StopJobs()
 	c.showStartupSplash()
 	if c.Agent.Session != nil {
 		c.replaySession()
@@ -1857,6 +1865,8 @@ func (c *Console) runTTY() error {
 	}
 	stopJobTicker := c.startJobTicker()
 	defer stopJobTicker()
+	stopWakeWatcher := c.startWakeWatcher(c.editor)
+	defer stopWakeWatcher()
 
 	c.editor.SetControlAction(0x1c, c.shortcutNextFavoriteModel)
 	c.editor.SetControlAction(0x1d, c.shortcutCycleReasoning)
@@ -1866,12 +1876,19 @@ func (c *Console) runTTY() error {
 	c.editor.SetKeyAction(keyCtrlDown, func() { c.shortcutContextThreshold(-contextThresholdStep) })
 
 	for {
+		if c.Agent.WakePending() {
+			c.runWakeTurn()
+			continue
+		}
 		c.refreshContextMax()
 		line, err := c.editor.ReadLine(context.Background())
-		if errors.Is(err, ErrInterrupt) {
+		if errors.Is(err, ErrInterrupt) || errors.Is(err, ErrWake) {
 			continue
 		}
 		if errors.Is(err, io.EOF) {
+			if !c.confirmExit("and exit") {
+				continue
+			}
 			fmt.Fprintln(c.Out)
 			return nil
 		}
@@ -2129,6 +2146,11 @@ func (c *Console) consumeRepairContext(input string) string {
 // HOW: Keeps SIGINT for compatibility and adds a platform-specific raw input watcher for ESC.
 // PARAMS: input — user text input; interrupts — signal channel for Ctrl+C abort.
 func (c *Console) runAgentTurn(input string, interrupts <-chan os.Signal) error {
+	return c.runAgentRun(func(ctx context.Context) error { return c.Agent.RunTurn(ctx, input) }, interrupts)
+}
+
+// runAgentRun drives one agent run with abort and threshold shortcuts; run is RunTurn or RunWake.
+func (c *Console) runAgentRun(run func(context.Context) error, interrupts <-chan os.Signal) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -2143,7 +2165,7 @@ func (c *Console) runAgentTurn(input string, interrupts <-chan os.Signal) error 
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- c.Agent.RunTurn(ctx, input)
+		errCh <- run(ctx)
 	}()
 
 	for {
@@ -2191,7 +2213,12 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 			return true, false, err
 		}
 		return true, false, nil
+	case "/kill":
+		return true, false, c.handleKill(arg)
 	case "/exit":
+		if !c.confirmExit("and exit") {
+			return true, false, nil
+		}
 		if err := c.Agent.CloseSession(); err != nil {
 			return true, true, fmt.Errorf("cannot close session: %w", err)
 		}
@@ -2238,6 +2265,9 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 		fmt.Fprintf(c.Out, "Work folder: %s\n", arg)
 		return true, false, nil
 	case "/new":
+		if !c.confirmExit("and start a new session") {
+			return true, false, nil
+		}
 		if err := c.Agent.DetachSession(); err != nil {
 			return true, false, fmt.Errorf("cannot start new session: %w", err)
 		}
