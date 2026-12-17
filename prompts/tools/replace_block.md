@@ -3,7 +3,7 @@
 Replace exact text blocks in one file. All blocks are checked against the current content; if any is missing, ambiguous, or overlapping, nothing is written.
 
 ## purpose (string, required)
-purpose = why this call is needed.
+Why this call is needed.
 
 ## file_path (string, required)
 Target file.

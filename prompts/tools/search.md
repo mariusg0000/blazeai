@@ -3,7 +3,7 @@
 Search the web. Returns title, URL, and snippet per result; use fetch to read a page.
 
 ## purpose (string, required)
-purpose = why this call is needed.
+Why this call is needed.
 
 ## query (string, required)
 Search query.

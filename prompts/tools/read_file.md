@@ -3,7 +3,7 @@
 Read a file, or a line range with offset/limit. Images are returned as images.
 
 ## purpose (string, required)
-purpose = why this call is needed.
+Why this call is needed.
 
 ## file_path (string, required)
 Absolute, or relative to the working directory.
