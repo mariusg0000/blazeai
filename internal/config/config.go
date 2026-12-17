@@ -46,13 +46,16 @@ var ErrDuplicateProvider = errors.New("duplicate provider name")
 // Endpoint — base API URL; APIKey — API secret;
 // AuthType/OAuth — optional refreshable OAuth credential for providers such as ChatGPT Codex.
 type Provider struct {
-	Name     string           `json:"name"`
-	Alias    string           `json:"alias,omitempty"`
-	Upstream string           `json:"upstream,omitempty"`
-	Endpoint string           `json:"endpoint"`
-	APIKey   string           `json:"api_key,omitempty"`
-	AuthType string           `json:"auth_type,omitempty"`
-	OAuth    *OAuthCredential `json:"oauth,omitempty"`
+	Name     string `json:"name"`
+	Alias    string `json:"alias,omitempty"`
+	Upstream string `json:"upstream,omitempty"`
+	Endpoint string `json:"endpoint"`
+	APIKey   string `json:"api_key,omitempty"`
+	AuthType string `json:"auth_type,omitempty"`
+	// Server is the local server kind (llamacpp, ollama, lmstudio, vllm) set by /connect presets;
+	// empty for remote providers and for local servers added as "Other".
+	Server string           `json:"server,omitempty"`
+	OAuth  *OAuthCredential `json:"oauth,omitempty"`
 }
 
 // OAuthCredential stores the refreshable credential used by an OAuth provider.
@@ -915,6 +918,14 @@ func validateProviders(providers []Provider) error {
 		}
 		identifiers[prefix] = p.Name
 		identifiers[p.Name] = p.Name
+		if p.Server != "" {
+			if !validLocalServer(p.Server) {
+				return fmt.Errorf("provider %q: invalid server %q", p.Name, p.Server)
+			}
+			if p.AuthType != NoAuthType {
+				return fmt.Errorf("provider %q: server %q requires auth_type none", p.Name, p.Server)
+			}
+		}
 		if p.AuthType == OAuthAuthType {
 			if p.OAuth == nil || strings.TrimSpace(p.OAuth.RefreshToken) == "" {
 				return fmt.Errorf("provider %q: oauth credentials are incomplete", p.Name)
@@ -932,6 +943,18 @@ func validateProviders(providers []Provider) error {
 		}
 	}
 	return nil
+}
+
+// validLocalServer reports whether value names a supported local server kind.
+//
+// WHAT: Accepts only the server kinds offered by the /connect local presets.
+// HOW: Exact match; the kind selects the live context probe in internal/provider.
+func validLocalServer(value string) bool {
+	switch value {
+	case "llamacpp", "ollama", "lmstudio", "vllm":
+		return true
+	}
+	return false
 }
 
 // invalidProviderIdentifier reports whether value is unusable as a provider

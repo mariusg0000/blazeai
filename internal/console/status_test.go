@@ -5,6 +5,9 @@ package console
 
 import (
 	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -348,5 +351,117 @@ func TestTruncateModelTailRuneSafety(t *testing.T) {
 	// Each wide rune occupies 2 columns; 14 fit in 29, 15 would need 30.
 	if want := strings.Repeat("\u6a21", 14); got != want {
 		t.Fatalf("truncated model = %q, want %q", got, want)
+	}
+}
+
+// TestFormatStatusTokens verifies k and M suffixes in the status bar.
+func TestFormatStatusTokens(t *testing.T) {
+	cases := map[int]string{1000000: "1M", 1500000: "1.5M", 128000: "128k", 9500: "9.5k"}
+	for n, want := range cases {
+		if got := formatStatusTokens(n); got != want {
+			t.Fatalf("formatStatusTokens(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// TestStatusBarShowsContextMax verifies CTX shows used/threshold/max with the
+// max colored red and the threshold green while below 80% of max.
+func TestStatusBarShowsContextMax(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	c.Agent.SetMaxContextTokens(40000)
+	c.lastPromptTokens = 12000
+	c.contextMax = 128000
+	c.contextMaxModel = c.Agent.ModelID
+
+	bar := c.buildStatusBar()
+	if plain := stripANSICodes(bar); !strings.Contains(plain, "CTX 12k/40k/128k") {
+		t.Fatalf("status bar missing CTX 12k/40k/128k: %q", plain)
+	}
+	if !strings.Contains(bar, statusCtxThresholdColor+"40k") {
+		t.Fatalf("threshold not green: %q", bar)
+	}
+	if !strings.Contains(bar, statusCtxMaxColor+"128k") {
+		t.Fatalf("max not red: %q", bar)
+	}
+}
+
+// TestStatusBarThresholdWarnsAboveEightyPercent verifies the threshold turns
+// yellow when it exceeds 80% of the known max.
+func TestStatusBarThresholdWarnsAboveEightyPercent(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	c.Agent.SetMaxContextTokens(110000)
+	c.contextMax = 128000
+	c.contextMaxModel = c.Agent.ModelID
+
+	if bar := c.buildStatusBar(); !strings.Contains(bar, statusCtxWarnColor+"110k") {
+		t.Fatalf("threshold not yellow above 80%% of max: %q", bar)
+	}
+}
+
+// TestStatusBarHidesUnknownContextMax verifies the max field is omitted when
+// it is 0 or was cached for another model.
+func TestStatusBarHidesUnknownContextMax(t *testing.T) {
+	cases := map[string]struct {
+		max   int
+		model string
+	}{
+		"zero":        {max: 0, model: "test/test-model"},
+		"other model": {max: 128000, model: "test/other-model"},
+	}
+	for name, tc := range cases {
+		c, _ := newConsole(mockAgent(t))
+		c.Agent.SetMaxContextTokens(40000)
+		c.lastPromptTokens = 12000
+		c.contextMax = tc.max
+		c.contextMaxModel = tc.model
+
+		plain := strings.TrimRight(stripANSICodes(c.buildStatusBar()), " ")
+		if !strings.HasSuffix(plain, "CTX 12k/40k") {
+			t.Fatalf("%s: status bar does not end with CTX 12k/40k: %q", name, plain)
+		}
+	}
+}
+
+// TestRefreshContextMaxLlamaCpp verifies the probed llama.cpp n_ctx is cached
+// for the active model.
+func TestRefreshContextMaxLlamaCpp(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/props" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"default_generation_settings":{"n_ctx":128000}}`)
+	}))
+	defer srv.Close()
+
+	c, out := newConsole(mockAgent(t))
+	c.Agent.Config.Providers[0].Server = "llamacpp"
+	c.Agent.Config.Providers[0].Endpoint = srv.URL + "/v1"
+	c.refreshContextMax()
+	if c.contextMax != 128000 || c.contextMaxModel != c.Agent.ModelID {
+		t.Fatalf("contextMax = %d for %q, want 128000 for active model", c.contextMax, c.contextMaxModel)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("refresh printed output: %q", out.String())
+	}
+}
+
+// TestRefreshContextMaxClosedServer verifies an unreachable server stores 0
+// silently.
+func TestRefreshContextMaxClosedServer(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+
+	c, out := newConsole(mockAgent(t))
+	c.Agent.Config.Providers[0].Server = "llamacpp"
+	c.Agent.Config.Providers[0].Endpoint = url + "/v1"
+	c.contextMax = 5
+	c.refreshContextMax()
+	if c.contextMax != 0 {
+		t.Fatalf("contextMax = %d, want 0 for closed server", c.contextMax)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("refresh printed output: %q", out.String())
 	}
 }

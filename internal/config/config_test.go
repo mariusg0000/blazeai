@@ -1565,6 +1565,25 @@ func TestValidateNoAuthType(t *testing.T) {
 	}
 }
 
+func TestValidateLocalServer(t *testing.T) {
+	cfg := validConfig()
+	cfg.Providers[0].AuthType = NoAuthType
+	cfg.Providers[0].APIKey = ""
+	cfg.Providers[0].Server = "llamacpp"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("llamacpp + none: %v", err)
+	}
+	cfg.Providers[0].Server = "foo"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), `"foo"`) {
+		t.Fatalf("server foo: err = %v", err)
+	}
+	cfg = validConfig()
+	cfg.Providers[0].Server = "ollama"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("ollama with api_key provider: want error")
+	}
+}
+
 // TestSearchConfig verifies the search section default, validation, and JSON round trip.
 func TestSearchConfig(t *testing.T) {
 	if got := Default().Search.Backend; got != "duckduckgo" {

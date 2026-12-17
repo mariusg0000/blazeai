@@ -177,6 +177,26 @@ func TestToolsRejected(t *testing.T) {
 	}
 }
 
+// TestLocalServerKindSaved checks that a new provider records its preset kind; Other records none.
+func TestLocalServerKindSaved(t *testing.T) {
+	srv := newServer(t, serverOpts{nCtx: 200000})
+	cfg := config.Default()
+	if _, _, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "y", "n"); err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.ProviderByName("llamacpp"); p == nil || p.Server != "llamacpp" {
+		t.Fatalf("provider = %+v", p)
+	}
+
+	cfg = config.Default()
+	if _, _, err := run(t, cfg, "1", "5", srv.URL+"/v1", "1", "other", "y", "n", "200000"); err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.ProviderByName("other"); p == nil || p.Server != "" {
+		t.Fatalf("provider = %+v", p)
+	}
+}
+
 func TestExistingProviderReusedOrRenamed(t *testing.T) {
 	srv := newServer(t, serverOpts{nCtx: 200000})
 	cfg := config.Default()

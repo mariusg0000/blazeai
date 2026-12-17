@@ -116,12 +116,12 @@ func runLocal(ctx context.Context, cfg *config.Config, p Prompter) (string, erro
 	modelID := name + "/" + model
 
 	trial := copyConfig(cfg)
-	applyLocal(trial, existing, name, endpoint, model, def)
+	applyLocal(trial, existing, name, preset.name, endpoint, model, def)
 	if err := verify(ctx, trial, modelID, hasTools); err != nil {
 		return "", err
 	}
 
-	applyLocal(cfg, existing, name, endpoint, model, def)
+	applyLocal(cfg, existing, name, preset.name, endpoint, model, def)
 	if err := cfg.AddFavorite(modelID); err != nil {
 		return "", err
 	}
@@ -199,9 +199,9 @@ func copyConfig(cfg *config.Config) *config.Config {
 }
 
 // applyLocal adds the provider (unless reused) and sets the exact model adapter.
-func applyLocal(cfg *config.Config, existing bool, name, endpoint, model string, def config.ModelDefinition) {
+func applyLocal(cfg *config.Config, existing bool, name, server, endpoint, model string, def config.ModelDefinition) {
 	if !existing {
-		cfg.Providers = append(cfg.Providers, config.Provider{Name: name, Endpoint: endpoint, AuthType: config.NoAuthType})
+		cfg.Providers = append(cfg.Providers, config.Provider{Name: name, Endpoint: endpoint, AuthType: config.NoAuthType, Server: server})
 	}
 	if cfg.AdapterCatalog.Adapters == nil {
 		cfg.AdapterCatalog.Adapters = map[string]config.ModelDefinition{}

@@ -38,5 +38,10 @@ A local provider is saved with `auth_type: none`: the validator accepts it only 
 Rationale: local models differ in capabilities, so an exact adapter per model records what was declared for that model; 600 s covers long prompt processing on local hardware ([timeouts](timeouts.md)).
 Sources: `internal/connect/local.go`, `internal/config/config.go`, `internal/provider/provider.go`, `internal/provider/openai_responses_api.go`
 
+### [X] Live server context probe
+A keyless provider created by a local preset stores its server kind (`server`: `llamacpp`, `ollama`, `lmstudio`, `vllm`; omitted for Other); the validator rejects other values and a `server` without `auth_type: none`. `provider.LocalContextWindow` returns the context the active model is served with now: llama.cpp `/props` `n_ctx`, vLLM `max_model_len`, Ollama `GET <root>/api/ps` `context_length` of the loaded model, LM Studio `GET <root>/api/v0/models/<model>` `loaded_context_length`. A provider without server kind, a model not loaded, or an LM Studio 404 returns 0 without error; an unknown provider prefix is an error. Used only for display ([status bar](../console/console.md#x-context-window-in-the-status-bar)); the `/connect` context check is unchanged.
+Rationale: provider names are user-editable, so the kind is recorded, not guessed from the name or by trying endpoints; Ollama `/api/show` reports the training context, not the configured one.
+Sources: `internal/provider/local_server.go` (`LocalContextWindow`, `OllamaLoadedContext`, `LMStudioLoadedContext`), `internal/config/config.go` (`Provider`, `validateProviders`), `internal/connect/local.go` (`applyLocal`)
+
 ## Constraints
 - Interactive only: Telegram and daemons never prompt; the console reads through its auxiliary `/dev/tty` input.

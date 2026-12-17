@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/mariusg0000/blazeai/internal/config"
 )
 
 func probeServer(status int, body string) *httptest.Server {
@@ -63,6 +65,71 @@ func TestLlamaCppContext(t *testing.T) {
 	defer s3.Close()
 	if _, err := LlamaCppContext(context.Background(), s3.URL); err == nil || !strings.Contains(err.Error(), s3.URL) {
 		t.Fatalf("non-200 error = %v", err)
+	}
+}
+
+func TestOllamaLoadedContext(t *testing.T) {
+	s := probeServer(200, `{"models":[{"name":"m","model":"m","context_length":8192}]}`)
+	defer s.Close()
+	if n, err := OllamaLoadedContext(context.Background(), s.URL, "m"); err != nil || n != 8192 {
+		t.Fatalf("loaded: n=%d err=%v", n, err)
+	}
+	if n, err := OllamaLoadedContext(context.Background(), s.URL, "other"); err != nil || n != 0 {
+		t.Fatalf("absent: n=%d err=%v", n, err)
+	}
+	s2 := probeServer(200, `{"models":[{"name":"m","model":"m"}]}`)
+	defer s2.Close()
+	if _, err := OllamaLoadedContext(context.Background(), s2.URL, "m"); err == nil {
+		t.Fatal("listed without context_length: want error")
+	}
+}
+
+func TestLMStudioLoadedContext(t *testing.T) {
+	s := probeServer(200, `{"id":"m","loaded_context_length":4096}`)
+	defer s.Close()
+	if n, err := LMStudioLoadedContext(context.Background(), s.URL, "m"); err != nil || n != 4096 {
+		t.Fatalf("loaded: n=%d err=%v", n, err)
+	}
+	s2 := probeServer(200, `{"id":"m","loaded_context_length":0}`)
+	defer s2.Close()
+	if n, err := LMStudioLoadedContext(context.Background(), s2.URL, "m"); err != nil || n != 0 {
+		t.Fatalf("not loaded: n=%d err=%v", n, err)
+	}
+	s3 := probeServer(404, `not found`)
+	defer s3.Close()
+	if n, err := LMStudioLoadedContext(context.Background(), s3.URL, "m"); err != nil || n != 0 {
+		t.Fatalf("absent: n=%d err=%v", n, err)
+	}
+}
+
+func TestLocalContextWindowDispatch(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"default_generation_settings":{"n_ctx":12345}}`))
+	})
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"m","max_model_len":777}]}`))
+	})
+	s := httptest.NewServer(mux)
+	defer s.Close()
+
+	cfg := &config.Config{Providers: []config.Provider{
+		{Name: "lc", Endpoint: s.URL + "/v1", AuthType: config.NoAuthType, Server: "llamacpp"},
+		{Name: "vl", Endpoint: s.URL + "/v1", AuthType: config.NoAuthType, Server: "vllm"},
+		{Name: "plain", Endpoint: s.URL + "/v1", AuthType: config.NoAuthType},
+	}}
+	ctx := context.Background()
+	if n, err := LocalContextWindow(ctx, cfg, "lc/m"); err != nil || n != 12345 {
+		t.Fatalf("llamacpp: n=%d err=%v", n, err)
+	}
+	if n, err := LocalContextWindow(ctx, cfg, "vl/m"); err != nil || n != 777 {
+		t.Fatalf("vllm: n=%d err=%v", n, err)
+	}
+	if n, err := LocalContextWindow(ctx, cfg, "plain/m"); err != nil || n != 0 {
+		t.Fatalf("no server: n=%d err=%v", n, err)
+	}
+	if _, err := LocalContextWindow(ctx, cfg, "unknown/m"); err == nil {
+		t.Fatal("unknown provider: want error")
 	}
 }
 

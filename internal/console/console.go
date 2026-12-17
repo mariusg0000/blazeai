@@ -40,21 +40,27 @@ const (
 	statusModelWidth = 29 // maximum model column count in the status bar
 	colorReset       = "\033[0m"
 	colorBold        = "\033[1m"
-	colorItalic      = "\033[3m"
-	colorRed         = "\033[1;31m" // bold red
-	colorGreen       = "\033[1;32m" // bold green
-	colorBrightGreen = "\033[1;32m" // bold green (same as colorGreen, for checkmark)
-	colorLightGray   = "\033[37m"   // standard white (subtle separators)
-	colorBlue        = "\033[1;34m" // bold blue
-	colorPurple      = "\033[1;35m" // bold magenta
-	colorOrange      = "\033[1;33m" // bold yellow
-	colorBrightBlue  = "\033[1;34m" // bold blue (same as colorBlue, for borders)
-	colorCtx         = "\033[1;96m"
-	colorCyan        = "\033[1;36m" // bold cyan (session summary block)
-	colorUser        = "\033[1;92m" // bold bright green (user speaker name)
-	colorUserLine    = "\033[92m"   // bright green (user speaker rule)
-	colorUserText    = "\033[32m"   // plain green (submitted user text)
-	colorBlazeLine   = "\033[33m"   // yellow (blaze speaker rule)
+
+	// Status bar CTX colors; all bold. Threshold turns yellow past 80% of max.
+	statusCtxUsedColor      = "\033[1;97m"
+	statusCtxThresholdColor = "\033[1;92m"
+	statusCtxWarnColor      = "\033[1;93m"
+	statusCtxMaxColor       = "\033[1;91m"
+	colorItalic             = "\033[3m"
+	colorRed                = "\033[1;31m" // bold red
+	colorGreen              = "\033[1;32m" // bold green
+	colorBrightGreen        = "\033[1;32m" // bold green (same as colorGreen, for checkmark)
+	colorLightGray          = "\033[37m"   // standard white (subtle separators)
+	colorBlue               = "\033[1;34m" // bold blue
+	colorPurple             = "\033[1;35m" // bold magenta
+	colorOrange             = "\033[1;33m" // bold yellow
+	colorBrightBlue         = "\033[1;34m" // bold blue (same as colorBlue, for borders)
+	colorCtx                = "\033[1;96m"
+	colorCyan               = "\033[1;36m" // bold cyan (session summary block)
+	colorUser               = "\033[1;92m" // bold bright green (user speaker name)
+	colorUserLine           = "\033[92m"   // bright green (user speaker rule)
+	colorUserText           = "\033[32m"   // plain green (submitted user text)
+	colorBlazeLine          = "\033[33m"   // yellow (blaze speaker rule)
 )
 
 // slashCmd holds a slash command and its description for the startup splash.
@@ -130,6 +136,10 @@ type Console struct {
 	barHeight                int
 	plainBar                 bool
 	statusBarHeightFn        func() int
+
+	// contextMax is the local server's context window for contextMaxModel; 0 means unknown.
+	contextMax      int
+	contextMaxModel string
 }
 
 // NewConsole creates a Console for terminal interaction.
@@ -376,7 +386,20 @@ func (c *Console) buildStatusBar() string {
 	}
 
 	ctx := formatStatusTokens(c.lastPromptTokens)
-	threshold := formatStatusTokens(c.Agent.MaxContextTokens())
+	thresholdTokens := c.Agent.MaxContextTokens()
+	threshold := formatStatusTokens(thresholdTokens)
+	maxTokens := 0
+	if c.contextMax > 0 && c.contextMaxModel == c.Agent.ModelID {
+		maxTokens = c.contextMax
+	}
+	maxText := ""
+	thresholdColor := statusCtxThresholdColor
+	if maxTokens > 0 {
+		maxText = formatStatusTokens(maxTokens)
+		if thresholdTokens*5 > maxTokens*4 {
+			thresholdColor = statusCtxWarnColor
+		}
+	}
 
 	// Reserve a fixed four-character field when the level is default so the
 	// surrounding separators do not shift.
@@ -389,6 +412,9 @@ func (c *Console) buildStatusBar() string {
 		reasoning = "min"
 	}
 	ctxTail := "CTX " + ctx + "/" + threshold
+	if maxText != "" {
+		ctxTail += "/" + maxText
+	}
 	fixed := 3*len("|") + visibleWidth([]rune(reasoning)) + visibleWidth([]rune(ctxTail)) + 1
 	budget := width - fixed
 	if budget < 0 {
@@ -457,16 +483,21 @@ func (c *Console) buildStatusBar() string {
 	b.WriteString(sep)
 	b.WriteString("|")
 	b.WriteString("\033[22m\033[39m")
+	b.WriteString(colorBold)
 	b.WriteString(dim)
 	b.WriteString("CTX ")
-	b.WriteString(colorBold)
-	b.WriteString(val)
+	b.WriteString(statusCtxUsedColor)
 	b.WriteString(ctx)
 	b.WriteString(dim)
 	b.WriteString("/")
-	b.WriteString(colorBold)
-	b.WriteString(val)
+	b.WriteString(thresholdColor)
 	b.WriteString(threshold)
+	if maxText != "" {
+		b.WriteString(dim)
+		b.WriteString("/")
+		b.WriteString(statusCtxMaxColor)
+		b.WriteString(maxText)
+	}
 	b.WriteString("\033[22m")
 	b.WriteString(" ")
 
@@ -606,6 +637,23 @@ func (c *Console) showSwitchStatus(msg string) {
 	c.editor.SetNotify(msg)
 }
 
+// refreshContextMax caches the local server context window for the active model.
+//
+// WHAT:  Stores the llama.cpp/vLLM/Ollama/LM Studio window in contextMax; 0 when unknown.
+// WHY:   The status bar shows the max only for the model it was probed for.
+// HOW:   Probe is bounded to 2 s; errors are silent and store 0, so no message is printed.
+func (c *Console) refreshContextMax() {
+	c.contextMax = 0
+	c.contextMaxModel = c.Agent.ModelID
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	n, err := provider.LocalContextWindow(ctx, c.Agent.Config, c.Agent.ModelID)
+	if err != nil || n <= 0 {
+		return
+	}
+	c.contextMax = n
+}
+
 // formatCompactInt returns a shorter human-readable token count such as 12.3k.
 //
 // WHAT:  Formats token counts compactly for separator display.
@@ -619,12 +667,16 @@ func formatCompactInt(n int) string {
 	return fmt.Sprintf("%dk", n/1000)
 }
 
-// formatStatusTokens formats statusbar token counts with a lowercase k suffix.
+// formatStatusTokens formats statusbar token counts with a lowercase k or M suffix.
 //
-// WHAT: Produces compact values such as 12k or 12.3k.
+// WHAT: Produces compact values such as 12k, 12.3k, 1M, or 1.5M.
 func formatStatusTokens(n int) string {
 	if n == 0 {
 		return "0"
+	}
+	if n >= 1000000 {
+		s := strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1000000), ".0")
+		return s + "M"
 	}
 	if n < 10000 {
 		return fmt.Sprintf("%.1fk", float64(n)/1000)
@@ -1788,6 +1840,7 @@ func (c *Console) runTTY() error {
 	c.editor.SetKeyAction(keyCtrlDown, func() { c.shortcutContextThreshold(-contextThresholdStep) })
 
 	for {
+		c.refreshContextMax()
 		line, err := c.editor.ReadLine(context.Background())
 		if errors.Is(err, ErrInterrupt) {
 			continue
@@ -1870,6 +1923,7 @@ func (c *Console) shortcutNextFavoriteModel() {
 			c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Save config error: %v", err)))
 			return
 		}
+		c.refreshContextMax()
 	}
 	c.showLiveStatusBar()
 }
