@@ -9,7 +9,7 @@ The `worker` tool, child sessions and resume, turn budget, completion protocol, 
 ## Requirements
 
 ### [X] One agent, one worker tool
-- The main agent always has `worker`. Children get the base tools minus `worker` and `load_skill`, plus `worker_done` (and `append_note`). The prompt is built from `prompts/worker.md` alone: no skills section, transport prompt, `AGENTS.md`, or user-info is injected.
+- The main agent always has `worker`. Children get the base tools minus `worker` and `load_skill`, plus `worker_done` (and `append_note`). The prompt is built from `prompts/worker.md` alone: no skills section, transport prompt, `AGENTS.md`/`CLAUDE.md`, or user-info is injected.
 - `worker` parameters: `purpose`, `task`, optional `session_id`, optional `timeout` (minutes, default 20, allowed 5–120; outside it `error: timeout must be between 5 and 120 minutes; the worker was not started`). An empty task is `error: task is required`; nothing launches. The task text is self-contained; no `context` and no parallel `tasks[]` exist.
 - Model: `roles.worker` when set, else the parent's current model at launch (including after main model switches); an unresolvable model fails the launch explicitly.
 - One worker per response: tool calls of a response run sequentially and only the first `worker` call executes; later ones get `error: one worker per response; launch it after this worker's result`. The count resets each response.

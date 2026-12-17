@@ -48,7 +48,7 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 // PARAMS: PromptsFS — embedded read-only filesystem containing sysprompt and transport templates;
 //
 //	BuiltinSkillsFS — embedded read-only filesystem containing builtin skills;
-//	WorkDir — current work folder for AGENTS.md and disk skill discovery;
+//	WorkDir — current work folder for project directives (AGENTS.md, else CLAUDE.md) and disk skill discovery;
 //	OS — the detected operating system injected as {OS};
 //	OSInfo — human-readable OS description injected as {OS_INFO};
 //	TransportName — required transport prompt selector for prompts/transport.<name>.md;
@@ -177,31 +177,26 @@ func readFileOptional(path string) (string, error) {
 	return string(data), nil
 }
 
-// readProjectFileOptional reads one project file without treating its name casing as significant.
-// WHAT: Finds and reads a case-insensitive filename in the target directory.
-// HOW: Lists the directory, matches names with EqualFold, and rejects ambiguous duplicates.
-func readProjectFileOptional(dir, filename string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
+// readProjectDirectives returns the project directives file content from dir.
+// WHAT: Selects AGENTS.md when it exists in dir, otherwise CLAUDE.md; returns empty string when neither exists.
+// HOW: Exact, case-sensitive names; only regular files count as existing. Selection is by existence, so a
+// blank AGENTS.md yields empty directives and never falls back. Stat errors other than not-exist are fatal.
+func readProjectDirectives(dir string) (string, error) {
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", fmt.Errorf("cannot inspect %s: %w", path, err)
 		}
-		return "", fmt.Errorf("cannot inspect project directory %s: %w", dir, err)
-	}
-	var matches []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(entry.Name(), filename) {
+		if !info.Mode().IsRegular() {
 			continue
 		}
-		matches = append(matches, entry.Name())
+		return readFileOptional(path)
 	}
-	if len(matches) == 0 {
-		return "", nil
-	}
-	if len(matches) > 1 {
-		return "", fmt.Errorf("ambiguous project file %q: matches %s", filename, strings.Join(matches, ", "))
-	}
-	return readFileOptional(filepath.Join(dir, matches[0]))
+	return "", nil
 }
 
 // buildSkillsSection assembles the loadable skill name list.
@@ -375,10 +370,11 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		}
 	}
 
-	// 5. AGENTS.md from work folder (optional).
+	// 5. Project directives from work folder (optional): AGENTS.md if it exists, else CLAUDE.md.
+	// Only the selected file is injected; a blank selected file injects nothing.
 	agents := ""
 	if !worker {
-		agents, err = readProjectFileOptional(b.WorkDir, "AGENTS.md")
+		agents, err = readProjectDirectives(b.WorkDir)
 		if err != nil {
 			return "", err
 		}
@@ -387,6 +383,8 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 			if err != nil {
 				return "", err
 			}
+		} else {
+			agents = ""
 		}
 	}
 

@@ -16,7 +16,7 @@ The main prompt uses these semantic sections:
   `[USER INFO]` section of the main-runtime user information source.
 - `[USER RULES]` — persistent user-authored rules from the `[USER RULES]`
   section of the same source.
-- `[PROJECT DIRECTIVES]` — project instructions from `AGENTS.md`.
+- `[PROJECT DIRECTIVES]` — project instructions from `AGENTS.md`, else `CLAUDE.md` when `AGENTS.md` does not exist.
 
 The `[USER INFORMATION]` and `[USER RULES]` sections are main-only; neither
 appears in child prompts. The child prompt uses the same core taxonomy, with
@@ -81,7 +81,7 @@ limits, and splits the file at the markers into raw `{USER_INFO}` and
 | `{REQUEST}` | Worker task text (raw trimmed value) in worker mode | Direct value |
 | `{USER_INFO}` | Optional main-only `{APP_HOME}/user/user-info.md` `[USER INFO]` section content (raw trimmed value) under the template `[USER INFORMATION]` heading | Missing or trimmed-empty resolves empty; template heading still renders; existing-file read errors fail the build |
 | `{USER_RULES}` | Optional main-only `{APP_HOME}/user/user-info.md` `[USER RULES]` section content (raw trimmed value) under the template `[USER RULES]` heading | Missing or trimmed-empty resolves empty; template heading still renders; existing-file read errors fail the build |
-| `{AGENTS_CONTENT}` | Optional `AGENTS.md` project directives after variable expansion (raw) | Missing or empty resolves empty; template `[PROJECT DIRECTIVES]` heading still renders |
+| `{AGENTS_CONTENT}` | Optional project directives (`AGENTS.md`, else `CLAUDE.md`) after variable expansion (raw) | Missing or empty resolves empty; template `[PROJECT DIRECTIVES]` heading still renders |
 | `{SKILL_DIR}` | Per-skill directory expansion before `load_skill` returns a body | Real disk directory for global/project skills; empty for builtin skills |
 
 Required embedded sources are `sysprompt.md`, the selected

@@ -899,26 +899,110 @@ func TestBuildRuntimePartHelperNoHelpers(t *testing.T) {
 	}
 }
 
-// TestReadProjectFilesCaseInsensitive verifies mixed-case project context lookup.
-func TestReadProjectFilesCaseInsensitive(t *testing.T) {
+// buildProjectDirectives renders the main runtime part for a work dir and returns it.
+func buildProjectDirectives(t *testing.T, promptsFS fs.FS, workDir string) string {
+	t.Helper()
+	b := &Builder{
+		PromptsFS:       promptsFS,
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		TransportName:   "console",
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	return result
+}
+
+// TestProjectDirectivesAgentsPrecedence verifies AGENTS.md wins over CLAUDE.md, and only one is injected.
+func TestProjectDirectivesAgentsPrecedence(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	if err := os.Remove(filepath.Join(workDir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(workDir, "AGENTS.md"), "agents rules secret")
+	writeFile(t, filepath.Join(workDir, "CLAUDE.md"), "claude rules secret")
+
+	result := buildProjectDirectives(t, promptsFS, workDir)
+	if !strings.Contains(result, "agents rules secret") || strings.Contains(result, "claude rules secret") {
+		t.Fatalf("expected only AGENTS.md content, got: %s", result)
+	}
+}
+
+// TestProjectDirectivesClaudeFallback verifies CLAUDE.md is injected with variables expanded when AGENTS.md is absent.
+func TestProjectDirectivesClaudeFallback(t *testing.T) {
+	promptsFS, _ := setupTestDirs(t)
 	workDir := t.TempDir()
-	writeFile(t, filepath.Join(workDir, "specs", "SpEcS.MD"), "spec content")
-	writeFile(t, filepath.Join(workDir, "aGeNtS.mD"), "agent rules")
+	writeFile(t, filepath.Join(workDir, "CLAUDE.md"), "Work: {WORK_DIR}")
 
-	specs, err := readProjectFileOptional(filepath.Join(workDir, "specs"), "specs.md")
-	if err != nil {
-		t.Fatalf("specs lookup error: %v", err)
+	result := buildProjectDirectives(t, promptsFS, workDir)
+	if !strings.Contains(result, "Work: "+workDir) {
+		t.Fatalf("expected CLAUDE.md with expanded {WORK_DIR}, got: %s", result)
 	}
-	if specs != "spec content" {
-		t.Fatalf("specs lookup = %q, want %q", specs, "spec content")
-	}
+}
 
-	agents, err := readProjectFileOptional(workDir, "AGENTS.md")
-	if err != nil {
-		t.Fatalf("AGENTS lookup error: %v", err)
+// TestProjectDirectivesNone verifies an empty directives section when neither file exists.
+func TestProjectDirectivesNone(t *testing.T) {
+	promptsFS, _ := setupTestDirs(t)
+	result := buildProjectDirectives(t, promptsFS, t.TempDir())
+	if !strings.Contains(result, "[PROJECT DIRECTIVES]\n\nUnknown var") {
+		t.Fatalf("expected empty project directives, got: %s", result)
 	}
-	if agents != "agent rules" {
-		t.Fatalf("AGENTS lookup = %q, want %q", agents, "agent rules")
+}
+
+// TestProjectDirectivesLowercaseNotMatched verifies name lookup is case-sensitive.
+func TestProjectDirectivesLowercaseNotMatched(t *testing.T) {
+	promptsFS, _ := setupTestDirs(t)
+	workDir := t.TempDir()
+	writeFile(t, filepath.Join(workDir, "agents.md"), "lower agents secret")
+	writeFile(t, filepath.Join(workDir, "claude.md"), "lower claude secret")
+
+	result := buildProjectDirectives(t, promptsFS, workDir)
+	if strings.Contains(result, "lower agents secret") || strings.Contains(result, "lower claude secret") {
+		t.Fatalf("lowercase project files must not be injected, got: %s", result)
+	}
+}
+
+// TestProjectDirectivesBlankAgentsSelectsNothing verifies an existing blank AGENTS.md is selected and blocks CLAUDE.md.
+func TestProjectDirectivesBlankAgentsSelectsNothing(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	if err := os.Remove(filepath.Join(workDir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(workDir, "AGENTS.md"), "  \n\t\n")
+	writeFile(t, filepath.Join(workDir, "CLAUDE.md"), "claude rules secret")
+
+	result := buildProjectDirectives(t, promptsFS, workDir)
+	if strings.Contains(result, "claude rules secret") {
+		t.Fatalf("CLAUDE.md must not be injected when AGENTS.md exists, got: %s", result)
+	}
+}
+
+// TestProjectDirectivesWorkerSkipsClaude verifies worker mode never injects project directives.
+func TestProjectDirectivesWorkerSkipsClaude(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+	writeFile(t, filepath.Join(workDir, "CLAUDE.md"), "claude rules secret")
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "worker.md"), "[CORE POLICY]\nWorker fixture.\n[REQUEST]\n{REQUEST}\n[SKILLS]\n{SKILLS_AVAILABLE}")
+	b := &Builder{
+		PromptsFS:       os.DirFS(root),
+		BuiltinSkillsFS: fstest.MapFS{},
+		WorkDir:         workDir,
+		OS:              platform.Linux,
+		OSInfo:          "Linux",
+		Worker:          true,
+		Request:         "task",
+	}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	if strings.Contains(result, "claude rules secret") {
+		t.Fatalf("worker mode must not inject CLAUDE.md, got: %s", result)
 	}
 }
 

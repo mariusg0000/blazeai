@@ -265,7 +265,7 @@ touching the provider or the session history.
 - **One static binary.** Go, `CGO_ENABLED=0`, Linux amd64/arm64. Prompts,
   builtin skills, and the MCP client are embedded. Starts in milliseconds.
 - **Prompt rebuilt every call**, from immutable templates plus your
-  `AGENTS.md` and `user-info.md`: edit a file and the next call sees it. Nothing
+  `AGENTS.md` (or `CLAUDE.md`) and `user-info.md`: edit a file and the next call sees it. Nothing
   cached, nothing stale.
 - **Your rules, your facts.** `user-info.md` separates personal facts from
   mandatory rules; the agent never saves anything about you on its own.
