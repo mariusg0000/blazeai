@@ -21,9 +21,24 @@ Hermes Agent with the same model, BlazeAI at a 50k context reported **78
 findings against 59 and 50, in half the time, with almost 7× fewer tokens**
 than opencode; at 300k it found **22 critical or high against 11 and 7**.
 
+## Quickstart
+
+Linux amd64 or arm64, no sudo. Downloads the latest release, verifies its
+checksum, and installs to `~/.local/bin`:
+
 ```bash
-blazeai
+cd "$(mktemp -d)"
+v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/mariusg0000/blazeai/releases/latest); v=${v##*/v}
+a=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+u=https://github.com/mariusg0000/blazeai/releases/download/v$v
+curl -fsSLO "$u/blazeai_${v}_linux_$a.tar.gz" -O "$u/checksums.txt"
+sha256sum -c --ignore-missing checksums.txt
+tar xzf "blazeai_${v}_linux_$a.tar.gz" && bash install.sh
+~/.local/bin/blazeai
 ```
+
+The first run opens `/connect` to add a provider key or a local model server.
+Later, from a new terminal: `blazeai` or `blz`. Details: [Install](#install).
 
 ---
 
