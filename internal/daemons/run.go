@@ -82,7 +82,9 @@ func writeMetaModel(path, model string) error {
 //
 // WHAT:  Locks the daemon, validates model/meta, runs one turn through a fresh or
 //
-//	resumed session, writes the run log footer, and prunes old run logs.
+//	resumed session, then runs wake turns for background jobs until none is running
+//	or undelivered (or the deadline), stops all jobs, writes the run log footer, and
+//	prunes old run logs.
 //	Non-persistent runs sweep leftover transient-* folders, the persistent session/
 //	folder, and meta.json before validation, and remove their own
 //	<stateDir>/transient-<pid> folder before the footer.
@@ -206,14 +208,19 @@ func RunOnce(ctx context.Context, cfg *config.Config, osType platform.OS, prompt
 	if err != nil {
 		return finish(fmt.Errorf("cannot create daemon agent: %w", err))
 	}
+	// Once the agent exists, background jobs must not outlive the run.
+	finishAgent := func(runErr error) error {
+		agent.StopJobs()
+		return finish(runErr)
+	}
 	if err := agent.SetModelLocal(def.Model); err != nil {
-		return finish(fmt.Errorf("cannot apply daemon model %q: %w", def.Model, err))
+		return finishAgent(fmt.Errorf("cannot apply daemon model %q: %w", def.Model, err))
 	}
 
 	// Successful start: record the model this persistent session runs next.
 	if def.Persistent {
 		if err := writeMetaModel(metaPath, def.Model); err != nil {
-			return finish(err)
+			return finishAgent(err)
 		}
 	}
 
@@ -222,7 +229,49 @@ func RunOnce(ctx context.Context, cfg *config.Config, osType platform.OS, prompt
 	defer cancelTurn()
 	agent.Deadline = deadline
 	turnErr := agent.RunTurn(turnCtx, userMessage)
-	return finish(turnErr)
+	if turnErr == nil {
+		turnErr = waitForJobs(turnCtx, agent)
+	}
+	return finishAgent(turnErr)
+}
+
+// waitForJobs keeps the run open while background jobs run or have undelivered results.
+//
+// WHAT:  Returns nil once no job is running and none is undelivered; a finished job's
+//
+//	notification is delivered by a wake turn. Returns runtime.ErrTurnAborted when ctx
+//	ends first, the same error a deadline gives RunTurn.
+//
+// HOW:   Pending wakes run before any wait. A running job is awaited on JobEvents or
+//
+//	ctx.Done; a wake error ends the loop and is returned unchanged.
+func waitForJobs(ctx context.Context, agent *runtime.Agent) error {
+	for {
+		if agent.WakePending() {
+			if err := agent.RunWake(ctx); err != nil {
+				return err
+			}
+			continue
+		}
+		if !anyJobRunning(agent.Jobs()) {
+			return nil
+		}
+		select {
+		case <-agent.JobEvents():
+		case <-ctx.Done():
+			return runtime.ErrTurnAborted
+		}
+	}
+}
+
+// anyJobRunning reports whether a listed job has not finished; Jobs lists finished-undelivered jobs too.
+func anyJobRunning(jobs []runtime.JobInfo) bool {
+	for _, j := range jobs {
+		if !j.Done {
+			return true
+		}
+	}
+	return false
 }
 
 // loadOrCreateDaemonSession loads state/session/session.json if present, else

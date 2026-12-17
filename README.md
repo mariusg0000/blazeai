@@ -175,8 +175,9 @@ other work, or starts several workers in parallel (up to 4 jobs).
   until you stop typing for 10 seconds. Your draft is then set aside and comes
   back intact, cursor included, after the agent answers.
 - **Everywhere it makes sense.** Telegram delivers results and wakes the agent
-  too. Worker children and daemon runs refuse background launches explicitly,
-  so nothing outlives its parent unnoticed.
+  too. Daemon runs wait for their jobs and wake on each result before the
+  run ends; the deadline kills what is left. Worker children refuse
+  background launches explicitly, so nothing outlives its parent unnoticed.
 
 ### Token-frugal by construction
 

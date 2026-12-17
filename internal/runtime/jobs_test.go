@@ -264,8 +264,8 @@ func TestJobLimitRefusesFifthLaunch(t *testing.T) {
 	}
 }
 
-// TestBackgroundRefusedInWorkerAndDaemon checks the refusal texts and the kill tool registration.
-func TestBackgroundRefusedInWorkerAndDaemon(t *testing.T) {
+// TestBackgroundRefusedInWorkerAndAllowedInDaemon checks the worker refusal, daemon background launch, and jobs tool registration.
+func TestBackgroundRefusedInWorkerAndAllowedInDaemon(t *testing.T) {
 	agent, _, _ := newJobAgent(t, "console", shellStep("p", "echo hi", true), textStep("ok"))
 	agent.Builder.Worker = true
 	if err := agent.RunTurn(context.Background(), "go"); err != nil {
@@ -279,11 +279,11 @@ func TestBackgroundRefusedInWorkerAndDaemon(t *testing.T) {
 	if err := daemon.RunTurn(context.Background(), "go"); err != nil {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
-	if got := toolResultContents(daemon); len(got) != 1 || got[0] != "error: background is not available in daemon runs" {
+	if got := toolResultContents(daemon); len(got) != 1 || got[0] != "job #1 started" {
 		t.Fatalf("daemon results = %q", got)
 	}
-	if daemon.Tools.Get("jobs") != nil {
-		t.Fatal("jobs registered for daemon transport")
+	if daemon.Tools.Get("jobs") == nil {
+		t.Fatal("jobs not registered for daemon transport")
 	}
 	if agent.Tools.Get("jobs") == nil {
 		t.Fatal("jobs not registered for console transport")

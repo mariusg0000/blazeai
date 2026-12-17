@@ -193,7 +193,7 @@ func isBackgroundCall(name string, args json.RawMessage) bool {
 
 // startBackgroundCall launches a shell or worker call as a background job and returns the tool result text.
 //
-// WHAT:  Refuses workers, daemon runs, invalid worker calls, resumes of a running worker, and launches beyond the cap.
+// WHAT:  Refuses worker children, invalid worker calls, resumes of a running worker, and launches beyond the cap.
 // HOW:   The job context keeps the turn's values (sudo password, secret) but not its cancellation,
 //
 //	so a turn abort never stops a job. Worker parent state is captured here, on the turn goroutine.
@@ -202,9 +202,6 @@ func isBackgroundCall(name string, args json.RawMessage) bool {
 func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools.Tool, args json.RawMessage, secret string) string {
 	if a.Builder.Worker {
 		return "error: background is not available in workers"
-	}
-	if a.Builder.TransportName == "daemon" {
-		return "error: background is not available in daemon runs"
 	}
 	var purpose, sessionID string
 	switch name {

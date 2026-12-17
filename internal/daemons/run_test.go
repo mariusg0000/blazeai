@@ -2,6 +2,7 @@ package daemons
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,8 +10,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -460,5 +464,178 @@ func TestRunOnceAgentDeadlineFromTimeout(t *testing.T) {
 	// Timeout 5m minus 30 s is 4m30s, shown as whole minutes: "4m left".
 	if !strings.Contains(body, "4m left") {
 		t.Errorf("request body lacks deadline marker %q: %.300s", "4m left", body)
+	}
+}
+
+// scriptedLLM serves one scripted answer per request in order and records request bodies.
+type scriptedLLM struct {
+	mu     sync.Mutex
+	bodies []string
+	steps  []func(http.ResponseWriter)
+}
+
+func (s *scriptedLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	s.mu.Lock()
+	i := len(s.bodies)
+	s.bodies = append(s.bodies, string(body))
+	s.mu.Unlock()
+	if i >= len(s.steps) {
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+		return
+	}
+	s.steps[i](w)
+}
+
+func (s *scriptedLLM) requests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.bodies)
+}
+
+func (s *scriptedLLM) body(i int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bodies[i]
+}
+
+// sseShellCall answers with one background shell tool call.
+func sseShellCall(command string) func(http.ResponseWriter) {
+	args, _ := json.Marshal(map[string]any{"purpose": "p", "command": command, "background": true})
+	argsJSON, _ := json.Marshal(string(args))
+	return func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"name\":\"shell\",\"arguments\":%s}}]}}]}\n\n", argsJSON)
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	}
+}
+
+// sseText answers with plain text.
+func sseText(text string) func(http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", text)
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	}
+}
+
+// scriptedDaemonDef returns a non-persistent daemon definition with the given timeout.
+func scriptedDaemonDef(stateDir, home string, timeout time.Duration) Definition {
+	return Definition{
+		Name: "job", Path: filepath.Join(stateDir, "job.md"), Model: "prov/model-x",
+		Dir: home, Persistent: false, Retain: 5, Body: "work",
+		Timeout: timeout, MaxContextTokens: 100000,
+	}
+}
+
+// scriptedDaemonConfig points the test config at server with the chat model used by the scripts.
+func scriptedDaemonConfig(server *httptest.Server) *config.Config {
+	cfg := daemonTestConfig()
+	cfg.Roles.Default = "prov/model-x"
+	cfg.Providers[0].Endpoint = server.URL
+	cfg.Providers[0].APIKey = "sk-test"
+	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{
+		Protocol:     config.ProtocolOpenAIChat,
+		Capabilities: config.ModelCapabilities{Tools: true},
+		OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+	}
+	return cfg
+}
+
+// TestRunOnceBackgroundJobWakeTurn verifies a finished background job is delivered by a wake turn
+// before the run ends. The job sleeps so its result arrives after the first turn has ended.
+func TestRunOnceBackgroundJobWakeTurn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, "blazeai", "daemons", "job")
+	llm := &scriptedLLM{steps: []func(http.ResponseWriter){
+		sseShellCall("sleep 1; echo hi"),
+		sseText("first done"),
+		sseText("wake ok"),
+	}}
+	server := httptest.NewServer(llm)
+	defer server.Close()
+
+	cfg := scriptedDaemonConfig(server)
+	def := scriptedDaemonDef(stateDir, home, 5*time.Minute)
+	if err := RunOnce(context.Background(), cfg, platform.Linux, daemonTestPrompts(), fstest.MapFS{}, def, time.Now()); err != nil {
+		t.Fatalf("RunOnce() error = %v, want nil", err)
+	}
+	if n := llm.requests(); n != 3 {
+		t.Fatalf("LLM requests = %d, want 3 (turn, turn end, wake)", n)
+	}
+	if !strings.Contains(llm.body(2), "[job #1 shell done]") {
+		t.Errorf("wake request lacks job notification: %.300s", llm.body(2))
+	}
+	logs, _ := filepath.Glob(filepath.Join(stateDir, "run-*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("run logs = %v, want exactly one", logs)
+	}
+	data, err := os.ReadFile(logs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"wake ok", "status: ok"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("run log missing %q:\n%s", want, data)
+		}
+	}
+}
+
+// TestRunOnceBackgroundJobKilledAtDeadline verifies a job still running at the run deadline
+// ends the run as a failed turn and its process is stopped before RunOnce returns.
+func TestRunOnceBackgroundJobKilledAtDeadline(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, "blazeai", "daemons", "job")
+	pidFile := filepath.Join(home, "job.pid")
+	llm := &scriptedLLM{steps: []func(http.ResponseWriter){
+		sseShellCall("echo $$ > " + pidFile + "; exec sleep 30"),
+		sseText("started"),
+	}}
+	server := httptest.NewServer(llm)
+	defer server.Close()
+
+	cfg := scriptedDaemonConfig(server)
+	def := scriptedDaemonDef(stateDir, home, 31*time.Second)
+	began := time.Now()
+	err := RunOnce(context.Background(), cfg, platform.Linux, daemonTestPrompts(), fstest.MapFS{}, def, time.Now())
+	if !errors.Is(err, runtime.ErrTurnAborted) {
+		t.Fatalf("RunOnce() = %v, want turn aborted at the run deadline", err)
+	}
+	if elapsed := time.Since(began); elapsed > 10*time.Second {
+		t.Errorf("RunOnce() took %v, want well before the 30s job", elapsed)
+	}
+	logs, _ := filepath.Glob(filepath.Join(stateDir, "run-*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("run logs = %v, want exactly one", logs)
+	}
+	data, err := os.ReadFile(logs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "status: failed") {
+		t.Errorf("run log missing failed footer:\n%s", data)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("job pid file: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("job pid %q: %v", raw, err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("job process %d still alive after run (kill 0 = %v)", pid, err)
 	}
 }

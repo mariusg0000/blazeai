@@ -4,7 +4,7 @@ WHAT: `shell` and `worker` calls of the main agent can run as background jobs; t
 HOW: A runtime job registry runs each job on a context detached from the turn; finished results queue as notifications delivered at the next safe boundary (before an LLM call or as an automatic wake turn); transports only render job state and trigger wake turns.
 
 ## Scope
-Main agent in console and Telegram. Excluded: worker children and daemon runs (explicit refusal), persistence of jobs across processes, background for other tools.
+Main agent in console, Telegram, and daemon runs (wait and wake loop in [daemons](../daemons/daemons.md)). Excluded: worker children (explicit refusal), persistence of jobs across processes, background for other tools.
 
 ## Requirements
 
@@ -13,7 +13,7 @@ Main agent in console and Telegram. Excluded: worker children and daemon runs (e
 - Timeouts and output limits are the foreground ones; the job's context keeps the turn's values (sudo password, secret) but not its cancellation, so ESC or `/stop` never stops a job.
 - Sudo approval and secret input are collected at launch as for foreground calls; a secret is redacted from a shell job result at completion.
 - At most 4 running jobs; a further launch returns `error: 4 background jobs running (max 4); wait for a result or kill one` and nothing starts.
-- Refusals, nothing starts: worker child `error: background is not available in workers`; daemon run `error: background is not available in daemon runs`.
+- Refusal, nothing starts: worker child `error: background is not available in workers`.
 - One foreground `worker` per response stays; background workers are exempt (several may start in one response within the cap).
 - A worker launch or resume whose `session_id` belongs to a running background worker returns `error: worker <id> is running as job #<n>; wait for its result or kill it`. A new worker's id is known only from its result, so only resumes can collide.
 - Worker parent state (session folder, configuration, model, work folder, prompts, transport, context limit, turn budget) is snapshotted at launch on the turn goroutine; the child reads only the snapshot.
@@ -32,7 +32,7 @@ Sources: `internal/runtime/jobs.go` (`deliverJobNotices`, `RunWake`, `WakePendin
 Rationale: push delivery with wake avoids polling turns, which would cost tokens on every check.
 
 ### [X] jobs tool
-Main-agent tool `jobs` with optional `kill` (integer array). Without `kill` (absent or empty) it returns one line per job (running and finished-undelivered, by id): `#<n> <kind> <elapsed> · <purpose>` (elapsed `14s`, `2m14s`, `1h02m`, shared with the console lanes) or `#<n> <kind> done · <purpose>`; no jobs: `no background jobs`. With `kill` each id is killed in order (process group or worker child, waited for, no notification), one line each: `job #<n> killed` or `error: job #<n> is not running; running: #<a> <kind> <purpose>; …` / `running: none`. Registered by `NewAgent` except for transport `daemon`; worker children never get it.
+Main-agent tool `jobs` with optional `kill` (integer array). Without `kill` (absent or empty) it returns one line per job (running and finished-undelivered, by id): `#<n> <kind> <elapsed> · <purpose>` (elapsed `14s`, `2m14s`, `1h02m`, shared with the console lanes) or `#<n> <kind> done · <purpose>`; no jobs: `no background jobs`. With `kill` each id is killed in order (process group or worker child, waited for, no notification), one line each: `job #<n> killed` or `error: job #<n> is not running; running: #<a> <kind> <purpose>; …` / `running: none`. Registered by `NewAgent` for every transport; worker children never get it.
 Sources: `internal/tools/jobs_tool.go`, `internal/runtime/jobs.go` (`JobListing`, `FormatJobElapsed`, `KillJob`), `internal/runtime/runtime.go` (`NewAgent`), `prompts/tools/jobs.md`
 
 ### [X] Console job lanes and wake

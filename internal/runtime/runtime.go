@@ -188,9 +188,7 @@ func NewAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 	}
 	// Main agent only: worker children register their own compact tool in runOneChild.
 	agent.Tools.Register(tools.NewCompactTool(func() { agent.compactionRequested = true }))
-	if transportName != "daemon" {
-		agent.Tools.Register(tools.NewJobsTool(agent.JobListing, func(job int) error { return agent.KillJob(job, false) }))
-	}
+	agent.Tools.Register(tools.NewJobsTool(agent.JobListing, func(job int) error { return agent.KillJob(job, false) }))
 	return agent, nil
 }
 
