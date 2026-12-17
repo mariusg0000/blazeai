@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,6 +33,14 @@ type scripted struct {
 	answers []string
 	prompts []string
 	printed []string
+	chooses []chooseCall
+}
+
+// chooseCall records one Choose invocation of scripted.
+type chooseCall struct {
+	title   string
+	labels  []string
+	current int
 }
 
 func (s *scripted) Print(text string) { s.printed = append(s.printed, text) }
@@ -45,6 +54,32 @@ func (s *scripted) ReadLine(prompt string) (string, error) {
 	return a, nil
 }
 func (s *scripted) ReadSecret(prompt string) (string, error) { return s.ReadLine(prompt) }
+
+// Choose records the menu, then reads a 1-based answer; empty selects current when set.
+func (s *scripted) Choose(title string, items []Choice, current int) (int, error) {
+	call := chooseCall{title: title, current: current}
+	for _, it := range items {
+		call.labels = append(call.labels, it.Label)
+	}
+	s.chooses = append(s.chooses, call)
+	line, err := s.ReadLine("Choice: ")
+	if err != nil {
+		return 0, err
+	}
+	if line == "" && current >= 0 {
+		return current, nil
+	}
+	n, err := strconv.Atoi(line)
+	if err != nil || n < 1 || n > len(items) {
+		return 0, fmt.Errorf("invalid choice %q", line)
+	}
+	return n - 1, nil
+}
+
+// cancelPrompter cancels every menu.
+type cancelPrompter struct{ scripted }
+
+func (cancelPrompter) Choose(string, []Choice, int) (int, error) { return 0, ErrCancelled }
 
 type serverOpts struct {
 	nCtx      int
@@ -117,6 +152,58 @@ func TestLlamaCppSaved(t *testing.T) {
 	}
 	if len(cfg.FavoriteModels) != 1 || cfg.FavoriteModels[0] != "llamacpp/m1" {
 		t.Fatalf("favorites = %v", cfg.FavoriteModels)
+	}
+}
+
+func TestRunChooseCancelSavesNothing(t *testing.T) {
+	cfg := config.Default()
+	_, err := Run(context.Background(), cfg, &cancelPrompter{})
+	if !errors.Is(err, ErrCancelled) {
+		t.Fatalf("err = %v, want ErrCancelled", err)
+	}
+	if len(cfg.Providers) != 0 {
+		t.Fatalf("providers saved after cancel: %+v", cfg.Providers)
+	}
+}
+
+func TestChatGPTAccountChooseArgs(t *testing.T) {
+	oauth := func(name, upstream string) config.Provider {
+		return config.Provider{Name: name, Upstream: upstream, AuthType: config.OAuthAuthType}
+	}
+	cfg := config.Default()
+	cfg.Providers = []config.Provider{oauth(provider.ChatGPTOAuthProviderName, "")}
+	p := &scripted{answers: []string{""}}
+	if _, err := selectChatGPTAccount(cfg, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.chooses[0]; got.title != "ChatGPT account" || got.current != 0 || len(got.labels) != 2 || got.labels[1] != "Register new account" {
+		t.Fatalf("one account: %+v", got)
+	}
+	cfg.Providers = append(cfg.Providers, oauth("codex02", provider.ChatGPTOAuthProviderName))
+	p = &scripted{answers: []string{"2"}}
+	if got, err := selectChatGPTAccount(cfg, p); err != nil || got != "codex02" {
+		t.Fatalf("several: %q, %v", got, err)
+	}
+	if got := p.chooses[0]; got.current != -1 || len(got.labels) != 3 || got.labels[2] != "Register new account" {
+		t.Fatalf("several: %+v", got)
+	}
+}
+
+func TestAskYesNoReasksInvalid(t *testing.T) {
+	srv := newServer(t, serverOpts{nCtx: 200000})
+	cfg := config.Default()
+	_, p, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "maybe", "y", "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := 0
+	for _, q := range p.prompts {
+		if strings.Contains(q, "Tools?") {
+			asks++
+		}
+	}
+	if asks != 2 {
+		t.Fatalf("Tools? asked %d times, want 2", asks)
 	}
 }
 

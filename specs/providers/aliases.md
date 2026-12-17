@@ -27,7 +27,7 @@ Sources: `internal/provider/provider.go`, `internal/provider/openai_responses_ap
 ### [X] Multi-account ChatGPT OAuth targeting
 - `ChatGPTOAuthAccounts` scans providers whose effective upstream is `openai-chatgpt-oauth`, in config order, including the canonical entry with unset upstream.
 - `InstallChatGPTOAuthCredential`: an existing account is updated in place keeping name/alias/upstream; a new account is appended with `upstream: openai-chatgpt-oauth`; the canonical name `openai-chatgpt-oauth` keeps `alias: openai-gpt` and unset upstream. The credential is installed only after a successful OAuth flow.
-- `/connect` ChatGPT OAuth path: no account → canonical name; one account → `1. <existing> (default)` / `2. Register new account` (Enter selects the existing one); several → numbered list plus a register action. Favorites derive from the selected entry's `ModelPrefix()`.
+- `/connect` ChatGPT OAuth path: no account → canonical name; one account → picker `ChatGPT account` with the existing one as current item and `Register new account` (Enter selects the existing one); several → the accounts with no current item, plus `Register new account`. Favorites derive from the selected entry's `ModelPrefix()`.
 - CLI `-auth-openai`: zero accounts → canonical install; one → that account; several → explicit error directing to `/connect`. Loopback port 1455; one flow at a time.
 Sources: `internal/provider/openai_oauth.go`, `internal/connect/catalog.go`, `main.go`
 

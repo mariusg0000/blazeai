@@ -5,21 +5,28 @@ package connect
 
 import (
 	"context"
-	"fmt"
-	"strconv"
+	"errors"
 	"strings"
 
 	"github.com/mariusg0000/blazeai/internal/config"
 )
 
+// ErrCancelled reports that the user left a menu or prompt without answering.
+var ErrCancelled = errors.New("cancelled")
+
+// Choice is one item of a Prompter.Choose menu; Detail is an optional note.
+type Choice struct{ Label, Detail string }
+
 // Prompter is the interactive surface the flow needs.
 //
-// WHAT: Print shows text; ReadLine and ReadSecret return one entered line.
-// HOW:  Reads return an error when the user cancels.
+// WHAT: Print shows text; ReadLine and ReadSecret return one entered line;
+// Choose shows a titled menu and returns the selected zero-based index.
+// HOW:  Reads and Choose return an error when the user cancels; Choose returns ErrCancelled.
 type Prompter interface {
 	Print(text string)
 	ReadLine(prompt string) (string, error)
 	ReadSecret(prompt string) (string, error)
+	Choose(title string, items []Choice, current int) (int, error)
 }
 
 // Run connects one model source and returns the connected display model id.
@@ -39,7 +46,7 @@ func Run(ctx context.Context, cfg *config.Config, p Prompter) (string, error) {
 	for i, e := range entries {
 		labels[i] = e.label
 	}
-	choice, err := choose(p, "Connect a model source:", labels)
+	choice, err := choose(p, "Connect a model source", labels)
 	if err != nil {
 		return "", err
 	}
@@ -53,36 +60,30 @@ func Run(ctx context.Context, cfg *config.Config, p Prompter) (string, error) {
 	}
 }
 
-// choose prints a numbered list and returns the zero-based selected index.
-func choose(p Prompter, title string, items []string) (int, error) {
-	var b strings.Builder
-	b.WriteString(title)
-	for i, item := range items {
-		fmt.Fprintf(&b, "\n  %d) %s", i+1, item)
+// choose shows a menu of labels without a current item and returns the selected index.
+func choose(p Prompter, title string, labels []string) (int, error) {
+	items := make([]Choice, len(labels))
+	for i, label := range labels {
+		items[i] = Choice{Label: label}
 	}
-	p.Print(b.String())
-	line, err := p.ReadLine("Choice: ")
-	if err != nil {
-		return 0, err
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil || n < 1 || n > len(items) {
-		return 0, fmt.Errorf("invalid choice %q", strings.TrimSpace(line))
-	}
-	return n - 1, nil
+	return p.Choose(title, items, -1)
 }
 
-// askYesNo asks a [y/n] question; anything but y/yes/n/no is an error.
+// askYesNo asks a [y/n] question until the answer is y/yes or n/no; there is no default.
+//
+// WHAT:  Invalid answers re-ask; read errors (including cancel) are returned.
 func askYesNo(p Prompter, question string) (bool, error) {
-	line, err := p.ReadLine(question + " [y/n] ")
-	if err != nil {
-		return false, err
+	for {
+		line, err := p.ReadLine(question + " [y/n] ")
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		}
+		p.Print("Answer y or n.")
 	}
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-		return true, nil
-	case "n", "no":
-		return false, nil
-	}
-	return false, fmt.Errorf("invalid answer %q: expected y or n", strings.TrimSpace(line))
 }

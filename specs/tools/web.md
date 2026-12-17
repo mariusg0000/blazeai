@@ -27,8 +27,8 @@ Sources: `internal/tools/search.go`, `prompts/tools/search.md`, `internal/runtim
 Sources: `internal/config/config.go`
 
 ### [X] `/search` command
-Console only, no arguments (any argument → `usage: /search`). Shows the current backend and a numbered list (`duckduckgo (no key)`, `brave`, `serper`; `0`/Esc exits unchanged). For a keyed backend it reads the key as hidden input; with a saved key, an empty answer keeps it. Before saving it runs one test search (`blazeai`, count 1) through the chosen backend: success saves the backend (and key) and prints `Search backend: <name>`; failure prints the error and saves nothing.
-Sources: `internal/console/console.go`
+Console only, no arguments (any argument → `usage: /search`). Shows the `Search backend` picker ([console](../console/console.md#x-slash-commands-and-shortcuts)): `duckduckgo` (detail `no key`), `brave`, `serper`, the configured backend as current item; a cancel exits unchanged. For a keyed backend it reads the key as hidden input; with a saved key, an empty answer keeps it. Before saving it runs one test search (`blazeai`, count 1) through the chosen backend: success saves the backend (and key) and prints `Search backend: <name>`; failure prints the error and saves nothing.
+Sources: `internal/console/console.go`, `internal/console/picker.go`
 
 ## Constraints
 - DuckDuckGo has no public search API: the `duckduckgo` backend parses its HTML results page and breaks when that page changes or blocks the client.

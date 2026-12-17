@@ -1,6 +1,6 @@
 // firstrun.go — interactive first-run setup for BlazeAI.
 // Runs the connect flow on a default config and writes the completed config to disk.
-// Layer: application entry. Dependencies: internal/config, internal/connect, internal/platform.
+// Layer: application entry. Dependencies: internal/config, internal/connect, internal/console, internal/platform.
 package main
 
 import (
@@ -17,6 +17,7 @@ import (
 
 	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/connect"
+	"github.com/mariusg0000/blazeai/internal/console"
 	"github.com/mariusg0000/blazeai/internal/platform"
 )
 
@@ -37,6 +38,41 @@ func (f *firstRunPrompter) ReadLine(prompt string) (string, error) {
 		return "", fmt.Errorf("cannot read input: %w", err)
 	}
 	return strings.TrimSpace(line), nil
+}
+
+// Choose shows the numbered picker on the first-run output and input.
+//
+// WHAT:  Width is min(terminal-1, 100), 80 when the terminal size is unknown.
+func (f *firstRunPrompter) Choose(title string, items []connect.Choice, current int) (int, error) {
+	pickItems := make([]console.PickItem, len(items))
+	for i, it := range items {
+		pickItems[i] = console.PickItem{Label: it.Label, Detail: it.Detail}
+	}
+	readLine := func() (string, error) {
+		line, err := f.reader.ReadString('\n')
+		if err != nil && line == "" {
+			return "", err
+		}
+		return strings.TrimSpace(line), nil
+	}
+	idx, err := console.Pick(f.out, readLine, title, pickItems, current, firstRunWidth())
+	if errors.Is(err, console.ErrPickCancelled) {
+		return 0, connect.ErrCancelled
+	}
+	return idx, err
+}
+
+// firstRunWidth returns the picker width for the first-run terminal.
+func firstRunWidth() int {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return 80
+	}
+	cols, _, err := term.GetSize(fd)
+	if err != nil || cols <= 0 {
+		return 80
+	}
+	return min(cols-1, 100)
 }
 
 func (f *firstRunPrompter) ReadSecret(prompt string) (string, error) {
@@ -75,6 +111,9 @@ func firstRun(out io.Writer, reader *bufio.Reader) (*config.Config, error) {
 		return nil, err
 	}
 	modelID, err := connect.Run(context.Background(), cfg, &firstRunPrompter{out: out, reader: reader})
+	if errors.Is(err, connect.ErrCancelled) {
+		return nil, errors.New("setup cancelled")
+	}
 	if err != nil {
 		return nil, err
 	}

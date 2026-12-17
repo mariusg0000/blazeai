@@ -90,6 +90,16 @@ func TestFirstRunInvalidCatalogCacheFails(t *testing.T) {
 	}
 }
 
+// TestFirstRunCancelReportsSetupCancelled verifies cancelling the source picker fails setup.
+func TestFirstRunCancelReportsSetupCancelled(t *testing.T) {
+	overrideAppHome(t, t.TempDir())
+	var out bytes.Buffer
+	_, err := firstRun(&out, newBufReader("0\n"))
+	if err == nil || err.Error() != "setup cancelled" {
+		t.Fatalf("firstRun() error = %v, want setup cancelled", err)
+	}
+}
+
 // TestPlatformOS verifies OS detection works.
 func TestPlatformOS(t *testing.T) {
 	osType, err := platformOS()

@@ -1,210 +1,167 @@
-# Professional console output
+# Unified console pickers for /model, /connect, /search
 Status: completed
 
 ## Request
-The console output does not look professional. Analyze it and make it look
-good, modern, and ergonomic (user approved the proposal with "go").
+Analyze the /model and /connect menus; apply the proposed unified, modern,
+ergonomic picker style (user: "ok").
 
 ## Scope
-Done: conversation output of the console transport (user message, assistant
-text and Markdown, tool and worker lines, system lines, spinner, status bar,
-session replay) restyled; word wrapping of assistant prose.
-Not done: startup splash, /model and /connect menus, notify line,
-approval/secret prompts, Telegram, tables (stay flattened; the console prompt
-already tells the model to avoid them).
-Acceptance: theme-adaptive palette only; monochrome glyphs; no context marker
-in replayed user text; prose wraps at word boundaries with hanging indents;
-code blocks never wrap; existing behavior otherwise unchanged; CI checks pass.
+Done: one picker (render + input) used by /model (provider and model steps),
+/search, and the /connect flow (all `choose` menus and the ChatGPT account
+menu), in the console and in first-run; retry on invalid input; ESC cancels
+everywhere a picker is shown; model lists in columns.
+Not done: type-to-filter model lists (deferred); the meaning or defaults of
+y/n questions (`Replace API key? [y/N]`, `Switch ... [Y/n]`, `Tools?`,
+`Reasoning?` stay as specified); splash, status bar, conversation output.
+Acceptance: same look in all pickers; an invalid number re-asks without
+losing flow progress; ESC/0/Ctrl+C cancel silently; current item marked;
+palette rule (SGR 0/1/2/22/39, fg 31-36); CI checks pass.
 
 ## Decisions
-- Pure console, append-only scrollback: no redraw of committed rows; tool
-  results stay appended to the open tool line.
-- Theme-adaptive palette: SGR 0/1/2/3/22/39 and foreground 31-36 only; no
-  256-color, truecolor, background, 30/37/90-97. Reason: fixed colors break
-  when the terminal theme changes (light/dark).
-- Monochrome glyphs instead of emoji (text color applies, one column wide,
-  no U+FE0F width ambiguity): `❯ ● ▸ ✓ ✗ ! • │ ┌ └`, braille spinner.
-- User message: `❯ ` prompt, bold text; no `──── user`/`──── blaze` rules.
-- Assistant: 2-column margin, `● ` on the first row of each text block.
-- Status bar: no background, ` · ` separators, CTX right-aligned; reasoning
-  field omitted when unset.
-- Word wrap: width min(terminal-1, 100); prose only; tradeoff accepted:
-  copied text contains the inserted breaks, committed rows do not reflow.
-- Tables: out of scope (prompts/transport.console.md:6 avoids them).
+- Picker lives in internal/console as an exported function so first-run
+  (package main) uses the same look; connect.Prompter gains a Choose method
+  instead of connect rendering menus itself.
+- Empty Enter selects the current (✓) item when there is one, else re-asks:
+  keeps the ChatGPT single-account "Enter selects it" behavior and makes
+  "keep current" one key in /model.
+- y/n questions keep their specified defaults; `Tools?`/`Reasoning?` re-ask
+  on invalid input instead of aborting (deviation from the proposal's
+  "[y/N] everywhere": those answers set model capabilities and must stay
+  explicit).
+- Type-to-filter for long model lists: deferred (new feature).
 
 ## Tasks
-- [X] 1. Restyle and wrap console conversation output — delivered
-  - [X] 1.1 Restyle: palette, glyphs, prompt, margins, status bar, replay marker — restyled
-  - [X] 1.2 Word wrap of assistant prose with hanging indents — wrapped
+- [X] 1. Unified pickers — console.Pick used by /model, /search, /connect, first-run
+  - [X] 1.1 Console picker; /model and /search use it — 0d4b015
+  - [X] 1.2 connect.Prompter.Choose; /connect and first-run use the picker (depends on 1.1) — d219012
 
 ## Contracts
-### 1.1 Restyle console conversation output
-Goal: Console conversation output uses a theme-adaptive palette, monochrome
-glyphs, a `❯` user prompt, a `●`-marked 2-column assistant margin, and a
-background-free status bar.
+### 1.1 Console picker; /model and /search use it
+Goal: One exported picker in internal/console renders numbered choices in the
+new style and reads a selection with retry and ESC; /model and /search use it.
 
-Files: internal/console/console.go, internal/console/jobs.go,
-internal/console/*_test.go
+Files: internal/console/picker.go (new), internal/console/console.go,
+internal/console/columns.go, internal/console/*_test.go
 
 Steps:
-1. Palette: everything the elements below write uses only SGR 0, 1, 2, 3,
-   22, 39 and foreground 31-36: no 256-color or truecolor, no background
-   colors, no 30/37/90-97. Startup splash, /model and /connect menus, the
-   notify line, and approval/secret prompts keep their current look.
-2. User message: the line editor gets the prompt `❯ ` in bold green (1;32)
-   and no header row; submitted text is bold with the default foreground.
-   Session replay prints the same `❯ ` + bold text. Replay strips a trailing
-   context marker (`\n\n[context: ...]`, as written by runtime
-   writeContextMarker) from user text before printing.
-3. Spacing: one blank line between the submitted user message and the first
-   assistant output of the turn; after every turn (user or wake) exactly one
-   blank line before the next prompt. Replay uses the same spacing.
-4. Assistant content: the `──── blaze` label is removed. Every content row
-   starts with a 2-column margin; the first non-empty row of each content
-   block (first text after turn start, or after tool/worker lines) starts
-   with `● ` (yellow 33) instead of the margin. Live and replay identical.
-5. Markdown rows, after the margin: headings bold blue (1;34), H1 no longer
-   uppercased; bullets `- `/`* ` keep the source leading indentation, then
-   `• `; numbered items keep the source leading indentation, then `N. `;
-   inline code cyan (36), not bold, backticks removed as now; links
-   `text (url)` with `(url)` dim; code block rows dim `│ ` then the raw line
-   without inline styling, fence lines still produce a blank row; table rows
-   keep the flattened format; bold and italic unchanged.
-6. Tool lines (main agent): margin + dim `▸ <purpose> …` while open; the
-   result is appended on the same line: success ` ✓` green (32); error ` ✗`
-   red (31), with the detail in red where shown today; timeout and LARGE
-   ` ! <detail>` yellow (33); context, where shown today, as two spaces plus
-   dim `ctx <formatCompactInt>`; success detail (maintenance results) dim. A
-   result without an open line: margin + dim `▸` + the same result part. The
-   timeout detail continuation row is indented 4 columns. The worker tool
-   call line still ends with a newline and no `…`. The console no longer
-   calls tools.ToolEmoji (Telegram still does; leave it).
-7. Worker activity: `started` → margin + yellow `┌ Worker <agent> started`
-   plus `: <text>` when present; `completed` and error status → margin +
-   yellow `└ Worker finished: <text>` (texts as today); child tool rows →
-   margin + dim `│ ` + the step 6 tool-line format; other activity kinds →
-   margin + dim `│ ` + yellow `! <today's text without ⚡>`.
-8. OnSystem: margin + yellow `! <message>` (no `⚡ System: ` prefix).
-9. Spinner: frames `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`; line = margin + frame + space + label +
-   countdown, all dim; erasing uses display width, not bytes.
-10. Status bar (pinned bar, idle lane, plain fallback line): no background.
-    Left: model (green 32) ` · ` reasoning (yellow 33) ` · ` workdir
-    (blue 34), separators dim; the reasoning field and its separator are
-    omitted when no level is set. Right part ends one column before the
-    terminal width: dim `CTX ` + used (bold, default fg) + dim `/` +
-    threshold (bold green 1;32; bold yellow 1;33 above 80% of max) +, when
-    max is known, dim `/` + max (bold red 1;31). At least two spaces between
-    left and right parts. Truncation rules (model front-truncation, workdir
-    tail-truncation, budget order) unchanged; budgets account for the new
-    separators.
-11. Session summary block in replay: header unchanged; each summary row is
-    prefixed with dim `│ ` instead of the margin; no `●` inside the block.
+1. API (exported, used by first-run in 1.2):
+   `type PickItem struct { Label, Detail string }`;
+   `var ErrPickCancelled = errors.New("cancelled")`;
+   `func Pick(out io.Writer, readLine func() (string, error), title string, items []PickItem, current int, width int) (int, error)`
+   returning the zero-based index, or ErrPickCancelled. `current` is the
+   index of the active item, -1 for none. `width` is the block width
+   (callers in the console pass the prose width, min(terminal-1, 100)).
+2. Render: one blank row, then the title in bold blue (1;34); then items.
+   Each item: 1-column marker (`✓` green 32 for current, else space), space,
+   number cyan (36) right-aligned to the widest number, two spaces, label
+   (default fg). Items with any Detail: one item per row, labels padded to the
+   widest label, two spaces, Detail dim. Items without Detail: column-major
+   columns at `width` (reuse the formatColumns layout; refactor it into a
+   width-taking package helper if needed, keeping the Console method behavior).
+   Then a dim hint row: `number + Enter · ESC cancels`, or when current >= 0
+   `number + Enter · Enter keeps ✓ · ESC cancels`. Then the prompt `❯ `
+   (same style as the editor prompt).
+3. Input: on a terminal, raw byte reads as readInteractiveSelection does
+   today (ESC exits immediately, Ctrl+C and Ctrl+D on empty input cancel,
+   backspace edits); otherwise the given readLine. `0` cancels. Empty input
+   selects `current` when current >= 0, else re-prompts. A non-number or
+   out-of-range value prints red (31) `invalid choice: enter 1-<N>, or ESC`
+   and re-prompts (`❯ ` again) without re-rendering the list.
+4. /model (interactiveSelectModel): provider step = Pick with Label provider
+   name, Detail endpoint, current = provider of the active model (or -1);
+   `Fetching models from <name>…` printed dim; model step = Pick with labels
+   only, current as today. Cancel returns nil with no output, as today.
+5. /search: Pick with labels `duckduckgo`/`brave`/`serper`, Detail `no key`
+   for duckduckgo, current = configured backend; title `Search backend`.
+   Cancel returns nil silently.
+6. Remove the old "0. (ESC) Exit" rows, "> " current marker and "> " prompt
+   from these menus; readInteractiveSelection is removed or reduced to what
+   Pick uses; no dead code left (staticcheck clean).
 
 Tests:
-- Update existing tests that assert old literals (labels, emoji, badges,
-  status bar layout) to the new format; never drop a case or weaken an
-  assertion beyond the literal change.
-- Text turn: first row `● ` + text, next rows start with two spaces; after a
-  tool group the next text block starts with `● ` again.
-- Tool success with last prompt tokens 28000 → `▸ <purpose> … ✓  ctx 28k`
-  (ignoring SGR); error → ` ✗`; timeout → ` ! <detail>`.
-- `- a`, `  - b`, `10. c` → `  • a`, `    • b`, `  10. c` (ignoring SGR).
-- Code fence row with `**x**` → `  │ **x**`, no bold applied.
-- Replay of a user message ending with
-  `\n\n[context: ~28k/70k tokens used, ~127 KB free]` → `❯ ` + text without
-  the marker.
-- Status bar at width 100, with and without a reasoning level: no `\x1b[48`,
-  visible width 99 with CTX ending at column 99, ` · ` separators, reasoning
-  field omitted when empty.
-- Palette invariant: the output of a replayed or simulated turn with text,
-  Markdown, tool success/error/timeout, a worker block, a system message,
-  and the status bar contains no `38;5`, `38;2`, background codes (40-49,
-  100-107), foreground 30, 37, or 90-97.
-- Worker block: rows start with `┌ Worker`, `│ ▸`, `└ Worker finished`
-  after the margin.
-- Spinner: a frame wider in bytes than in columns is fully erased with
-  exactly its display width.
+- Render with 3 items with details, current=1, width 80: rows (SGR stripped):
+  blank, `Select provider`, `  1  a      http://a`, `✓ 2  bbb    http://b`,
+  ... aligned details; hint with `Enter keeps ✓`; prompt `❯ `.
+- 30 labels without detail at width 80: column-major, every row ≤ 80 columns.
+- Input sequence `x`, `9`, `2` (readLine seam, non-TTY) with 3 items → error
+  line printed twice, returns index 1.
+- Empty input with current=2 → returns 2; empty input with current=-1 then `1`
+  → re-prompt, returns 0.
+- `0` → ErrPickCancelled.
+- Palette invariant over the rendered picker: no 38;5/38;2, backgrounds,
+  30/37/90-97.
+- Existing /model and /search tests updated to the new format only.
 
-Do NOT: change message wording; change the splash, menus, notify line,
-approval prompts, Telegram, or tools.ToolEmoji; change lineedit cursor math;
-add dependencies; implement word wrapping (subtask 1.2).
+Do NOT: change model switching/persistence, search backend saving, the
+connect package, first-run, lineedit, or the splash.
 
 Verify:
 - `gofmt -l internal/console` (empty)
 - `go vet ./...`
-- `set -o pipefail; go test -race ./... 2>&1 | tail -30`
+- `go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...` (clean)
+- `set -o pipefail; go test -race ./... 2>&1 | tail -20`
 
-Stop if: removing the editor header row requires lineedit.go changes;
-an existing test asserts behavior (not just literals) that conflicts with
-this contract.
+Stop if: raw TTY reading cannot be shared between /model and /search without
+changing lineedit or the turn input watcher.
 
-### 1.2 Word wrap of assistant prose
-Goal: Assistant prose rows wrap at word boundaries to
-min(terminal columns - 1, 100) with hanging indents, live and in replay.
+### 1.2 connect.Prompter.Choose; /connect and first-run use the picker
+Goal: Every menu in the connect flow goes through a new Prompter.Choose
+implemented by the console and first-run with console.Pick, so /connect and
+first-run look and behave like /model.
 
-Files: internal/console/console.go, internal/console/width.go,
-internal/console/*_test.go
+Files: internal/connect/*.go, internal/console/console.go, firstrun.go,
+internal/connect/*_test.go, internal/console/*_test.go, firstrun_test.go
+(if present)
 
 Steps:
-1. Applies to assistant content rows: paragraphs, headings, bullet and
-   numbered items, flattened table rows, in live streaming and replay, and
-   to session summary rows. Not to code block rows, tool and worker lines,
-   user text, system lines, or the status bar.
-2. Width W = min(terminal columns - 1, 100), read when each row is
-   written; rows already written are never re-laid out. A test seam for the
-   column count may follow the existing statusBarHeightFn pattern.
-3. Break only at spaces; the whitespace at a break is dropped; whitespace
-   between words on the same row is kept as in the source. A word wider than
-   the available width is split at the width (rune-safe, display-width
-   aware).
-4. Continuation rows start with the row prefix (two-space margin, or the dim
-   `│ ` summary gutter) plus spaces equal to the visible width of the item
-   marker including source indentation (`• `, `N. `). The `● ` mark appears
-   only on the first row.
-5. SGR sequences are zero-width and never split; no reset is inserted at a
-   break.
-6. Streaming: a partial line flushed before its newline continues wrapping
-   from the current column; the trailing incomplete word (text after the
-   last space) stays buffered until more text, a newline, or the turn-end
-   flush. The remainder of an already started source line is inline text
-   only: it is never parsed as a heading, bullet, numbered item, fence, or
-   table row.
+1. `connect.Prompter` gains `Choose(title string, items []Choice, current int) (int, error)`
+   with `type Choice struct { Label, Detail string }` in package connect;
+   returns the zero-based index or `connect.ErrCancelled`.
+2. connect.choose and selectChatGPTAccount use Choose. Titles without the
+   trailing colon (`Connect a model source`, `Provider`, `Model`,
+   `Local server`, `ChatGPT account`). ChatGPT: accounts then
+   `Register new account`; with exactly one account it is `current` (Enter
+   selects it, as today); with several, current = -1.
+3. `Retrieving models...` becomes `Fetching models…`.
+4. `Tools?` / `Reasoning?`: invalid answers re-ask instead of returning an
+   error; `y`/`n` still required (no default). Other y/n questions unchanged.
+5. Console prompter: Choose maps to console.Pick (prose width, readLine =
+   readInteractiveLine); ErrPickCancelled → connect.ErrCancelled. The /connect
+   handler returns silently (no error output) on connect.ErrCancelled.
+6. First-run prompter: Choose maps to console.Pick with its out writer, a
+   readLine over its bufio reader, and width min(terminal-1, 100) (80 when
+   unknown); cancel → connect.ErrCancelled, which first-run reports as
+   `setup cancelled` and exits like other first-run errors.
+7. Test fakes implementing Prompter get a scripted Choose.
 
 Tests:
-- A 250-character paragraph at 80 columns: every row ≤ 79 visible columns,
-  no word split, continuation rows start with two spaces.
-- A long bullet: continuation rows align under the text after `• `; nested
-  bullet aligns under its own text; `10. ` item continuation indented 4
-  columns past the margin.
-- A word longer than W is split across rows at W.
-- A code block line longer than W is written unwrapped.
-- Terminal width 200 → rows wrap at 100 columns.
-- The same line streamed in chunks split mid-word yields output identical
-  to the unsplit line.
-- Bold spanning a break: SGR not counted in width, row widths ≤ W.
-- After a partial flush, a remainder chunk starting with `- ` is not
-  rendered as a bullet.
-- Replay of a long assistant message wraps the same as live.
-- Summary block row longer than W: every row starts with `│ `.
+- connect: Run with a fake Prompter whose Choose returns given indexes walks
+  the local/custom/catalog paths as before (existing tests adapted).
+- connect: Choose returning ErrCancelled → Run returns ErrCancelled, nothing
+  saved.
+- ChatGPT account: one account → Choose called with current 0; two → -1;
+  last item `Register new account`.
+- Tools? with answers `maybe`, `y` → re-asks once, tools = true.
+- Console: /connect cancelled → no error text in output.
+- First-run: cancel → error `setup cancelled`.
 
-Do NOT: wrap code blocks, tool, worker, system, or user rows; redraw
-written rows; change Markdown recognition other than step 6; change 1.1
-styles; add dependencies.
+Do NOT: change provider/model saving, catalog logic, OAuth flow, y/n defaults
+other than step 4, or console.Pick's look (1.1).
 
 Verify:
-- `gofmt -l internal/console` (empty)
+- `gofmt -l .` (empty)
 - `go vet ./...`
-- `set -o pipefail; go test -race ./... 2>&1 | tail -30`
+- `go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...` (clean)
+- `set -o pipefail; go test -race ./... 2>&1 | tail -20`
 
-Stop if: the line editor or status bar pinning needs changes to keep
-wrapped output correct.
+Stop if: first-run cannot call console.Pick without an import cycle.
 
 ## Current
 Task: 1
 Subtask: 1.2
 Stage: close
 Coder session: none
-Next action: none
+Next action: none (completed); deploy local requested by user
 
 ## Issues
 - none

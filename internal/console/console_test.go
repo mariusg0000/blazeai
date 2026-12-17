@@ -1029,7 +1029,7 @@ func TestInteractiveSelectModelExitAtProvider(t *testing.T) {
 	if c.Agent.ModelID != modelBefore {
 		t.Errorf("ModelID = %q, want unchanged %q", c.Agent.ModelID, modelBefore)
 	}
-	if !strings.Contains(out.String(), "0. (ESC) Exit") {
+	if !strings.Contains(out.String(), "ESC cancels") {
 		t.Errorf("output missing exit line: %q", out.String())
 	}
 }
@@ -1056,7 +1056,7 @@ func TestInteractiveSelectModelExitAtModel(t *testing.T) {
 		_ = reader.Close()
 	})
 	os.Stdin = reader
-	if _, err := writer.WriteString("1\n\x1b\n"); err != nil {
+	if _, err := writer.WriteString("1\n0\n"); err != nil {
 		t.Fatalf("stdin write error: %v", err)
 	}
 	_ = writer.Close()
@@ -1066,24 +1066,8 @@ func TestInteractiveSelectModelExitAtModel(t *testing.T) {
 	if c.Agent.ModelID != modelBefore {
 		t.Errorf("ModelID = %q, want unchanged %q", c.Agent.ModelID, modelBefore)
 	}
-	if !strings.Contains(out.String(), "0. (ESC) Exit") {
+	if !strings.Contains(out.String(), "ESC cancels") {
 		t.Errorf("output missing exit line: %q", out.String())
-	}
-}
-
-// TestFormatModelList verifies the aligned, column-major rendering:
-// numbers run down a column then across, the current model is marked, and
-// columns share the uniform width of the widest entry.
-func TestFormatModelList(t *testing.T) {
-	models := []string{"a", "bb", "ccc", "dddd", "eeeee", "ffffff", "g"}
-	got := (&Console{}).formatModelList(models, 1, 80)
-	want := "  1. a         3. ccc       5. eeeee     7. g\n" +
-		"> 2. bb        4. dddd      6. ffffff\n"
-	if got != want {
-		t.Errorf("formatModelList() = %q, want %q", got, want)
-	}
-	if got := (&Console{}).formatModelList(nil, -1, 80); got != "" {
-		t.Errorf("formatModelList(nil) = %q, want empty", got)
 	}
 }
 
@@ -2034,7 +2018,7 @@ func TestWriteFlowListWrapsBetweenNames(t *testing.T) {
 
 func TestFormatColumnsLongSkillNamesWidth(t *testing.T) {
 	items := []string{"document-crop-deskew-transcribe", "alpha", "beta", "gamma"}
-	got := (&Console{}).formatColumns(items, 2, dividerWidth)
+	got := formatColumns(items, 2, dividerWidth)
 	for _, l := range strings.Split(strings.TrimRight(got, "\n"), "\n") {
 		if utf8.RuneCountInString(l) > dividerWidth {
 			t.Errorf("line too wide: %q", l)

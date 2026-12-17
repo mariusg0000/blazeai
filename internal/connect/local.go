@@ -41,7 +41,7 @@ func runLocal(ctx context.Context, cfg *config.Config, p Prompter) (string, erro
 	for i, preset := range localPresets {
 		labels[i] = preset.label
 	}
-	idx, err := choose(p, "Local server:", labels)
+	idx, err := choose(p, "Local server", labels)
 	if err != nil {
 		return "", err
 	}
@@ -69,7 +69,7 @@ func runLocal(ctx context.Context, cfg *config.Config, p Prompter) (string, erro
 	if len(models) == 0 {
 		return "", fmt.Errorf("no models listed at %s", endpoint)
 	}
-	mi, err := choose(p, "Model:", models)
+	mi, err := choose(p, "Model", models)
 	if err != nil {
 		return "", err
 	}

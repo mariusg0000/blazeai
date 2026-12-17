@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/mariusg0000/blazeai/internal/config"
@@ -80,11 +79,11 @@ func runCatalog(ctx context.Context, cfg *config.Config, p Prompter) (string, er
 	if err != nil {
 		return "", err
 	}
-	labels := make([]string, len(providers))
+	items := make([]Choice, len(providers))
 	for i, cp := range providers {
-		labels[i] = fmt.Sprintf("%s (%s)", cp.Name, cp.Endpoint)
+		items[i] = Choice{Label: cp.Name, Detail: cp.Endpoint}
 	}
-	idx, err := choose(p, "Provider:", labels)
+	idx, err := p.Choose("Provider", items, -1)
 	if err != nil {
 		return "", err
 	}
@@ -113,7 +112,7 @@ func runCatalog(ctx context.Context, cfg *config.Config, p Prompter) (string, er
 	if err != nil {
 		return "", err
 	}
-	mi, err := choose(p, "Model:", models)
+	mi, err := choose(p, "Model", models)
 	if err != nil {
 		return "", err
 	}
@@ -159,7 +158,7 @@ func runCustom(cfg *config.Config, p Prompter) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	mi, err := choose(p, "Model:", models)
+	mi, err := choose(p, "Model", models)
 	if err != nil {
 		return "", err
 	}
@@ -228,33 +227,23 @@ func selectChatGPTAccount(cfg *config.Config, p Prompter) (string, error) {
 	if len(accounts) == 0 {
 		return provider.ChatGPTOAuthProviderName, nil
 	}
-	var b strings.Builder
-	b.WriteString("Select ChatGPT OAuth account:")
-	for i, account := range accounts {
-		fmt.Fprintf(&b, "\n  %d) %s", i+1, account.Name)
-		if len(accounts) == 1 {
-			b.WriteString(" (default)")
-		}
+	items := make([]Choice, 0, len(accounts)+1)
+	for _, account := range accounts {
+		items = append(items, Choice{Label: account.Name})
 	}
-	registerChoice := len(accounts) + 1
-	fmt.Fprintf(&b, "\n  %d) Register new account", registerChoice)
-	p.Print(b.String())
-	line, err := p.ReadLine("Choice: ")
+	items = append(items, Choice{Label: "Register new account"})
+	current := -1
+	if len(accounts) == 1 {
+		current = 0
+	}
+	idx, err := p.Choose("ChatGPT account", items, current)
 	if err != nil {
 		return "", err
 	}
-	line = strings.TrimSpace(line)
-	num := 1
-	if line != "" || len(accounts) > 1 {
-		num, err = strconv.Atoi(line)
-		if err != nil || num < 1 || num > registerChoice {
-			return "", fmt.Errorf("invalid choice %q", line)
-		}
-	}
-	if num == registerChoice {
+	if idx == len(accounts) {
 		return registerChatGPTAccount(cfg, p)
 	}
-	return accounts[num-1].Name, nil
+	return accounts[idx].Name, nil
 }
 
 // registerChatGPTAccount reads and validates a new, unique ChatGPT account name.
@@ -291,7 +280,7 @@ func readAPIKey(p Prompter, name string) (string, error) {
 
 // listModelsWithKey lists the endpoint's models, sorted; none is an error.
 func listModelsWithKey(p Prompter, endpoint, key string) ([]string, error) {
-	p.Print("Retrieving models...")
+	p.Print("Fetching models…")
 	models, err := provider.NewClientRaw(endpoint, key).ListModels()
 	if err != nil {
 		return nil, fmt.Errorf("cannot retrieve models: %w", err)

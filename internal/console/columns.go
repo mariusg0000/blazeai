@@ -9,16 +9,13 @@ import "strings"
 //
 // WHAT:  Returns items in rows of at most four columns, separated by two spaces, each row prefixed by offset spaces.
 // HOW:   Column width is the maximum visible width over all items; column count is derived from the available width and capped at four. Padding uses visible width so ANSI-colored and wide-rune items align.
-// PARAMS: items — entries without newlines; offset — leading spaces per row; width — total block width in columns including offset; <= 0 means current terminal width.
-func (c *Console) formatColumns(items []string, offset, width int) string {
+// PARAMS: items — entries without newlines; offset — leading spaces per row; width — total block width in columns including offset.
+func formatColumns(items []string, offset, width int) string {
 	if len(items) == 0 {
 		return ""
 	}
 	if offset < 0 {
 		offset = 0
-	}
-	if width <= 0 {
-		width = c.terminalWidth()
 	}
 	available := width - offset
 	if available < 1 {

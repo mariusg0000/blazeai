@@ -61,7 +61,7 @@ func TestFormatColumns(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := (&Console{}).formatColumns(tc.items, tc.offset, tc.width); got != tc.want {
+			if got := formatColumns(tc.items, tc.offset, tc.width); got != tc.want {
 				t.Errorf("formatColumns(%q, %d, %d) = %q, want %q", tc.items, tc.offset, tc.width, got, tc.want)
 			}
 		})

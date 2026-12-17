@@ -1,0 +1,120 @@
+package console
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// lineSource returns a readLine seam that yields the given lines, then io.EOF.
+func lineSource(lines ...string) func() (string, error) {
+	return func() (string, error) {
+		if len(lines) == 0 {
+			return "", io.EOF
+		}
+		l := lines[0]
+		lines = lines[1:]
+		return l, nil
+	}
+}
+
+func TestPickRenderWithDetails(t *testing.T) {
+	var out bytes.Buffer
+	items := []PickItem{{Label: "a", Detail: "http://a"}, {Label: "bbb", Detail: "http://b"}, {Label: "ccccc", Detail: "http://c"}}
+	idx, err := Pick(&out, lineSource(""), "Select provider", items, 1, 80)
+	if err != nil || idx != 1 {
+		t.Fatalf("Pick() = %d, %v; want 1, nil", idx, err)
+	}
+	want := "\n" +
+		"Select provider\n" +
+		"  1  a      http://a\n" +
+		"✓ 2  bbb    http://b\n" +
+		"  3  ccccc  http://c\n" +
+		"number + Enter · Enter keeps ✓ · ESC cancels\n" +
+		"❯ "
+	if got := stripANSICodes(out.String()); got != want {
+		t.Errorf("render = %q, want %q", got, want)
+	}
+}
+
+func TestPickColumnsWithoutDetailFitWidth(t *testing.T) {
+	var out bytes.Buffer
+	items := make([]PickItem, 30)
+	for i := range items {
+		items[i] = PickItem{Label: "model-" + strconv.Itoa(i)}
+	}
+	if _, err := Pick(&out, lineSource("1"), "Select model", items, -1, 80); err != nil {
+		t.Fatalf("Pick() error: %v", err)
+	}
+	rows := strings.Split(stripANSICodes(out.String()), "\n")
+	// Rows: blank, title, column rows, hint, prompt line.
+	for _, l := range rows[2:] {
+		if utf8.RuneCountInString(l) > 80 {
+			t.Errorf("row wider than 80: %q", l)
+		}
+	}
+	if !strings.Contains(stripANSICodes(out.String()), "  1  model-0") {
+		t.Errorf("missing first item in column-major layout: %q", out.String())
+	}
+}
+
+func TestPickInvalidInputRetries(t *testing.T) {
+	var out bytes.Buffer
+	items := []PickItem{{Label: "a"}, {Label: "b"}, {Label: "c"}}
+	idx, err := Pick(&out, lineSource("x", "9", "2"), "Pick", items, -1, 80)
+	if err != nil || idx != 1 {
+		t.Fatalf("Pick() = %d, %v; want 1, nil", idx, err)
+	}
+	if n := strings.Count(out.String(), "invalid choice: enter 1-3, or ESC"); n != 2 {
+		t.Errorf("error line count = %d, want 2; output=%q", n, out.String())
+	}
+}
+
+func TestPickEmptyInput(t *testing.T) {
+	items := []PickItem{{Label: "a"}, {Label: "b"}, {Label: "c"}}
+	if idx, err := Pick(&bytes.Buffer{}, lineSource(""), "Pick", items, 2, 80); err != nil || idx != 2 {
+		t.Errorf("empty with current=2 = %d, %v; want 2, nil", idx, err)
+	}
+	if idx, err := Pick(&bytes.Buffer{}, lineSource("", "1"), "Pick", items, -1, 80); err != nil || idx != 0 {
+		t.Errorf("empty with current=-1 then 1 = %d, %v; want 0, nil", idx, err)
+	}
+}
+
+func TestPickZeroCancels(t *testing.T) {
+	items := []PickItem{{Label: "a"}}
+	if _, err := Pick(&bytes.Buffer{}, lineSource("0"), "Pick", items, -1, 80); !errors.Is(err, ErrPickCancelled) {
+		t.Errorf("err = %v, want ErrPickCancelled", err)
+	}
+}
+
+func TestPickReadFailureCancels(t *testing.T) {
+	items := []PickItem{{Label: "a"}}
+	failing := func() (string, error) { return "", errors.New("broken") }
+	if _, err := Pick(&bytes.Buffer{}, failing, "Pick", items, -1, 80); !errors.Is(err, ErrPickCancelled) {
+		t.Errorf("err = %v, want ErrPickCancelled", err)
+	}
+}
+
+// TestPickPaletteInvariant verifies the picker uses only the console palette:
+// no 256/true colors, no backgrounds, and no 30/37/90-97 foregrounds.
+func TestPickPaletteInvariant(t *testing.T) {
+	var out bytes.Buffer
+	items := []PickItem{{Label: "a", Detail: "x"}, {Label: "b"}}
+	if _, err := Pick(&out, lineSource("1"), "Title", items, 0, 80); err != nil {
+		t.Fatalf("Pick() error: %v", err)
+	}
+	seq := regexp.MustCompile(`\x1b\[([0-9;]*)m`)
+	for _, m := range seq.FindAllStringSubmatch(out.String(), -1) {
+		for _, p := range strings.Split(m[1], ";") {
+			n, _ := strconv.Atoi(p)
+			if p == "38" || p == "48" || n == 30 || n == 37 || (n >= 90 && n <= 97) || (n >= 40 && n <= 47) || (n >= 100 && n <= 107) {
+				t.Errorf("forbidden SGR %q in %q", m[0], out.String())
+			}
+		}
+	}
+}

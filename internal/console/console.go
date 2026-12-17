@@ -2395,6 +2395,9 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 			return true, false, fmt.Errorf("usage: /connect")
 		}
 		if err := c.connectModel(); err != nil {
+			if errors.Is(err, connect.ErrCancelled) {
+				return true, false, nil
+			}
 			return true, false, err
 		}
 		return true, false, nil
@@ -2483,6 +2486,21 @@ func (p consolePrompter) ReadSecret(prompt string) (string, error) {
 	return p.c.Reader.ReadHiddenInput(context.Background(), prompt)
 }
 
+// Choose shows a numbered picker, the same menu as /model.
+//
+// WHAT:  Maps ErrPickCancelled to connect.ErrCancelled.
+func (p consolePrompter) Choose(title string, items []connect.Choice, current int) (int, error) {
+	pickItems := make([]PickItem, len(items))
+	for i, it := range items {
+		pickItems[i] = PickItem{Label: it.Label, Detail: it.Detail}
+	}
+	idx, err := Pick(p.c.Out, p.c.readInteractiveLine, title, pickItems, current, p.c.proseWidth())
+	if errors.Is(err, ErrPickCancelled) {
+		return 0, connect.ErrCancelled
+	}
+	return idx, err
+}
+
 // connectModel runs the connect flow and offers to switch to the new model.
 //
 // WHAT:  Connects a model source on the live config, then optionally activates it.
@@ -2512,8 +2530,8 @@ func (c *Console) connectModel() error {
 //
 // WHAT:  Prompts user to select a provider, fetches its models, then selects one.
 // WHY:   /model without args on TTY should let the user pick from live provider data.
-// HOW:   Two-step numbered selection: providers → models from endpoint, then SetModel and persist the new default model.
-// RETURNS: error if cancelled, any step fails, or persisting the new default model fails.
+// HOW:   Two Pick steps: providers → models from endpoint, then SetModel and persist the new default model.
+// RETURNS: error if any step fails or persisting the new default model fails; nil when the user cancels.
 func (c *Console) interactiveSelectModel() error {
 	providers := c.Agent.Config.Providers
 	if len(providers) == 0 {
@@ -2521,25 +2539,25 @@ func (c *Console) interactiveSelectModel() error {
 	}
 	// Step 1: select provider. Always listed, even with a single provider,
 	// so the flow is provider first, then its models.
-	fmt.Fprintln(c.Out)
-	fmt.Fprintln(c.Out, c.bold("Select provider:"))
-	fmt.Fprintf(c.Out, "  %2d. (ESC) Exit\n", 0)
+	providerItems := make([]PickItem, len(providers))
+	currentProvider := -1
 	for i, p := range providers {
-		marker := "  "
-		fmt.Fprintf(c.Out, "%s%2d. %s (%s)\n", marker, i+1, p.Name, p.Endpoint)
+		providerItems[i] = PickItem{Label: p.Name, Detail: p.Endpoint}
+		if currentProvider < 0 && strings.HasPrefix(c.Agent.ModelID, p.ModelPrefix()+"/") {
+			currentProvider = i
+		}
 	}
-	fmt.Fprint(c.Out, "> ")
-	num, exit, err := c.readInteractiveSelection(len(providers))
+	idx, err := Pick(c.Out, c.readInteractiveLine, "Select provider", providerItems, currentProvider, c.proseWidth())
+	if errors.Is(err, ErrPickCancelled) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if exit {
-		return nil
-	}
-	selectedProvider := providers[num-1]
+	selectedProvider := providers[idx]
 	// Step 2: fetch models from the provider endpoint.
 	fmt.Fprintln(c.Out)
-	fmt.Fprintf(c.Out, "Fetching models from %s...\n", selectedProvider.Name)
+	fmt.Fprintln(c.Out, c.color(colorDim, "Fetching models from "+selectedProvider.Name+"…"))
 	models, err := c.Agent.ListProviderModels(selectedProvider.Name)
 	if err != nil {
 		return fmt.Errorf("cannot list models: %w", err)
@@ -2548,117 +2566,27 @@ func (c *Console) interactiveSelectModel() error {
 		return fmt.Errorf("provider %s returned no models", selectedProvider.Name)
 	}
 	// Step 3: select model.
-	fmt.Fprintln(c.Out, c.bold("Select model:"))
+	modelItems := make([]PickItem, len(models))
 	current := -1
 	for i, m := range models {
+		modelItems[i] = PickItem{Label: m}
 		if selectedProvider.ModelPrefix()+"/"+m == c.Agent.ModelID {
 			current = i
 		}
 	}
-	fmt.Fprintf(c.Out, "  %*d. (ESC) Exit\n", paddingWidth(len(models)), 0)
-	fmt.Fprint(c.Out, c.formatModelList(models, current, 0))
-	fmt.Fprint(c.Out, "> ")
-	num, exit, err = c.readInteractiveSelection(len(models))
+	idx, err = Pick(c.Out, c.readInteractiveLine, "Select model", modelItems, current, c.proseWidth())
+	if errors.Is(err, ErrPickCancelled) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if exit {
-		return nil
-	}
-	modelID := selectedProvider.ModelPrefix() + "/" + models[num-1]
+	modelID := selectedProvider.ModelPrefix() + "/" + models[idx]
 	// Step 4: set the model and persist it as the startup default; the next prompt lane shows the updated bar.
 	if err := c.Agent.SetModel(modelID); err != nil {
 		return err
 	}
 	return c.persistActiveModel()
-}
-
-// formatModelList renders the numbered model choices in aligned columns.
-//
-// WHAT:  Column-major layout (numbers run down a column, then across), so a
-// long provider list stays short; columns use the uniform width of the widest entry.
-// PARAMS: models — model IDs in selection order; current — index of the active
-// model (marked "> "), or -1 for none; width — total block width in columns; <= 0 means current terminal width.
-// RETURNS: string — one entry row per line, each ending with a newline.
-func (c *Console) formatModelList(models []string, current, width int) string {
-	padding := paddingWidth(len(models))
-	entries := make([]string, len(models))
-	for i, m := range models {
-		marker := "  "
-		if i == current {
-			marker = "> "
-		}
-		entries[i] = fmt.Sprintf("%s%*d. %s", marker, padding, i+1, m)
-	}
-	return c.formatColumns(entries, 0, width)
-}
-
-// readInteractiveSelection reads a model-selection number in [1, max], or an exit request.
-//
-// WHAT:  Reads one line; "0" or a bare ESC exits the selection flow, any other valid choice is in [1, max].
-// HOW:   On a terminal it reads raw byte-by-byte so ESC exits immediately without Enter (canonical input would hold a lone ESC until Enter); off-terminal it reads a cooked line. Empty and out-of-range input are errors; there is no default selection.
-// PARAMS: max — largest valid selection.
-// RETURNS: num — chosen number; exit — true when the user asked to exit; error if input is invalid/out of range or the read fails.
-func (c *Console) readInteractiveSelection(max int) (num int, exit bool, err error) {
-	var line string
-	raw := false
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		fd := int(os.Stdin.Fd())
-		if state, rawErr := term.MakeRaw(fd); rawErr == nil {
-			defer term.Restore(fd, state)
-			raw = true
-			var buf []byte
-			one := make([]byte, 1)
-			submitted := false
-			for !submitted {
-				n, readErr := os.Stdin.Read(one)
-				if readErr != nil || n == 0 {
-					return 0, false, fmt.Errorf("cancelled")
-				}
-				switch b := one[0]; {
-				case b == 0x1b:
-					fmt.Fprint(c.Out, "\r\n")
-					return 0, true, nil
-				case b == '\r' || b == '\n':
-					fmt.Fprint(c.Out, "\r\n")
-					line = strings.TrimSpace(string(buf))
-					submitted = true
-				case b == 0x03:
-					fmt.Fprint(c.Out, "\r\n")
-					return 0, false, fmt.Errorf("cancelled")
-				case b == 0x04:
-					if len(buf) == 0 {
-						fmt.Fprint(c.Out, "\r\n")
-						return 0, false, fmt.Errorf("cancelled")
-					}
-				case b == 0x7f || b == 0x08:
-					if len(buf) > 0 {
-						buf = buf[:len(buf)-1]
-						fmt.Fprint(c.Out, "\b \b")
-					}
-				case b >= 0x20:
-					buf = append(buf, b)
-					_, _ = c.Out.Write(one)
-				default:
-					// Other control bytes are ignored.
-				}
-			}
-		}
-	}
-	if !raw {
-		line, err = c.readInteractiveLine()
-		if err != nil {
-			return 0, false, fmt.Errorf("cancelled")
-		}
-	}
-	if line == "0" || line == "\x1b" {
-		return 0, true, nil
-	}
-	num, convErr := strconv.Atoi(line)
-	if convErr != nil || num < 1 || num > max {
-		return 0, false, fmt.Errorf("invalid selection: enter 0-%d or ESC", max)
-	}
-	return num, false, nil
 }
 
 // readInteractiveLine reads a single trimmed line from stdin in cooked mode.
@@ -2707,24 +2635,28 @@ var (
 // HOW:   The config is changed on a copy and assigned back after Save succeeds, so a failure leaves it unchanged.
 func (c *Console) selectSearchBackend() error {
 	cfg := c.Agent.Config
-	backends := []struct{ name, label, title string }{
-		{"duckduckgo", "duckduckgo (no key)", "DuckDuckGo"},
-		{"brave", "brave", "Brave"},
-		{"serper", "serper", "Serper"},
+	backends := []struct{ name, title string }{
+		{"duckduckgo", "DuckDuckGo"},
+		{"brave", "Brave"},
+		{"serper", "Serper"},
 	}
-	fmt.Fprintf(c.Out, "Search backend (current: %s):\n", cfg.Search.Backend)
+	items := make([]PickItem, len(backends))
+	current := -1
 	for i, b := range backends {
-		fmt.Fprintf(c.Out, "  %d. %s\n", i+1, b.label)
+		items[i] = PickItem{Label: b.name}
+		if b.name == cfg.Search.Backend {
+			current = i
+		}
 	}
-	fmt.Fprint(c.Out, "> ")
-	num, exit, err := c.readInteractiveSelection(len(backends))
+	items[0].Detail = "no key"
+	idx, err := Pick(c.Out, c.readInteractiveLine, "Search backend", items, current, c.proseWidth())
+	if errors.Is(err, ErrPickCancelled) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if exit {
-		return nil
-	}
-	chosen := backends[num-1]
+	chosen := backends[idx]
 	next := cfg.Search
 	key := ""
 	switch chosen.name {
