@@ -1,16 +1,16 @@
 # BlazeAI
 
 ```text
-┌─────────────────────────────────────────────────────────────────────────┐
-│                BlazeAI — Blazing-fast AI terminal agent                 │
-│             Built for small contexts and minimal token use              │
-└─────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────┐
+│    BlazeAI — Blazing-fast AI terminal agent    │
+│ Built for small contexts and minimal token use │
+└────────────────────────────────────────────────┘
 ```
 
 **A personal AI agent engineered around one idea: every token must earn its
 place.** One static Go binary, a system prompt you can read in one screen, a
 handful of sharp tools, and a context-management design that lets a local model
-with a 15–40k window do work other agents need 200k for.
+with a 10–40k window do work other agents need 200k for.
 
 In a real test, BlazeAI produced a **decent code audit of a large project while
 running with a context threshold of only 15k tokens**. Not by truncating, but by
@@ -35,9 +35,11 @@ served by llama.cpp, Ollama, LM Studio, or vLLM on your own hardware**.
 | Concern | BlazeAI's approach |
 |---|---|
 | Fixed prompt cost | ~2.5k tokens for system prompt, all tool descriptions, and builtin skill names together; skills listed by name only |
-| Context size | Built for 15–40k windows; the threshold is a live setting (`/ctx`, Ctrl+Up/Down) |
+| Context size | Built for 10–400k windows; the threshold is a live setting (`/ctx`, Ctrl+Up/Down) |
 | Long tasks | Compaction writes a plan checklist; the agent auto-tasks itself through it |
 | Noisy work | Isolated worker sub-agents; only a one-line outcome and a file path return |
+| Long-running work | Shell commands and workers run as background jobs; results wake the agent, no polling turns |
+| Time limits | Workers and daemons see their remaining time in the context marker and report before the deadline |
 | Large outputs | Measured against free context; spilled to files instead of flooding the window |
 | Prompt cache | Prefix-stable by construction: history is never rewritten, compaction reuses the cache |
 | Integrations (MCP) | Turned into on-demand skills: zero tokens until used |
@@ -102,6 +104,13 @@ marker is persisted into the message, keeping the request prefix stable for the
 cache. The prompts teach the model to check output sizes against it *before*
 reading.
 
+Agents that run against a clock see that too. Workers and daemon runs get the
+time left in the same marker, `[context: ~11k/15k tokens used, ~12 KB free, 7m
+left]`, so they plan around time just as they plan around context: a worker
+running short hands back what it finished and what remains instead of being
+cut off mid-work and losing its report, and a daemon gives its own workers and
+commands timeouts it can actually honor.
+
 ### Output bounds instead of context floods
 
 - A tool result passes whole when it is small (≤ 4000 bytes) or fits in 90 % of
@@ -133,14 +142,41 @@ coordination; reading and analysing code goes to workers.
 - **Worker notes.** For long analyses a child saves final-answer findings with
   `append_note` into an append-only `notes.md`; after its own compaction it gets
   a runtime-built index with line ranges and re-reads only the notes it needs.
-- **Bounded.** A turn budget per run (default 60) with countdown warnings and a
-  hard stop; a timeout per run (5–120 minutes).
+- **Bounded, and aware of it.** A turn budget per run (default 60) with
+  countdown warnings and a hard stop; a timeout per run (5–120 minutes), with
+  the time left shown to the worker itself, so it reports progress before the
+  deadline rather than vanishing at it.
 - **Cheap specialization.** `roles.worker` can point to a cheaper or faster
   model; otherwise the child inherits the current one.
 
 This is how a 15k-context session audits a large codebase: the plan lives in the
 summary, each worker reads one unit fully and leaves a report on disk, and the
 main agent only ever holds outcomes and paths.
+
+### Background jobs: the agent keeps working while things run
+
+`shell` and `worker` take `background: true`. The call returns `job #<n>
+started` at once, and the agent carries on: it talks with you, launches
+other work, or starts several workers in parallel (up to 4 jobs).
+
+- **Push, not poll.** A finished job's result arrives as a notification that
+  **wakes the agent on its own**. No status-check turns, so waiting costs zero
+  tokens.
+- **Same guarantees as foreground calls.** The same timeouts, output bounds,
+  spill files, sudo approval, and secret redaction apply. A background result is
+  bounded exactly like a direct one.
+- **Untouched by aborts.** `Esc` stops the current turn, never your jobs.
+- **Under control.** The `jobs` tool lists running jobs with their elapsed time
+  and kills them by number; `/kill` does the same from the console.
+- **Visible at a glance.** In the console each job gets a live lane under the
+  status bar: `#2 worker 2m14s · reading internal/runtime`. Scrollback stays
+  clean.
+- **Polite with your typing.** A job that finishes while you are writing waits
+  until you stop typing for 10 seconds. Your draft is then set aside and comes
+  back intact, cursor included, after the agent answers.
+- **Everywhere it makes sense.** Telegram delivers results and wakes the agent
+  too. Worker children and daemon runs refuse background launches explicitly,
+  so nothing outlives its parent unnoticed.
 
 ### Token-frugal by construction
 
@@ -177,6 +213,10 @@ main agent only ever holds outcomes and paths.
   `max_model_len`, or entered for others). A server context smaller than the
   compaction threshold is rejected up front — silent truncation is exactly the
   failure BlazeAI refuses to have.
+- **Live context in the status bar.** The CTX field shows used / threshold /
+  the context the server is serving *right now* (llama.cpp, vLLM, Ollama,
+  LM Studio), probed before each prompt. It follows server restarts, and the
+  threshold turns yellow as it nears the server's limit.
 - **One real streaming request** (with a trivial tool when tools are declared)
   verifies the model before anything is saved.
 - Slow hardware is respected: local adapters get a 600 s idle budget, because
@@ -191,17 +231,18 @@ capable agent rather than a chatbot.
 
 ## Tools
 
-Nine tools for the main agent, each with one job. Descriptions live in plain
+Ten tools for the main agent, each with one job. Descriptions live in plain
 files (`prompts/tools/*.md`), so what the model reads is exactly what you can
 read.
 
 | Tool | What it does, and why it is efficient |
 |------|---------------------------------------|
-| `shell` | Runs a command via Bash in its own process group. Output is `exit_code` plus `stdout`/`stderr` only when non-empty. Abort or timeout kills the whole group. Sudo is approved per command by the user; the password rides only that call's context, never the session or prompt. |
+| `shell` | Runs a command via Bash in its own process group. Output is `exit_code` plus `stdout`/`stderr` only when non-empty. Abort or timeout kills the whole group. Sudo is approved per command by the user; the password rides only that call's context, never the session or prompt. Can run as a background job. |
 | `read_file` | Whole file or a line range (`offset`/`limit`), so large files are read in slices. Images come back as images the model can see, resized. Refuses reads that would not fit and says how to proceed. |
 | `write_file` | Creates or overwrites a file, creating parent directories. |
 | `replace_block` | Several exact-text edits in one call, all validated against one snapshot. Missing, ambiguous (`K matches (lines …)`), or overlapping blocks write **nothing** and return precise diagnostics. No partial edits, no corrupted files, no full-file rewrites to change three lines. |
-| `worker` | Delegates one bounded step to an isolated child agent; returns outcome + report path. Resumable by `session_id`. |
+| `worker` | Delegates one bounded step to an isolated child agent; returns outcome + report path. Resumable by `session_id`. Can run as a background job, several in parallel. |
+| `jobs` | Lists background jobs with elapsed time, or kills them by number. One tiny tool instead of polling. |
 | `compact` | Lets the model compact at a natural break, e.g. right after planning or before reading a large file. |
 | `load_skill` | Loads a skill's text on demand. |
 | `fetch` | One URL as compact text (HTML stripped to content and links), 5 MiB cap. |
@@ -249,14 +290,17 @@ touching the provider or the session history.
 - **Console** — a self-owned raw-mode line editor (no dependencies, no input
   lag), streaming Markdown, a pinned status bar (model, reasoning level, work
   dir, context and cache), `Esc` to abort, recent sessions resumable from the
-  splash with one keystroke, sessions auto-named without an LLM call.
+  splash with one keystroke, sessions auto-named without an LLM call, and live
+  lanes for background jobs below the status bar.
 - **Telegram** — an opt-in bridge to one allowed chat: streaming edits, photo
-  intake, the same agent and tools from your phone.
+  intake, the same agent and tools from your phone, background jobs included.
 - **Daemons** — scheduled unattended runs from plain Markdown files: frontmatter
   (`model`, cron `schedule`, `timeout`, `dir`, `max_context_tokens`) plus the
   task text. No cron daemon, no database: a minute-tick scheduler with
   hot-reload, overlap skip, and process-group timeout kills. Each run is a full
-  agent with all tools and skills, and its own compaction.
+  agent with all tools and skills, and its own compaction. A run knows its
+  own deadline and stops 30 seconds before its `timeout`, so it always writes
+  a complete log instead of being killed mid-sentence.
 
 ---
 
@@ -328,6 +372,7 @@ blazeai --version
 | `/ctx [n\|nk]` | Show or set the context threshold |
 | `/cd <path>` | Change the working directory |
 | `/new` | Start a clean session |
+| `/kill [n]` | Kill background job `n`, or all of them after confirmation |
 | `/exit` | Close the session cleanly |
 
 | Shortcut | Action |
