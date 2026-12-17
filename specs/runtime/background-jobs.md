@@ -35,15 +35,14 @@ Rationale: push delivery with wake avoids polling turns, which would cost tokens
 Main-agent tool `kill` with required `job` (integer): kills a running job (shell process group or worker child) and waits for it; returns `job #<n> killed`, no notification follows. A job that is not running returns `error: job #<n> is not running; running: #<a> <kind> <purpose>; …` or `running: none`. Registered by `NewAgent` except for transport `daemon`; worker children never get it.
 Sources: `internal/tools/kill_tool.go`, `internal/runtime/runtime.go` (`NewAgent`), `prompts/tools/kill.md`
 
-### [ ] Console job lanes and wake
-Description:
-- Background jobs print nothing in scrollback; each job has one lane row above the status bar, at idle and during turns: `#<n> <kind> <elapsed> · <text>`, cut to the terminal width. Shell text: its purpose. Worker text: the child's latest streamed text or latest tool purpose, whichever came last (initially its purpose). A finished, undelivered job shows `#<n> <kind> done · <purpose>`.
-- At most 4 lane rows plus the status bar; more jobs show 3 rows and `+<k> more`. Rows shrink further when the terminal is too short; the status bar rules stay. Lanes refresh every second while any job is listed.
-- Wake at idle: with an empty prompt buffer the editor ends the read and the wake turn runs; with a non-empty buffer the wake waits until the buffer is empty again or the line is submitted (the submitted turn carries the notifications). A wake pending when a turn ends runs right after it.
-- `/kill <n>` kills one job (user kill); `/kill` kills all after the confirmation `Kill <k> background jobs? [y/N]`; no jobs: `No background jobs.`
-- `/exit`, Ctrl+D, and `/new` with running jobs ask `Kill <k> background jobs and <exit|start a new session>? [y/N]`; declining keeps everything unchanged.
-- Session replay renders notification messages as system notices, not as user text.
-Acceptance: lanes appear and update while jobs run and disappear on delivery; a wake at idle with an empty buffer starts a turn, with a draft it does not lose the draft.
+### [X] Console job lanes and wake
+- Background jobs print nothing in scrollback; each job has one lane row above the status bar, at idle and during turns: `#<n> <kind> <elapsed> · <activity>` (elapsed `14s`, `2m14s`, `1h02m`), cut to terminal width − 1. A finished, undelivered job shows `#<n> <kind> done · <purpose>`.
+- At most 4 rows, further limited to height − 3; more jobs show the first rows and `+<k> more`. During a turn the pinned scroll region excludes lanes plus the bar and re-pins when the row count changes. A 1 s ticker repaints while jobs are listed and once more when the last leaves. Without jobs the output is unchanged.
+- Wake: a finished job signals the line editor; with an empty buffer the read ends and a wake turn runs (same pin, ESC/Ctrl+C abort, finish as a normal turn); with a draft the wake waits until the buffer is empty, and submitting the line clears it. A wake pending when a turn ends runs before the next read. The editor reads through a non-blocking poll so a wake never drops a key or leaves a pending read.
+- `/kill <n>` kills one job (user kill, `Killed job #<n>.`); `/kill` kills all running jobs after `Kill <k> background jobs? [y/N]`; no jobs: `No background jobs.`
+- `/exit`, Ctrl+D, and `/new` with running jobs ask `Kill <k> background jobs and <exit|start a new session>? [y/N]`; declining keeps everything. `Run` stops all jobs on return.
+- Session replay renders notification messages as system notices, not user text.
+Sources: `internal/console/jobs.go`, `internal/console/console.go` (`runTTY`, `runAgentRun`, `handleCommand`, `replaySession`), `internal/console/lineedit.go` (`Wake`, `ErrWake`, `RefreshLane`), `internal/console/lineedit_unix.go` (`readByte`, `waitInput`)
 
 ### [ ] Telegram delivery
 Description: no lanes, `/kill`, or job listing. Delivery notices arrive through `OnSystem`. Wake turns start from the polling loop after each poll (latency up to the 30 s poll timeout) when no turn runs. `/new`, `/exit`, and bridge shutdown kill all jobs without confirmation; the `/new` and `/exit` replies add `Killed <k> background jobs.` when k > 0.

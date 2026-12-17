@@ -45,7 +45,7 @@ tests pass with `-race` for runtime, console, telegram.
 - [X] 1. Runtime background jobs — shell and worker jobs, delivery, wake API, kill tool
   - [X] 1.1 Job registry, background shell, delivery, wake API, kill tool, prompts
   - [X] 1.2 Background worker (depends on 1.1)
-- [ ] 2. Console background jobs (depends on 1)
+- [X] 2. Console background jobs (depends on 1) — lanes, wake turns, /kill, confirmations, replay
   - [X] 2.1 Job lanes in the status bar
   - [X] 2.2 Wake, /kill, confirmations, replay (depends on 2.1)
 - [ ] 3. Telegram background jobs (depends on 1)
@@ -189,11 +189,11 @@ Verify: `cd /mnt/DATA/Work/AI/PROJECTS/BlazeAI && set -o pipefail && go build ./
 Stop if: starting a wake turn requires touching the agent outside the loop goroutine's ownership rules.
 
 ## Current
-Task: 2
-Subtask: 2.2
-Stage: specify
+Task: 3
+Subtask: 3.1
+Stage: implement
 Coder session: none
-Next action: rewrite console section of specs/runtime/background-jobs.md to [X], close task 2.
+Next action: launch coder with contract 3.1 unchanged.
 
 ## Issues
 - none
