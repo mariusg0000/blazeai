@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -93,11 +94,12 @@ func (e *LineEditor) readByte(ctx context.Context) (byte, bool, error) {
 // inputPollMillis bounds how long waitInput sleeps before rechecking its wake channel.
 const inputPollMillis = 10
 
-// waitInput blocks until input is readable or wake is signaled, without consuming input.
+// waitInput blocks until input is readable, wake is signaled, or deadline passes, without consuming input.
 //
-// WHAT:  Returns true when wake fired first, false when a key byte can be read.
+// WHAT:  Returns true when wake fired or deadline passed, false when a key byte can be read.
 // HOW:   Only polls the fd; the byte is read later by readByte, so a wake never drops input.
-func (e *LineEditor) waitInput(ctx context.Context, wake <-chan struct{}) (bool, error) {
+// A zero deadline waits without a time limit. The deadline is checked once per poll interval.
+func (e *LineEditor) waitInput(ctx context.Context, wake <-chan struct{}, deadline time.Time) (bool, error) {
 	fd := int(e.in.Fd())
 	for {
 		select {
@@ -106,6 +108,9 @@ func (e *LineEditor) waitInput(ctx context.Context, wake <-chan struct{}) (bool,
 		case <-wake:
 			return true, nil
 		default:
+		}
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			return true, nil
 		}
 		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 		n, err := unix.Poll(fds, inputPollMillis)

@@ -12,7 +12,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -427,21 +429,157 @@ func TestWakeEmptyBufferFiresOnce(t *testing.T) {
 	}
 }
 
-// TestWakeWithDraftWaitsUntilEmpty verifies a wake with a draft is kept and fires once the draft is deleted.
-func TestWakeWithDraftWaitsUntilEmpty(t *testing.T) {
+// TestWakeWithDraftWaitsForIdle verifies a wake with a draft waits for the idle delay
+// and leaves the draft untouched until then.
+func TestWakeWithDraftWaitsForIdle(t *testing.T) {
 	e, w := wakePipeEditor(t, "")
 	defer w.Close()
 	e.buf = []rune("draft")
+	e.idleDelay = time.Hour
+	e.lastKey = time.Now()
 	e.Wake()
 	if e.takeWake() {
-		t.Fatal("wake fired with a draft in the buffer")
+		t.Fatal("wake fired before the draft was idle")
 	}
 	if string(e.buf) != "draft" {
 		t.Fatalf("draft changed to %q", string(e.buf))
 	}
-	e.buf = nil
+	e.idleDelay = 0
 	if !e.takeWake() {
-		t.Fatal("remembered wake did not fire after the draft was deleted")
+		t.Fatal("wake did not fire after the draft was idle")
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for a ReadLine goroutine to write while a test reads it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// waitOutput fails the test unless out contains want within a few seconds.
+func waitOutput(t *testing.T, out *syncBuffer, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), want) {
+		if time.Now().After(deadline) {
+			t.Fatalf("output never contained %q: %q", want, out.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// readLineResult carries one ReadLine call's outcome across a goroutine.
+type readLineResult struct {
+	line string
+	err  error
+}
+
+// startReadLine runs ReadLine in a goroutine and returns its result channel.
+func startReadLine(e *LineEditor) <-chan readLineResult {
+	done := make(chan readLineResult, 1)
+	go func() {
+		line, err := e.ReadLine(context.Background())
+		done <- readLineResult{line, err}
+	}()
+	return done
+}
+
+// awaitReadLine returns the ReadLine result or fails the test after a few seconds.
+func awaitReadLine(t *testing.T, done <-chan readLineResult) readLineResult {
+	t.Helper()
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadLine did not return")
+		return readLineResult{}
+	}
+}
+
+// TestWakeDraftWaitsForIdleDelay verifies a draft typed before a wake keeps ReadLine
+// blocked until the idle delay passes, and submitting the draft returns it without ErrWake.
+func TestWakeDraftWaitsForIdleDelay(t *testing.T) {
+	out := &syncBuffer{}
+	e, master := ptyEditor(t, out)
+	e.idleDelay = time.Hour
+	if _, err := master.Write([]byte("ab")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	done := startReadLine(e)
+	waitOutput(t, out, "ab")
+	e.Wake()
+	select {
+	case r := <-done:
+		t.Fatalf("ReadLine returned %+v before the draft was idle", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := master.Write([]byte("\r")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	if r := awaitReadLine(t, done); r.err != nil || r.line != "ab" {
+		t.Fatalf("ReadLine = %+v, want line ab", r)
+	}
+}
+
+// TestWakeDraftIdleFiresAndRestores verifies an idle draft fires ErrWake with the frame
+// erased, and the next ReadLine restores the draft and its cursor.
+func TestWakeDraftIdleFiresAndRestores(t *testing.T) {
+	out := &syncBuffer{}
+	e, master := ptyEditor(t, out)
+	e.idleDelay = 100 * time.Millisecond
+	if _, err := master.Write([]byte("ab\x1b[D")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	done := startReadLine(e)
+	// The left-arrow render is the last key render; only then is the cursor at 1.
+	waitOutput(t, out, "\x1b[1D")
+	e.Wake()
+	if r := awaitReadLine(t, done); r.err != ErrWake {
+		t.Fatalf("ReadLine error = %v, want ErrWake", r.err)
+	}
+	idx := strings.LastIndex(out.String(), "\r\x1b[J")
+	if idx < 0 {
+		t.Fatalf("wake did not clear the frame: %q", out.String())
+	}
+	if tail := out.String()[idx:]; strings.Contains(tail, "\n") {
+		t.Fatalf("wake committed a newline after clearing: %q", tail)
+	}
+
+	if _, err := master.Write([]byte("X\r")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	if r := awaitReadLine(t, startReadLine(e)); r.err != nil || r.line != "aXb" {
+		t.Fatalf("restored ReadLine = %+v, want line aXb", r)
+	}
+}
+
+// TestReadLineWithoutDraftStartsEmpty verifies a ReadLine after a submitted line starts empty.
+func TestReadLineWithoutDraftStartsEmpty(t *testing.T) {
+	out := &syncBuffer{}
+	e, master := ptyEditor(t, out)
+	if _, err := master.Write([]byte("y\r")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	if r := awaitReadLine(t, startReadLine(e)); r.err != nil || r.line != "y" {
+		t.Fatalf("first ReadLine = %+v, want line y", r)
+	}
+	if _, err := master.Write([]byte("\r")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	if r := awaitReadLine(t, startReadLine(e)); r.err != nil || r.line != "" {
+		t.Fatalf("second ReadLine = %+v, want empty line", r)
 	}
 }
 
@@ -458,9 +596,10 @@ func TestEnterClearsWake(t *testing.T) {
 	}
 }
 
-// TestWakeReadLineClearsEmptyFrame verifies a wake returns ErrWake after erasing the
-// empty frame: no header or prompt newline is left in scrollback.
-func TestWakeReadLineClearsEmptyFrame(t *testing.T) {
+// ptyEditor returns an editor writing to out and reading from a fresh pseudo-terminal,
+// plus the master end used to inject input. Skips the test when no pty is available.
+func ptyEditor(t *testing.T, out io.Writer) (*LineEditor, *os.File) {
+	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
 	if err != nil {
 		t.Skipf("no pseudo-terminal: %v", err)
@@ -478,12 +617,17 @@ func TestWakeReadLineClearsEmptyFrame(t *testing.T) {
 		t.Fatalf("open pty slave: %v", err)
 	}
 	t.Cleanup(func() { slave.Close() })
+	return NewLineEditor(out, slave, nil), master
+}
 
+// TestWakeReadLineClearsEmptyFrame verifies a wake returns ErrWake after erasing the
+// empty frame: no header or prompt newline is left in scrollback.
+func TestWakeReadLineClearsEmptyFrame(t *testing.T) {
 	out := &bytes.Buffer{}
-	e := NewLineEditor(out, slave, nil)
+	e, _ := ptyEditor(t, out)
 	e.SetHeader("[USER]")
 	e.Wake()
-	_, err = e.ReadLine(context.Background())
+	_, err := e.ReadLine(context.Background())
 	if err != ErrWake {
 		t.Fatalf("ReadLine error = %v, want ErrWake", err)
 	}
@@ -505,14 +649,14 @@ func TestWaitInputKeepsBytes(t *testing.T) {
 	defer w.Close()
 	wake := e.wakeSignal()
 	e.Wake()
-	woke, err := e.waitInput(context.Background(), wake)
+	woke, err := e.waitInput(context.Background(), wake, time.Time{})
 	if err != nil || !woke {
 		t.Fatalf("waitInput() = %v, %v; want wake", woke, err)
 	}
 	if _, err := w.Write([]byte("y")); err != nil {
 		t.Fatalf("write input: %v", err)
 	}
-	woke, err = e.waitInput(context.Background(), wake)
+	woke, err = e.waitInput(context.Background(), wake, time.Time{})
 	if err != nil || woke {
 		t.Fatalf("waitInput() on input = %v, %v; want input", woke, err)
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/term"
 )
@@ -19,8 +20,13 @@ import (
 // ErrInterrupt is returned by ReadLine when the user presses Ctrl+C.
 var ErrInterrupt = errors.New("interrupt")
 
-// ErrWake is returned by ReadLine when a background job wake is signaled with an empty buffer.
+// ErrWake is returned by ReadLine when an armed background job wake fires.
+// The wake fires at once with an empty buffer, or once a draft has been idle for wakeIdleDelay;
+// the draft is then kept and restored by the next ReadLine.
 var ErrWake = errors.New("wake")
+
+// wakeIdleDelay is how long a draft must stay untouched before an armed wake fires.
+const wakeIdleDelay = 10 * time.Second
 
 // Bracketed paste DECSET/DECRST sequences. Arming makes the terminal wrap
 // pasted text in ESC[200~ ... ESC[201~, so pasted newlines stay in the buffer.
@@ -57,6 +63,11 @@ type LineEditor struct {
 	mu            sync.Mutex
 	wakeCh        chan struct{}
 	wakeArmed     bool
+	lastKey       time.Time
+	idleDelay     time.Duration
+	draft         []rune
+	draftPos      int
+	hasDraft      bool
 }
 
 // NewLineEditor creates a line editor writing to out and reading raw keys from in.
@@ -65,14 +76,16 @@ type LineEditor struct {
 // PARAMS: out — output writer; in — raw terminal input; prompt — prompt callback, may be nil.
 // RETURNS: configured editor.
 func NewLineEditor(out io.Writer, in *os.File, prompt func() string) *LineEditor {
-	return &LineEditor{out: out, in: in, prompt: prompt, cols: 80}
+	return &LineEditor{out: out, in: in, prompt: prompt, cols: 80, idleDelay: wakeIdleDelay}
 }
 
 // ReadLine reads one line in raw mode until Enter, Ctrl+C, Ctrl+D, or context cancel.
 //
 // WHAT:  Drives the interactive editor loop and returns the submitted buffer.
+// HOW:   Starts from the draft saved by an earlier wake, if any; a wake that fires with a
+// draft saves it and returns ErrWake, and the loop wakes on time for an idle draft.
 // RETURNS: submitted line, ErrInterrupt on Ctrl+C, io.EOF on Ctrl+D with an empty buffer,
-// or a context error wrapped with the cancellation cause.
+// ErrWake when an armed wake fires, or a context error wrapped with the cancellation cause.
 func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 	if err := e.enterRaw(); err != nil {
 		return "", fmt.Errorf("cannot read line: %w", err)
@@ -88,6 +101,13 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 	e.mu.Lock()
 	e.buf = nil
 	e.pos = 0
+	if e.hasDraft {
+		e.buf = e.draft
+		e.pos = e.draftPos
+		e.draft = nil
+		e.hasDraft = false
+	}
+	e.lastKey = time.Now()
 	e.histDraft = ""
 	e.histActive = false
 	e.histPos = len(e.history)
@@ -99,10 +119,11 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 
 	for {
 		if e.takeWake() {
+			e.saveDraft()
 			e.clearFrame()
 			return "", ErrWake
 		}
-		woke, err := e.waitInput(ctx, e.wakeSignal())
+		woke, err := e.waitInput(ctx, e.wakeSignal(), e.wakeDeadline())
 		if err == nil && woke {
 			continue
 		}
@@ -117,6 +138,7 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 			}
 			return "", err
 		}
+		e.markKey()
 
 		switch event.key {
 		case keyEnter:
@@ -183,8 +205,9 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 
 // Wake asks a blocked ReadLine to return ErrWake; safe to call from any goroutine.
 //
-// WHAT:  Remembers the wake until the buffer is empty, so a draft is never lost.
-// HOW:   Sets the armed flag, then nudges the wake channel without blocking.
+// WHAT:  Arms a wake that fires with an empty buffer, or with a draft idle for wakeIdleDelay.
+// HOW:   Sets the armed flag, then nudges the wake channel without blocking. A submitted
+// line disarms it; a draft is saved and restored by the next ReadLine.
 func (e *LineEditor) Wake() {
 	e.mu.Lock()
 	e.wakeArmed = true
@@ -206,15 +229,53 @@ func (e *LineEditor) wakeSignal() chan struct{} {
 }
 
 // takeWake reports whether ReadLine must return ErrWake now and disarms it.
-// It fires only with an empty buffer; a remembered wake waits for the draft to be cleared.
+//
+// WHAT:  An armed wake fires with an empty buffer, or with a draft idle for idleDelay.
+// HOW:   Called only from the ReadLine goroutine; the idle check uses lastKey.
 func (e *LineEditor) takeWake() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.wakeArmed || len(e.buf) > 0 {
+	if !e.wakeArmed {
+		return false
+	}
+	if len(e.buf) > 0 && time.Since(e.lastKey) < e.idleDelay {
 		return false
 	}
 	e.wakeArmed = false
 	return true
+}
+
+// wakeDeadline returns when an armed wake with a draft becomes due, or the zero time.
+//
+// WHAT:  Gives waitInput the idle deadline so ReadLine wakes without a key or a Wake call.
+func (e *LineEditor) wakeDeadline() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.wakeArmed || len(e.buf) == 0 {
+		return time.Time{}
+	}
+	return e.lastKey.Add(e.idleDelay)
+}
+
+// markKey records the time of a key event for the idle wake rule.
+func (e *LineEditor) markKey() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.lastKey = time.Now()
+}
+
+// saveDraft keeps the buffer and cursor for the next ReadLine when a wake fires with a draft.
+//
+// WHAT:  Copies a non-empty buffer and its cursor; an empty buffer saves nothing.
+func (e *LineEditor) saveDraft() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.buf) == 0 {
+		return
+	}
+	e.draft = append([]rune(nil), e.buf...)
+	e.draftPos = e.pos
+	e.hasDraft = true
 }
 
 // clearWake drops a remembered wake when a line is submitted.
