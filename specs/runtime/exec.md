@@ -1,34 +1,33 @@
 # Exec
 
-WHAT: `blazeai exec` runs one standalone worker (the `worker.md` child, no delegation) on a prompt from the command line or stdin, for external orchestrators such as Claude Code, and prints the runtime-written result block on stdout.
-HOW: The subcommand loads an optional JSON profile, then calls the runtime worker core shared with the `worker` tool; sessions live under `{APP_HOME}/exec/workers/<id>` and resume by id like worker sessions.
+WHAT: `blazeai exec` runs one standalone worker (the `worker.md` child, no delegation) on a prompt from the command line or stdin, for external orchestrators such as Claude Code, and prints a runtime-written result block on stdout.
+HOW: The subcommand loads an optional JSON profile, then calls `runtime.RunWorker`, the worker core shared with the `worker` tool; sessions live under `{APP_HOME}/exec/workers/<id>` and resume by id like worker sessions.
 
 ## Scope
-One worker run per process, resumable by session id; profiles for model, reasoning, context threshold, timeout, and turn budget. Excluded: orchestrator mode (main prompt, skills, `worker` tool), background jobs, Telegram delivery, first-run setup, catalog sync, persistent memory reports.
+One worker run per process, resumable by session id; profiles for model, reasoning, context threshold, timeout, and turn budget. Excluded: orchestrator mode (main prompt, skills, `worker` tool), background jobs, Telegram delivery, first-run setup, catalog sync, memory reports.
 
 ## Requirements
 
-### [ ] Command line
-Description: `blazeai exec [-p <profile>] [-session <id>] [-dir <path>] ["prompt"]`, recognized only as the first argument; no other mode flag combines with it. The prompt is the single positional argument, or stdin when none is given and stdin is not a terminal; more than one positional argument, or an empty prompt, is an error. `-dir` must be an existing directory (made absolute); default is the current directory. Startup is non-interactive: `config.Load` only (no first-run, no catalog sync, as `-daemon`), embedded assets and the MCP client script installed as on other paths; SIGINT/SIGTERM cancel the run.
-Acceptance: `blazeai exec "task"` and `echo task | blazeai exec` run a worker in the current directory; invalid combinations fail with exit 1 and an error on stderr before any LLM call.
+### [X] Command line
+`blazeai exec [-p <profile>] [-session <id>] [-dir <path>] ["prompt"]`, recognized only as the first argument and dispatched before global flag parsing, with its own flag set. The prompt is the single positional argument, or stdin when none is given and stdin is not a terminal; more than one positional argument, a terminal stdin without argument, or a trimmed empty prompt is an error. `-dir` must be an existing directory (made absolute); default is the current directory. Startup is non-interactive: app-home bootstrap, MCP client script install, `config.Load` (no first-run, no catalog sync, as `-daemon`), embedded assets; SIGINT/SIGTERM cancel the run.
+Sources: `main.go` (`runExec`), `internal/headless/args.go`
 
-### [ ] Profiles
-Description: `-p <name>` reads `{APP_HOME}/profiles/<name>.json` (name: letters, digits, `-`, `_`). Strict JSON object; unknown keys, trailing data, wrong types, and out-of-range values are errors. All keys are optional; a missing key (or no `-p`) uses the configured default:
+### [X] Profiles
+`-p <name>` reads `{APP_HOME}/profiles/<name>.json` (name: letters, digits, `-`, `_`). Strict JSON object: unknown keys, trailing data, wrong types, and out-of-range values are errors naming the file and key; `null` counts as absent. A missing profile file is an error. All keys are optional; a missing key (or no `-p`) uses the configured default:
 - `model` — must resolve through `cfg.ResolveModelAdapter`; default `roles.worker`, else `roles.default`.
 - `reasoning` — must be one of the model's declared `reasoning_levels`; default the model's default level.
 - `max_context_tokens` — compaction threshold within `MinContextTokensControl`–`MaxContextTokensControl`; default `compaction.maxContextTokens`.
 - `timeout` — minutes, 5–120 (the `worker` tool range); default 20.
 - `max_turns` — positive integer; default `worker_max_turns`.
-A missing profile file is an error, never the defaults.
-Acceptance: each invalid case fails before the worker starts with a message naming the file and key.
-Rationale: defaults come from the same config that governs worker children, so an exec run without a profile behaves like a `worker` tool call.
+Rationale: defaults come from the config that governs worker children, so an exec run without a profile behaves like a `worker` tool call.
+Sources: `internal/headless/profile.go` (`LoadSettings`)
 
-### [ ] Worker run and resume
-Description: the run uses the runtime worker core shared with the `worker` tool: `worker.md` prompt, base tools minus `worker` and `load_skill`, plus `worker_done`, `compact`, `append_note`; sudo denied, secret requests declined, background refused (as for worker children). A new run creates `{APP_HOME}/exec/workers/<id>`; `-session <id>` resumes an existing one, appending the prompt to `task.md` as `[UPDATE]`; a missing id is an error. A `run.lock` flock in the session folder rejects a concurrent run of the same session. A `done` answer is printed, not saved as a memory report.
-Acceptance: a `followup` run resumed with `-session` continues the same session with the new prompt appended.
+### [X] Worker run and resume
+`runtime.RunWorker` runs the worker core shared with the `worker` tool: `worker.md` prompt, base tools minus `worker` and `load_skill`, plus `worker_done`, `compact`, `append_note`; sudo denied, secret requests declined, background refused, as for worker children. A new run creates `{APP_HOME}/exec/workers/<id>`; `-session <id>` resumes an existing one, appending the prompt to `task.md` as `[UPDATE]`; a missing id is `session <id> not found`. A non-blocking `run.lock` flock in the session folder, taken in `OnStart` before the child agent is built, rejects a concurrent run of the same session (`session <id> is already running`). A `done` answer is returned, not saved as a memory report.
+Sources: `internal/runtime/agent_orchestration.go` (`RunWorker`, `runChildCore`), `internal/headless/run.go` (`Execute`)
 
-### [ ] Output and exit codes
-Description: the session id comes from the runtime, never from the model. At start stderr gets `session: <id>`; during the run one stderr line per tool or maintenance call and per system notice: `HH:MM:SS <tool>: <first line of args, at most 120 runes>`. On completion stdout gets exactly:
+### [X] Output and exit codes
+The session id, status, outcome, and notes path come from the runtime, never from the model. At start stderr gets `session: <id>`; during the run one stderr line per tool or maintenance call and per system notice: `HH:MM:SS <tool>: <first line of args, at most 120 runes>`. On completion stdout gets exactly:
 ```
 --- result ---
 session: <id>
@@ -38,10 +37,10 @@ status: <done|followup|completed-with-warning>
 
 <answer>
 ```
-Exit codes: `0` done; `3` followup or completed-with-warning (no `worker_done`, last assistant message used); `1` error. On error stderr gets `session: <id>` (when known) and `error: <message>`; a session that reached the worker can be resumed with `-session`.
-Acceptance: an orchestrator reading stdout from the marker gets the session id, status, and answer only; progress never reaches stdout.
+Exit codes: `0` done; `3` followup or completed-with-warning (no `worker_done`, last assistant message used); `1` error. On error stderr gets `session: <id>` (when known) and `error: <message>`; a hard timeout or cancellation is an error, resumable with `-session`.
 Rationale: progress on stderr lets a user watch a background run live, while the marker lets the caller read only the result and keep progress out of its context.
+Sources: `internal/headless/run.go` (`formatResult`, `exitCode`, `progressLine`)
 
-### [ ] Session retention
-Description: at start, before the new run, sessions in `{APP_HOME}/exec/workers` beyond the 50 most recent (by `session.json` modification time) are deleted, skipping any whose `run.lock` is held; a deletion failure is an error.
-Acceptance: after more than 50 runs only the 50 most recent sessions remain.
+### [X] Session retention
+Before each run, sessions in `{APP_HOME}/exec/workers` beyond the 50 most recent (by `session.json` modification time; folders without it rank oldest) are deleted under their `run.lock`; a session whose lock is held is skipped; a deletion failure is an error.
+Sources: `internal/headless/retention.go` (`PruneSessions`)

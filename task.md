@@ -1,5 +1,5 @@
 # blazeai exec: standalone worker runs from the command line
-Status: active
+Status: completed
 
 ## Request
 Use BlazeAI from the command line, e.g. from Claude Code instead of the `coder` agent: `blazeai exec` with a prompt and optionally a profile (default config when none), does the task and returns the result. Worker only, no delegation. Session id must come from the software, not the model. Progress must be visible while it runs.
@@ -23,7 +23,7 @@ Acceptance: all `[ ]` sections of `specs/runtime/exec.md` met; `go test -race ./
 - Deferred: orchestrator mode with workers; `-v`/quiet flags.
 
 ## Tasks
-- [ ] 1. `blazeai exec` command with profiles, resume, result block, progress
+- [X] 1. `blazeai exec` command with profiles, resume, result block, progress — delivered, live-tested (run + resume)
   - [X] 1.1 Exported runtime worker core (RunWorker)
   - [X] 1.2 `internal/headless` package and `exec` subcommand wiring (depends on 1.1)
 
@@ -78,9 +78,9 @@ Stop if: `RunWorker` lacks a field needed by the spec; a spec literal conflicts 
 ## Current
 Task: 1
 Subtask: 1.2
-Stage: specify
+Stage: close
 Coder session: a937abae89261a81b
-Next action: rewrite specs/runtime/exec.md to [X], update index and CLAUDE.md, close task
+Next action: none
 
 ## Issues
 - none
