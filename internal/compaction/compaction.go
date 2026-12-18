@@ -37,7 +37,7 @@ const syntheticOrientationLine = "Earlier session messages were replaced by this
 // skillsLinePrefix and skillsLineSuffix frame the loaded skills names line of the main synthetic message.
 const skillsLinePrefix = "Skills loaded before compaction (text no longer in context): "
 
-const skillsLineSuffix = ". Reload with load_skill those needed for open Plan items or Next step."
+const skillsLineSuffix = ". Reload with load_skill only if needed for open Plan items or Next step."
 
 // skillLoadedPrefix starts a successful load_skill tool result.
 const skillLoadedPrefix = "Skill loaded: "
