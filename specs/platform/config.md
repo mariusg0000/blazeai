@@ -38,7 +38,6 @@ Sources: `internal/config/config.go`, `internal/config/model_catalog.go`
 - Reconfiguration: builtin `blazeai-help-config` skill.
 Sources: `firstrun.go`, `main.go`
 
-### [ ] Terminal width
-Description: Config `terminal_width` (default 100, min 40) caps the console wrap width; the effective width is min(terminal columns - 1, `terminal_width`). A value below 40 fails validation with `terminal_width must be at least 40`. Documented in the `blazeai-help-config` skill. See [console](../console/console.md).
-Acceptance: absent key = 100; invalid value = error; the console wraps at the configured cap.
-
+### [X] Terminal width
+Config `terminal_width` (default 100, min 40) caps the console wrap width; effective width is min(terminal columns - 1, `terminal_width`) ([console](../console/console.md#x-prose-width-and-wrapped-tool-lines)). An absent key loads the default; below 40 fails validation with `terminal_width must be at least 40`. Documented in the `blazeai-help-config` skill.
+Sources: `internal/config/config.go` (`Config.TerminalWidth`, `Default`, `Validate`), `skills/blazeai-help-config.md`

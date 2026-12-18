@@ -9,7 +9,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## console
 
-- [~] [console/console.md](console/console.md) — Console transport: raw-mode line editor, slash commands, shortcuts, pinned status bar, rendering, session resume.
+- [X] [console/console.md](console/console.md) — Console transport: raw-mode line editor, slash commands, shortcuts, pinned status bar, rendering, session resume.
   Keywords: console, terminal, lineeditor, statusbar, shortcuts, slash, rendering, spinner, resume, width
 
 ## daemons
@@ -23,7 +23,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: architecture, startup, packages, dependencies, dataflow, transports, flags, build, versioning, release
 - [X] [platform/atomic-writes.md](platform/atomic-writes.md) — Atomic temp-file write helper and the state files that use it.
   Keywords: atomic, write, rename, fsync, persistence, tempfile, permissions, durability, state, crash
-- [~] [platform/config.md](platform/config.md) — App home bootstrap, config files, validation, first-run setup, OAuth authorization command.
+- [X] [platform/config.md](platform/config.md) — App home bootstrap, config files, validation, first-run setup, OAuth authorization command.
   Keywords: config, bootstrap, apphome, validation, firstrun, providers, adapters, roles, oauth, project
 - [X] [platform/linux-only.md](platform/linux-only.md) — Linux-only runtime, shell chain, build and release targets.
   Keywords: linux, platform, shell, detection, release, targets, bash, osinfo, unsupported, archives

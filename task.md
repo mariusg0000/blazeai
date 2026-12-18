@@ -1,5 +1,5 @@
 # Configurable terminal width and wrapped tool lines
-Status: active
+Status: completed
 
 ## Request
 Tool lines run past the 100-column text and look odd. Wrap them at spaces with a hanging indent like prose. Make the cap configurable: config `terminal_width`, default 100, documented in blazeai-help-config.
@@ -17,7 +17,7 @@ Acceptance: see the `[ ]` sections in specs/console/console.md and specs/platfor
 ## Tasks
 - [X] 1. Config `terminal_width` and help skill — field, validation, help skill
   - [X] 1.1 config field, default, validation, tests, help skill — see git log
-- [ ] 2. Console: configurable width and wrapped tool lines (depends on 1)
+- [X] 2. Console: configurable width and wrapped tool lines (depends on 1) — tool lines wrap like prose
   - [X] 2.1 use config width and wrap tool lines, tests — see git log
 
 ## Contracts
@@ -49,9 +49,9 @@ Stop if: a tool line is written from a place that cannot share the open-row stat
 ## Current
 Task: 2
 Subtask: 2.1
-Stage: specify
+Stage: close
 Coder session: c3eeb0
-Next action: rewrite console and config spec sections to [X], close task 2, deploy local
+Next action: none
 
 ## Issues
 - none
