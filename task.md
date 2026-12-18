@@ -1,5 +1,5 @@
 # Exec profile rules
-Status: active
+Status: completed
 
 ## Request
 Standard rules file per exec profile: `{APP_HOME}/profiles/<name>.md`, loaded
@@ -29,7 +29,7 @@ Acceptance: `specs/runtime/exec.md` → "Profile rules".
 ## Tasks
 - [X] 1. Profile rules in exec — code, tests, specs `[X]` — delivered
   - [X] 1.1 Load `<name>.md` and render it in the worker prompt — this commit
-- [ ] 2. Write `~/blazeai/profiles/coder.md`, deploy local, smoke run (depends on 1)
+- [X] 2. Write `~/blazeai/profiles/coder.md`, deploy local, smoke run (depends on 1) — rules reach worker prompt
 
 ## Contracts
 ### 1.1 Load `<name>.md` and render it in the worker prompt
@@ -63,11 +63,11 @@ Verify:
 Stop if: rules cannot reach the child builder without changing the `worker` tool's behavior; the compaction payload would need to differ from the baseline payload.
 
 ## Current
-Task: 2
+Task: none
 Subtask: none
-Stage: implement
+Stage: close
 Coder session: none
-Next action: write `~/blazeai/profiles/coder.md` (agreed content), deploy local, smoke run; then drop the prompt prefix from the global CLAUDE.md Executor section.
+Next action: none
 
 ## Issues
 - none
