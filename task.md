@@ -13,6 +13,7 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 - No specs design (not delivered), no manual check.
 
 ## Decisions
+- Round 2 (user: "fa un test cu o sarcina mai mare"): contract-2.md, `exec -list`, BASE2 = commit adding contract-2.
 - Runs: coder-haiku-low, then blz; sequential.
 - Task proposed by Main (user: "You propose").
 - Tokens are the cost metric; no $ for muse-ember (no price known).
@@ -27,7 +28,10 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 - [X] 1. Run coder-haiku-low — accepted round 1, 6487b34
 - [X] 2. Run blz — accepted round 1, da3fe6b
 - [X] 3. Report — sent, waiting for the user
-- [ ] 4. Clean up worktrees and bench branches (no delivery)
+- [ ] 4. Run coder-haiku-low on contract-2 (`exec -list`), branch bench2/coder-haiku-low
+- [ ] 5. Run blz on contract-2, branch bench2/blz
+- [ ] 6. Report round 2; wait for the user
+- [ ] 7. Clean up worktrees and bench branches (no delivery)
 
 ## Coder sessions
 - coder-haiku-low: a9dbb116d869323b1
@@ -42,7 +46,7 @@ Task: 4
 Subtask: 4
 Stage: implement
 Coder session: none
-Next action: wait for the user; then remove worktrees and bench branches.
+Next action: run 4: worktree ../BlazeAI-bench2-coder-haiku-low from BASE2, T0, launch coder.
 
 ## Issues
 - none
