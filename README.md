@@ -1,11 +1,14 @@
-# BlazeAI
+<div align="center">
 
-```text
-┌────────────────────────────────────────────────┐
-│    BlazeAI — Blazing-fast AI terminal agent    │
-│ Built for small contexts and minimal token use │
-└────────────────────────────────────────────────┘
-```
+<img src=".github/banner.svg" alt="BlazeAI — Blazing-fast AI terminal agent, built for small contexts and minimal token use" width="100%">
+
+[![Release](https://img.shields.io/github/v/release/mariusg0000/blazeai)](https://github.com/mariusg0000/blazeai/releases)
+[![CI](https://github.com/mariusg0000/blazeai/actions/workflows/ci.yml/badge.svg)](https://github.com/mariusg0000/blazeai/actions/workflows/ci.yml)
+![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Linux%20amd64%20%7C%20arm64-informational)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+</div>
 
 **A personal AI agent engineered around one idea: every token must earn its
 place.** One static Go binary, a system prompt you can read in one screen, a

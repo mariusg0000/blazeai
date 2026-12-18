@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="BlazeAI — Blazing-fast AI terminal agent">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#1c2230"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff7a18" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ff7a18" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fire" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#ff3d00"/>
+      <stop offset="0.55" stop-color="#ff8a00"/>
+      <stop offset="1" stop-color="#ffc400"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#fff3c4"/>
+      <stop offset="1" stop-color="#ffd54a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff8a00"/>
+      <stop offset="1" stop-color="#ffc400"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="300" rx="24" fill="url(#bg)"/>
+
+  <g transform="translate(190 0)">
+    <circle cx="170" cy="160" r="120" fill="url(#glow)"/>
+    <path fill="url(#fire)" d="M170 62 C188 100 232 118 232 172 C232 210 205 236 170 236 C135 236 108 210 108 174 C108 145 126 128 136 104 C142 126 150 138 160 141 C157 112 161 88 170 62 Z"/>
+    <path fill="url(#core)" d="M172 138 C181 159 200 170 200 194 C200 214 187 226 170 226 C153 226 140 214 140 196 C140 180 151 171 157 158 C160 171 165 176 170 177 C168 165 168 151 172 138 Z"/>
+
+    <text x="280" y="148" font-family="'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="92" font-weight="800" fill="#f0f3f6" letter-spacing="-2">Blaze<tspan fill="url(#accent)">AI</tspan></text>
+    <text x="284" y="198" font-family="'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="32" font-weight="600" fill="#e6edf3">Blazing-fast AI terminal agent</text>
+    <text x="284" y="236" font-family="'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="23" fill="#8b949e">Built for small contexts and minimal token use</text>
+  </g>
+</svg>
