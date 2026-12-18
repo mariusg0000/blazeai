@@ -52,11 +52,11 @@ func TestJobRowFormatting(t *testing.T) {
 	}
 }
 
-// TestJobRowWidthCut verifies rows are cut to width-1 display columns, counting wide runes.
+// TestJobRowWidthCut verifies rows are cut to width display columns, counting wide runes.
 func TestJobRowWidthCut(t *testing.T) {
 	now := time.Now()
 	jobs := []runtime.JobInfo{{ID: 1, Kind: "shell", Purpose: "界界界界界界", Started: now}}
-	rows := jobLaneRows(jobs, 24, 12, now)
+	rows := jobLaneRows(jobs, 24, 11, now)
 	got := plainRow(rows[0])
 	if w := visibleWidth([]rune(got)); w > 11 {
 		t.Fatalf("row width = %d, want <= 11: %q", w, got)
@@ -127,11 +127,11 @@ func TestJobRowActivityOmitted(t *testing.T) {
 	}
 }
 
-// TestJobRowNarrowEllipsis verifies a cut row fills width-1 columns and ends with "…".
+// TestJobRowNarrowEllipsis verifies a cut row fills width columns and ends with "…".
 func TestJobRowNarrowEllipsis(t *testing.T) {
 	now := time.Now()
 	jobs := []runtime.JobInfo{{ID: 1, Kind: "shell", Purpose: "abcdefghijklmnopqrstuvwxyz", Started: now}}
-	rows := jobLaneRows(jobs, 24, 20, now)
+	rows := jobLaneRows(jobs, 24, 19, now)
 	got := plainRow(rows[0])
 	if w := displayWidth(got); w != 19 || !strings.HasSuffix(got, "…") {
 		t.Fatalf("row = %q (width %d), want 19 columns ending in …", got, w)

@@ -31,7 +31,7 @@ const (
 // WHAT:  The block drawn at the bottom of the terminal, idle or pinned during a turn.
 // HOW:   Without jobs the result is only the bar, so output stays unchanged.
 func (c *Console) statusLines(height int) []string {
-	return append([]string{c.buildStatusBar()}, jobLaneRows(c.Agent.Jobs(), height, c.terminalWidth(), time.Now())...)
+	return append([]string{c.buildStatusBar()}, jobLaneRows(c.Agent.Jobs(), height, c.proseWidth(), time.Now())...)
 }
 
 // idleStatusLine is the editor lane renderer: rows joined by newlines.
@@ -45,7 +45,7 @@ func (c *Console) idleStatusLine() string {
 // HOW:   Up to maxJobRows jobs are shown when they fit height-3 rows. Otherwise the last row
 // is "+k more" and the rows before it show the first jobs: maxJobRows, or height-4 when the
 // terminal is smaller. Id, kind, and state columns are padded to the widest value among
-// the shown rows only. Rows are cut to width-1 display columns.
+// the shown rows only. Rows are cut to width display columns (the prose width).
 func jobLaneRows(jobs []runtime.JobInfo, height, width int, now time.Time) []string {
 	limit := min(maxJobRows, height-3)
 	if len(jobs) == 0 || limit <= 0 {
@@ -65,11 +65,11 @@ func jobLaneRows(jobs []runtime.JobInfo, height, width int, now time.Time) []str
 	}
 	rows := make([]string, 0, limit)
 	for _, c := range cells {
-		rows = append(rows, jobRow(c, idW, kindW, stateW, width-1))
+		rows = append(rows, jobRow(c, idW, kindW, stateW, width))
 	}
 	if shown < len(jobs) {
 		more := fmt.Sprintf("  +%d more", len(jobs)-shown)
-		rows = append(rows, jobRowColor+cutDisplay(more, width-1)+jobRowReset)
+		rows = append(rows, jobRowColor+cutDisplay(more, width)+jobRowReset)
 	}
 	return rows
 }
