@@ -59,3 +59,5 @@ Next action: wait for the user; then remove all bench worktrees and branches.
 - blz: session 98a095, T1 2026-12-18T13:20:54Z, round 1, commit b8d9ecb
 - blz48k: session e938fc, T0 2026-12-18T13:22:51Z, T1 2026-12-18T13:23:42Z, round 1, no compaction (max prompt ~27k < 48k)
 - blz20k: session ea10de, T0 2026-12-18T13:24:09Z, T1 2026-12-18T13:25:05Z, round 1, 1 compaction
+
+## Round 5 — contract-3 (read-only exec workers, ~28 files), blz profile 48k
