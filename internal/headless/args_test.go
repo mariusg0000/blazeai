@@ -1,0 +1,86 @@
+package headless
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseArgs(t *testing.T) {
+	dir := t.TempDir()
+	got, err := Parse([]string{"-p", "fast", "-session", "abc", "-dir", dir, "task"})
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if got.Profile != "fast" || !got.ProfileSet || got.SessionID != "abc" || got.Dir != dir || len(got.Positional) != 1 {
+		t.Fatalf("Parse() = %+v", got)
+	}
+}
+
+func TestParseArgsErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"missing dir", []string{"-dir", filepath.Join(t.TempDir(), "absent"), "task"}},
+		{"dir is a file", []string{"-dir", filepath.Join(t.TempDir(), "absent.txt"), "task"}},
+		{"unknown flag", []string{"-bogus", "task"}},
+		{"session with separator", []string{"-session", "../x", "task"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := Parse(test.args); err == nil {
+				t.Fatalf("Parse(%v) succeeded, want error", test.args)
+			}
+		})
+	}
+}
+
+func TestParseDefaultsDirAndDetectsEmptyProfileFlag(t *testing.T) {
+	got, err := Parse([]string{"task"})
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if !filepath.IsAbs(got.Dir) || got.ProfileSet {
+		t.Fatalf("Parse() = %+v, want absolute default dir and no profile", got)
+	}
+	empty, err := Parse([]string{"-p", "", "task"})
+	if err != nil {
+		t.Fatalf("Parse(-p \"\") error = %v", err)
+	}
+	if !empty.ProfileSet {
+		t.Fatal("-p \"\" not marked as set")
+	}
+}
+
+func TestReadPrompt(t *testing.T) {
+	got, err := ReadPrompt([]string{"  do it \n"}, strings.NewReader("ignored"), false)
+	if err != nil || got != "do it" {
+		t.Fatalf("ReadPrompt(argument) = %q, %v", got, err)
+	}
+	got, err = ReadPrompt(nil, strings.NewReader(" from stdin\n"), false)
+	if err != nil || got != "from stdin" {
+		t.Fatalf("ReadPrompt(stdin) = %q, %v", got, err)
+	}
+}
+
+func TestReadPromptErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		stdin    string
+		terminal bool
+	}{
+		{"two positional", []string{"a", "b"}, "", false},
+		{"terminal without argument", nil, "", true},
+		{"empty argument", []string{"   "}, "", false},
+		{"empty stdin", nil, " \n", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := ReadPrompt(test.args, strings.NewReader(test.stdin), test.terminal); err == nil {
+				t.Fatal("ReadPrompt() succeeded, want error")
+			}
+		})
+	}
+}

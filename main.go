@@ -24,11 +24,13 @@ import (
 	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/console"
 	"github.com/mariusg0000/blazeai/internal/daemons"
+	"github.com/mariusg0000/blazeai/internal/headless"
 	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/provider"
 	"github.com/mariusg0000/blazeai/internal/runtime"
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/telegram"
+	"golang.org/x/term"
 )
 
 type resumeOptions struct {
@@ -43,6 +45,9 @@ func main() {
 	// an accidental Ctrl+\ from terminating the session.
 	signal.Ignore(syscall.SIGQUIT)
 
+	if len(os.Args) > 1 && os.Args[1] == "exec" {
+		os.Exit(runExec(os.Args[2:]))
+	}
 	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
 		fmt.Printf("blazeai %s\n", buildinfo.Version)
 		return
@@ -51,6 +56,64 @@ func main() {
 		fmt.Fprintf(os.Stderr, "blazeai: %s\n", err)
 		os.Exit(1)
 	}
+}
+
+// runExec runs the `blazeai exec` subcommand and returns the process exit code.
+// WHAT: Standalone worker run with non-interactive startup: no first-run, no catalog sync.
+// HOW: Errors print as `error: <message>` on stderr and exit 1; they never use the run() error path.
+func runExec(args []string) int {
+	parsed, err := headless.Parse(args)
+	if err != nil {
+		return execFail(err)
+	}
+	osType, err := platformOS()
+	if err != nil {
+		return execFail(fmt.Errorf("cannot detect OS: %w", err))
+	}
+	if err := platform.Bootstrap(); err != nil {
+		return execFail(fmt.Errorf("cannot bootstrap app home: %w", err))
+	}
+	appHome, err := platform.AppHome()
+	if err != nil {
+		return execFail(fmt.Errorf("cannot resolve app home: %w", err))
+	}
+	if err := installMCPClient(appHome); err != nil {
+		return execFail(err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return execFail(fmt.Errorf("cannot load config: %w", err))
+	}
+	promptsFS, builtinSkillsFS, err := prepareBuiltinAssets()
+	if err != nil {
+		return execFail(err)
+	}
+	prompt, err := headless.ReadPrompt(parsed.Positional, os.Stdin, term.IsTerminal(int(os.Stdin.Fd())))
+	if err != nil {
+		return execFail(err)
+	}
+	settings, err := headless.LoadSettings(cfg, appHome, parsed.Profile, parsed.ProfileSet)
+	if err != nil {
+		return execFail(err)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	env := headless.Env{
+		Cfg:       cfg,
+		AppHome:   appHome,
+		OS:        osType,
+		PromptsFS: promptsFS,
+		SkillsFS:  builtinSkillsFS,
+		Stdout:    os.Stdout,
+		Stderr:    os.Stderr,
+	}
+	return headless.Execute(ctx, env, headless.Request{Args: parsed, Prompt: prompt, Settings: settings})
+}
+
+// execFail prints an exec error and returns the error exit code.
+func execFail(err error) int {
+	fmt.Fprintf(os.Stderr, "error: %s\n", err)
+	return 1
 }
 
 // run bootstraps configuration, session, runtime, and the selected transport.
