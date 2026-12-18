@@ -22,6 +22,11 @@ Sources: `main.go` (`runExec`), `internal/headless/args.go`
 Rationale: defaults come from the config that governs worker children, so an exec run without a profile behaves like a `worker` tool call.
 Sources: `internal/headless/profile.go` (`LoadSettings`)
 
+### [ ] Profile rules
+Description: With `-p <name>`, an optional `{APP_HOME}/profiles/<name>.md` beside the JSON profile holds worker rules; the JSON file stays required. When the `.md` file exists, exec reads it once at start; a read error, or content empty after trimming, is an error naming the file. The trimmed content is rendered on every LLM call into the worker system prompt, section `[PROFILE RULES]` before `[REQUEST]`. It is never written to the session (`task.md`, messages), so compaction never summarizes it and a resumed run uses the file's current content. Without `-p`, without the file, and for `worker` tool children the section is empty.
+Acceptance: the rules text appears in the worker system message and in no session message or `task.md`; no `.md` file → run unchanged; empty or unreadable `.md` → error, exit 1.
+Rationale: callers such as Claude Code get standing executor conventions (scope, tests, verification, no Git writes) without repeating them in every prompt; the system prompt is rebuilt per call, so the rules survive compaction and resume unchanged.
+
 ### [X] Worker run and resume
 `runtime.RunWorker` runs the worker core shared with the `worker` tool: `worker.md` prompt, base tools minus `worker` and `load_skill`, plus `worker_done`, `compact`, `append_note`; sudo denied, secret requests declined, background refused, as for worker children. A new run creates `{APP_HOME}/exec/workers/<id>`; `-session <id>` resumes an existing one, appending the prompt to `task.md` as `[UPDATE]`; a missing id is `session <id> not found`. A non-blocking `run.lock` flock in the session folder, taken in `OnStart` before the child agent is built, rejects a concurrent run of the same session (`session <id> is already running`). A `done` answer is returned, not saved as a memory report.
 Sources: `internal/runtime/agent_orchestration.go` (`RunWorker`, `runChildCore`), `internal/headless/run.go` (`Execute`)
