@@ -18,7 +18,7 @@ Acceptance: see the `[ ]` sections in specs/console/console.md and specs/platfor
 - [X] 1. Config `terminal_width` and help skill — field, validation, help skill
   - [X] 1.1 config field, default, validation, tests, help skill — see git log
 - [ ] 2. Console: configurable width and wrapped tool lines (depends on 1)
-  - [ ] 2.1 use config width and wrap tool lines, tests
+  - [X] 2.1 use config width and wrap tool lines, tests — see git log
 
 ## Contracts
 ### 1.1 Config terminal_width
@@ -49,9 +49,9 @@ Stop if: a tool line is written from a place that cannot share the open-row stat
 ## Current
 Task: 2
 Subtask: 2.1
-Stage: implement
-Coder session: none
-Next action: launch blz on contract 2.1; at task 2 close mark specs [X] (console and config sections)
+Stage: specify
+Coder session: c3eeb0
+Next action: rewrite console and config spec sections to [X], close task 2, deploy local
 
 ## Issues
 - none

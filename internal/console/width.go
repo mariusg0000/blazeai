@@ -132,9 +132,6 @@ func isWideRune(r rune) bool {
 	return false
 }
 
-// maxProseWidth caps the wrap width of assistant prose rows on wide terminals.
-const maxProseWidth = 100
-
 // sgrSeqLen returns the byte length of the SGR sequence at the start of s, or 0 when none starts there.
 func sgrSeqLen(s string) int {
 	if len(s) < 3 || s[0] != '\x1b' || s[1] != '[' {

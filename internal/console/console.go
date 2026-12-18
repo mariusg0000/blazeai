@@ -121,6 +121,9 @@ type Console struct {
 	proseCol                 int    // visible column of the open prose row
 	proseStart               int    // content column of the open prose row
 	proseHang                string // continuation prefix of the current prose block
+	toolCol                  int    // visible column of the open tool row
+	toolStart                int    // content column of the open tool row
+	toolHang                 string // continuation prefix of the open tool row
 	lastPromptTokens         int
 	lastCachedTokens         int
 	lastUncachedInputTokens  int
@@ -1028,6 +1031,7 @@ func (c *Console) replaySession() {
 				} else {
 					if c.lastToolArgs != "" {
 						fmt.Fprintln(c.Out)
+						c.resetToolRow()
 					}
 					c.lastToolArgs = ""
 				}
@@ -1205,7 +1209,8 @@ func (c *Console) writeJobNotice(message string) bool {
 
 // OnAgentActivity renders a worker run as a demarcated indented block in the console transport.
 // WHAT:  Header/footer demarcate the worker run; child tools render as indented main-style lines.
-// HOW:   tool_result lines append CTX from LastPromptTokens, consistent with main OnToolResult.
+// HOW:   tool_call/compaction rows wrap with proseRow keeping the dim "│ " gutter on continuations;
+// tool_result lines append CTX from LastPromptTokens, consistent with main OnToolResult.
 func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 	if c.turnAborting.Load() {
 		return
@@ -1226,7 +1231,7 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 	}
 	if activity.Kind == "tool_call" {
 		if activity.Tool == "compaction" && c.agentToolAgent == activity.Agent && c.lastToolArgs != "" && c.openToolName == activity.Tool {
-			fmt.Fprintf(c.Out, " %s …", c.color(colorDim, activity.Text))
+			c.writeToolRow(" " + c.color(colorDim, activity.Text) + " …")
 			return
 		}
 		c.ensureLineBreakBeforeBlock()
@@ -1235,7 +1240,9 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 		c.agentToolAgent = activity.Agent
 		c.lastToolArgs = activity.Text
 		c.openToolName = activity.Tool
-		fmt.Fprintf(c.Out, "  %s", c.color(colorDim, "│ ▸ "+activity.Text+" …"))
+		fmt.Fprint(c.Out, "  ")
+		c.startToolRow(2, c.workerToolHang())
+		c.writeToolRow(c.color(colorDim, "│ ▸ "+activity.Text+" …"))
 		return
 	}
 	if activity.Kind == "tool_result" {
@@ -1250,6 +1257,7 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 		c.ensureLineBreakBeforeBlock()
 		if c.agentToolAgent == activity.Agent && c.lastToolArgs != "" {
 			fmt.Fprintln(c.Out)
+			c.resetToolRow()
 		}
 		if c.agentToolAgent == activity.Agent {
 			c.agentToolAgent = ""
@@ -1266,6 +1274,7 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 		c.ensureLineBreakBeforeBlock()
 		if c.agentToolAgent == activity.Agent && c.lastToolArgs != "" {
 			fmt.Fprintln(c.Out)
+			c.resetToolRow()
 		}
 		if c.agentToolAgent == activity.Agent {
 			c.agentToolAgent = ""
@@ -1296,7 +1305,9 @@ func (c *Console) OnMaintenanceCall(name string, args string) {
 // appendToOpenToolLine appends args to the open tool line when it belongs to the same tool name.
 //
 // WHAT:  Returns true when the args were appended to the pending line.
-// HOW:   The pending line is identified by lastToolArgs (set while a line awaits its result) and openToolName.
+// HOW:   Writes " " + args + " …" through proseRow from the stored tool column, so appends wrap
+// at the prose width with the open row's hanging indent; the pending line is identified by
+// lastToolArgs (set while a line awaits its result) and openToolName.
 func (c *Console) appendToOpenToolLine(name string, args string) bool {
 	if c.turnAborting.Load() {
 		return false
@@ -1307,7 +1318,7 @@ func (c *Console) appendToOpenToolLine(name string, args string) bool {
 		return false
 	}
 	c.setStatusPhaseLocked("Tool", "", 0)
-	fmt.Fprintf(c.Out, " %s …", c.color(colorDim, args))
+	c.writeToolRow(" " + c.color(colorDim, args) + " …")
 	return true
 }
 
@@ -1447,12 +1458,50 @@ func (c *Console) startUserTurn() {
 	fmt.Fprintln(c.Out, c.userRule())
 }
 
-// proseWidth returns the wrap width of assistant prose: terminal columns minus one, at most 100.
+// proseWidth returns the wrap width of assistant prose and tool rows.
+//
+// WHAT:  min(terminal columns - 1, Agent.Config.TerminalWidth).
+// HOW:   Configured width caps wide terminals; Agent.Config is required, with no fallback.
 func (c *Console) proseWidth() int {
-	if w := c.terminalWidth() - 1; w < maxProseWidth {
+	if w := c.terminalWidth() - 1; w < c.Agent.Config.TerminalWidth {
 		return w
 	}
-	return maxProseWidth
+	return c.Agent.Config.TerminalWidth
+}
+
+// mainToolHang returns the continuation prefix under main tool text: 2 margin + width of "▸ ".
+func (c *Console) mainToolHang() string { return "    " }
+
+// workerToolHang returns the continuation prefix under worker tool text.
+//
+// WHAT:  Worker gutter (dim "│ ") plus the width of "▸ ", aligning under the text.
+// HOW:   "  " margin plus the dim SGR and "│ " plus two spaces. No reset follows the gutter:
+// SGR state already opened by the first row must stay active for the continuation text
+// instead of ending at the gutter. Visible text and width are unchanged (SGR is zero width).
+func (c *Console) workerToolHang() string {
+	return "  " + colorDim + "│ " + "  "
+}
+
+// startToolRow opens a tool row at col with the given continuation prefix.
+//
+// WHAT:  Records the open tool row column, content start, and hanging indent.
+// HOW:   Column/start mirror proseCol/proseStart so appends and results continue at the cursor.
+func (c *Console) startToolRow(col int, hang string) {
+	c.toolCol, c.toolStart, c.toolHang = col, col, hang
+}
+
+// resetToolRow clears the open tool row state when the line ends.
+func (c *Console) resetToolRow() { c.toolCol, c.toolStart, c.toolHang = 0, 0, "" }
+
+// writeToolRow lays out text on the open tool row at the prose width.
+//
+// WHAT:  Wraps tool text with proseRow, breaking only at spaces, continuing from the current column.
+// HOW:   Reuses the stored column/start/hang and stores the resulting column/start for later appends; SGR stays zero width.
+func (c *Console) writeToolRow(text string) {
+	r := proseRow{widthOf: c.proseWidth, w: c.proseWidth(), hang: c.toolHang, col: c.toolCol, start: c.toolStart}
+	r.layout(text)
+	fmt.Fprint(c.Out, r.out.String())
+	c.toolCol, c.toolStart = r.col, r.start
 }
 
 // marginPrefix returns the gutter that starts every row of a content block, without the marker.
@@ -1486,6 +1535,11 @@ func (c *Console) OnToolCall(name string, args string) {
 
 // renderToolCall prints the open tool line; shared by live output and session replay.
 // The caller holds the output lock.
+//
+// WHAT:  Non-worker calls lay out "  ▸ " + args + " …" through proseRow (4-column hang) and
+// leave the row open in Console state for appends and the result; the worker delegation
+// call wraps the same way without " …" and closes its row.
+// HOW:   Stores toolCol/toolStart/toolHang at the row start; continuation rows use mainToolHang.
 func (c *Console) renderToolCall(name string, args string) {
 	c.ensureLineBreakBeforeBlock()
 	c.startTurnOutput()
@@ -1502,14 +1556,21 @@ func (c *Console) renderToolCall(name string, args string) {
 	c.openToolName = name
 
 	if args == "" {
+		c.resetToolRow()
 		return
 	}
 	if name != "worker" {
-		fmt.Fprint(c.Out, "  "+c.color(colorDim, "▸ "+args+" …"))
+		fmt.Fprint(c.Out, "  ")
+		c.startToolRow(2, c.mainToolHang())
+		c.writeToolRow(c.color(colorDim, "▸ "+args+" …"))
 		return
 	}
 	// Child activity follows the delegation call, so it must start on a fresh line.
-	fmt.Fprintln(c.Out, "  "+c.color(colorDim, "▸ "+args))
+	fmt.Fprint(c.Out, "  ")
+	c.startToolRow(2, c.mainToolHang())
+	c.writeToolRow(c.color(colorDim, "▸ "+args))
+	fmt.Fprintln(c.Out)
+	c.resetToolRow()
 	c.lastToolArgs = ""
 }
 
@@ -1556,7 +1617,9 @@ func (c *Console) renderToolResult(name string, result string, showContext bool,
 //
 // WHAT:  Appends the result to the open tool line, or starts a line with gutter and "▸" when none is open.
 // HOW:   Results: ✓ green, ✗ red, "!" yellow for timeout and LARGE. ctxTokens > 0 adds a dim "ctx" figure to DONE and LARGE;
-// showDetail adds the success or error detail. The caller holds the output lock.
+// showDetail adds the success or error detail. The result part (✓/✗/! plus detail and ctx) and the
+// TIMEOUT extra row wrap through proseRow from the stored tool column/hang (worker gutter on worker
+// rows); the open-row state resets when the line ends. The caller holds the output lock.
 func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens int, showDetail bool) {
 	c.lineOpen = false
 	badge, content, _ := parseToolResult(result)
@@ -1600,14 +1663,27 @@ func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens i
 			line = " " + c.color(colorFgYellow, "! "+content)
 		}
 	default:
+		c.resetToolRow()
 		return
 	}
 	if !open {
-		fmt.Fprint(c.Out, gutter+c.color(colorDim, "▸"))
+		prefix := gutter + c.color(colorDim, "▸")
+		hang := c.mainToolHang()
+		if gutter == workerGutter {
+			hang = c.workerToolHang()
+		}
+		fmt.Fprint(c.Out, prefix)
+		c.startToolRow(proseTextWidth(prefix), hang)
 	}
-	fmt.Fprintln(c.Out, line)
+	c.writeToolRow(line)
+	fmt.Fprintln(c.Out)
+	c.resetToolRow()
 	if extra != "" {
-		fmt.Fprintln(c.Out, extra)
+		fmt.Fprint(c.Out, "    ")
+		c.startToolRow(4, "    ")
+		c.writeToolRow(strings.TrimPrefix(extra, "    "))
+		fmt.Fprintln(c.Out)
+		c.resetToolRow()
 	}
 }
 
@@ -2277,6 +2353,7 @@ func (c *Console) resetTurnState() {
 	c.lineOpen = false
 	c.toolsStarted = false
 	c.lastToolArgs = ""
+	c.resetToolRow()
 	c.agentToolAgent = ""
 }
 
