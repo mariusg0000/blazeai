@@ -50,3 +50,8 @@ Sources: `internal/console/width.go`
 ### [X] Repair contexts
 A missing model catalog entry (failed slash command) and a provider HTTP 400/422 with no assistant content create a one-shot pending context prepended to the next user input: recovery instructions, load `blazeai-help-config`, preserve the working model, provider body wrapped in untrusted `<provider-diagnostic>` tags. Consumed exactly once.
 Sources: `internal/console/console.go`
+
+### [ ] Configurable wrap width and wrapped tool lines
+Description: Prose wrap width is min(terminal columns - 1, `terminal_width`) ([config](../platform/config.md)), replacing the fixed 100. Tool lines (main and worker `▸ <purpose> …`, appended result with `✓`/`✗`/`!` detail and `ctx`) wrap at spaces to the same width through `proseRow`; continuation rows hang under the text after `▸ ` (main: 4 columns; worker: under the `│ ` gutter plus the same offset). A result appended to an open tool line continues from its current column. A tool line never runs past the wrap width.
+Acceptance: purpose longer than the width breaks at spaces with a hanging indent; the appended `✓ ctx <n>k` wraps the same way; width follows `terminal_width` and the live terminal width; short lines are unchanged.
+

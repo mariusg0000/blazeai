@@ -1,73 +1,57 @@
-# Exec profile rules
-Status: completed
+# Configurable terminal width and wrapped tool lines
+Status: active
 
 ## Request
-Standard rules file per exec profile: `{APP_HOME}/profiles/<name>.md`, loaded
-automatically by BlazeAI when present, similar to Claude's coder.md. Ensure
-it never enters compaction.
+Tool lines run past the 100-column text and look odd. Wrap them at spaces with a hanging indent like prose. Make the cap configurable: config `terminal_width`, default 100, documented in blazeai-help-config.
 
 ## Scope
-Done: optional `<name>.md` beside `<name>.json`, read once at exec start,
-rendered into the worker system prompt (`[PROFILE RULES]` before
-`[REQUEST]`) on every call, never stored in the session; empty or unreadable
-file is an error. Then write `~/blazeai/profiles/coder.md` and deploy local.
-Not done: profile folder layout, rules for `worker` tool children, changes to
-the stdout report format.
-Acceptance: `specs/runtime/exec.md` → "Profile rules".
+Done: config `terminal_width` (default 100, min 40, replaces `maxProseWidth`); console prose, rules, splash and tool lines use min(terminal-1, terminal_width); tool lines (main and worker, call and appended result) wrap at spaces with hanging indent; help skill updated.
+Not done: wrapping of other rows; changing terminal detection; a 0/unlimited value.
+Acceptance: see the `[ ]` sections in specs/console/console.md and specs/platform/config.md.
 
 ## Decisions
-- Flat `profiles/<name>.md`, not a profile folder: no storage format change.
-- Read once at process start: resume is a new process, so it picks up edits.
-- System prompt section, not task text: the system message is rebuilt every
-  call and never summarized; the compaction payload keeps the cached prefix
-  and its prompt forbids restating the system message.
-- Heading lives in `prompts/worker.md` (templates own headings), empty when
-  no rules, like `[PROJECT DIRECTIVES]` in the main prompt.
-- Report format stays the runtime's `--- result ---` block.
-- Executor for this plan: blz (`blz-background-coder`).
+- Wrap tool lines like prose (same `proseRow`), not a separate cap.
+- Absent key = 100 (default object); no migration (development status; optional key).
+- Min 40 so hanging indents never leave no room.
 
 ## Tasks
-- [X] 1. Profile rules in exec — code, tests, specs `[X]` — delivered
-  - [X] 1.1 Load `<name>.md` and render it in the worker prompt — this commit
-- [X] 2. Write `~/blazeai/profiles/coder.md`, deploy local, smoke run (depends on 1) — rules reach worker prompt
+- [ ] 1. Config `terminal_width` and help skill
+  - [ ] 1.1 config field, default, validation, tests, help skill
+- [ ] 2. Console: configurable width and wrapped tool lines (depends on 1)
+  - [ ] 2.1 use config width and wrap tool lines, tests
 
 ## Contracts
-### 1.1 Load `<name>.md` and render it in the worker prompt
-Goal: `blazeai exec -p <name>` loads optional `{APP_HOME}/profiles/<name>.md` and renders its trimmed content in the worker system prompt on every call, never in session data.
-Files: internal/headless/profile.go, internal/headless/profile_test.go, internal/headless/run.go, internal/headless/run_test.go, internal/runtime/agent_orchestration.go, internal/runtime/run_worker_test.go, internal/prompt/prompt.go, internal/prompt/prompt_test.go, prompts/worker.md
+### 1.1 Config terminal_width
+Goal: Add config key `terminal_width` (default 100, min 40) with validation and help text.
+Files: internal/config/config.go, internal/config/*_test.go, skills/blazeai-help-config.md
 Steps:
-1. `internal/headless/profile.go`: `Settings` gains `Rules string`. In `LoadSettings`, when a profile is set and its JSON loaded, read `<appHome>/profiles/<name>.md`: not-exist → `Rules` empty; other read error → error naming the file; content empty after `strings.TrimSpace` → error `<path>: profile rules are empty`; else `Rules` = trimmed content. Without `-p` the `.md` is never read.
-2. `internal/runtime/agent_orchestration.go`: `WorkerRequest` gains `Rules string`; carry it through `childParent` to the child builder (`child.Builder.Rules`). The `worker` tool path leaves it empty. It must not be added to the stored task (`task.md`) or any session message.
-3. `internal/prompt/prompt.go`: `Builder` gains `Rules string` (document it in the field list); template value `PROFILE_RULES` = trimmed `b.Rules`, substituted verbatim without variable rescanning, like `REQUEST`.
-4. `prompts/worker.md`: insert before the `[REQUEST]` line exactly:
-```
-[PROFILE RULES]
+1. Add `TerminalWidth int` with json `terminal_width` to `Config`, default 100 in the default config constructor (next to `MaxImageLongSize`).
+2. Validation: below 40 returns error `terminal_width must be at least 40`.
+3. skills/blazeai-help-config.md: add `"terminal_width": 100` to the example config and a bullet: `terminal_width` (default 100, min 40): max wrap width of console text and tool lines; effective width is min(terminal columns - 1, terminal_width); raise it on wide terminals, lower it for narrow reading width. Keep telegraphic style.
+Tests: absent key loads as 100; 40 valid; 39 and 0 fail with the exact error; existing max_image_long_size tests are the pattern.
+Do NOT: touch internal/console; add migrations or fallbacks; change other defaults.
+Verify: go build ./... && go test ./internal/config/ ./
+Stop if: config loading does not start from the defaults object (absent key would become 0).
 
-{PROFILE_RULES}
-
-```
-5. `internal/headless/run.go`: pass `req.Settings.Rules` to `WorkerRequest.Rules`.
-6. Update WHAT/HOW doc comments of changed types/functions and the package header of `internal/headless` (profiles now `.json` plus optional `.md`).
-Tests:
-- profile_test: (a) `.json` + `.md` "  rule A\n" → `Rules` == "rule A"; (b) `.json` without `.md` → `Rules` empty, no error; (c) `.md` whitespace only → error containing the `.md` path and "profile rules are empty"; (d) `.md` is a directory → error containing its path; (e) no `-p` with a stray `.md` present → `Rules` empty.
-- prompt_test: worker builder with `Rules: "rule {OS}"` → rendered prompt contains `[PROFILE RULES]\n\nrule {OS}` (no substitution) before `[REQUEST]`; with empty `Rules` the heading is present and its section empty.
-- run_worker_test: `RunWorker` with `Rules: "RULE-X"` → the system message sent to the provider contains "RULE-X"; no session message and the stored `task.md` contain "RULE-X"; on resume with `Rules: "RULE-Y"` the system message contains "RULE-Y" and not "RULE-X".
-- run_test: Execute passes settings rules to the worker request, if the existing harness exposes the request; otherwise state that it is covered by the tests above.
-- Existing tests keep passing.
-Do NOT: change the JSON profile keys or their validation; change stdout/stderr formats or exit codes; add rules to `worker` tool children; read the `.md` on every LLM call; add fallbacks.
-Verify:
-- `test -z "$(gofmt -l .)"`
-- `go vet ./...`
-- `go test -race ./internal/headless/... ./internal/prompt/... ./internal/runtime/... 2>&1 | tail -20`
-- `go build -o /tmp/blazeai .`
-Stop if: rules cannot reach the child builder without changing the `worker` tool's behavior; the compaction payload would need to differ from the baseline payload.
+### 2.1 Console width and wrapped tool lines
+Goal: Console wraps prose and tool lines at min(terminal columns - 1, Agent.Config.TerminalWidth) and never lets a tool line run past that width.
+Files: internal/console/console.go, internal/console/width.go, internal/console/*_test.go
+Steps:
+1. `proseWidth()` (console.go) uses `c.Agent.Config.TerminalWidth` instead of const `maxProseWidth`; remove the const. Tests that build a Console without Agent config set TerminalWidth 100 in their helper; no nil fallback in production code.
+2. Tool lines wrap with `proseRow`: main `renderToolCall` ("  ▸ " + args + " …"), `appendToOpenToolLine` (" " + args + " …"), worker `tool_call` in `OnAgentActivity` ("  │ ▸ " + text + " …") and its compaction append, and the result part in `renderToolResultLine` (` ✓` + detail + ` ctx <n>k`, ` ✗ detail`, ` ! detail`, plus the TIMEOUT extra row if it can exceed the width). Break only at spaces; hanging indent = 4 columns for main (2 margin + width of "▸ "), the worker gutter plus the same offset for worker rows (dim gutter on continuation rows). Keep the open tool line column in Console state (like `proseCol`/`proseStart`) so appended text and the result continue from the current column; reset it when the line ends.
+3. SGR sequences stay zero width; colors unchanged; short lines render byte-identical to now.
+4. Update the doc comments of the changed functions (WHAT/HOW).
+Tests: purpose of 250 chars at width 100 breaks at spaces, every row ≤ width, continuation rows start with the hang; result ` ✓  ctx 34k` appended to a line near the limit wraps to a new hung row; worker rows keep the `│ ` gutter on continuation; width 100 cap on terminal 200 and terminal 80 giving 79; short lines unchanged (existing tests pass).
+Do NOT: change prose wrapping of non-tool rows, the status bar, the line editor, or terminal detection; add config keys; reflow already written rows.
+Verify: go build ./... && go vet ./... && go test -race ./internal/console/ ./
+Stop if: a tool line is written from a place that cannot share the open-row state without a larger restructure.
 
 ## Current
-Task: none
-Subtask: none
-Stage: close
+Task: 1
+Subtask: 1.1
+Stage: implement
 Coder session: none
-Next action: none
+Next action: launch blz on contract 1.1
 
 ## Issues
 - none
