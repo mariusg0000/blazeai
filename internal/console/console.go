@@ -1010,7 +1010,7 @@ func (c *Console) replaySession() {
 				fmt.Fprintln(c.Out)
 			}
 			fmt.Fprintln(c.Out, c.userRule())
-			fmt.Fprintln(c.Out, userPrompt+c.userText(stripContextMarker(text)))
+			fmt.Fprintln(c.Out, c.wrappedUserMessage(stripContextMarker(text)))
 			fmt.Fprintln(c.Out, c.userRule())
 			printedTurn = true
 		case "assistant":
@@ -2090,6 +2090,20 @@ func (c *Console) userText(text string) string {
 	return c.bold(text)
 }
 
+// wrappedUserMessage renders a user message for replay at the prose width.
+//
+// WHAT:  userPrompt plus the text wrapped by wrapUserRows at proseWidth():
+// breaks only at spaces, continuation rows indented by the prompt width
+// (2 columns), each source line laid out separately, bold via userText.
+// WHY:   Replay must match live scrollback, where a submitted message is
+// repainted at the same prose width; a short message is unchanged.
+// HOW:   The prompt width is the visible width of userPrompt; the first
+// source line starts under it and later source lines start at column 0.
+// RETURNS: prompt and wrapped rows, without a trailing newline.
+func (c *Console) wrappedUserMessage(text string) string {
+	return userPrompt + wrapUserRows(text, c.proseWidth(), visibleWidth([]rune(userPrompt)), c.userText)
+}
+
 // Run starts the REPL loop. Reads input, handles slash commands, and runs agent turns.
 // Returns when the user types /exit or input ends.
 //
@@ -2115,6 +2129,7 @@ func (c *Console) Run() error {
 func (c *Console) runTTY() error {
 	c.editor = NewLineEditor(c.Out, os.Stdin, func() string { return userPrompt })
 	c.editor.SetSubmitStyle(c.userText)
+	c.editor.SetSubmitWidth(c.proseWidth)
 	defer func() { c.editor = nil }()
 	if c.statusBarHeight() >= 3 {
 		c.editor.SetStatusLine(c.idleStatusLine)

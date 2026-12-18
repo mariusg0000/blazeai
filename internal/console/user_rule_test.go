@@ -3,6 +3,7 @@
 package console
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 	"testing"
@@ -20,6 +21,88 @@ func TestReplayUserMessageFramedByRules(t *testing.T) {
 	want := rule + "\n❯ hi\n" + rule + "\n\n● reply\n"
 	if got := stripANSICodes(raw); !strings.Contains(got, want) {
 		t.Errorf("framed replay wrong:\n%q\nwant contains %q", got, want)
+	}
+}
+
+// TestReplayUserMessageWrapsAtProseWidth verifies replay wraps a long user
+// message at the prose width like live submit: rows fit, breaks at spaces,
+// continuations indented 2, and rows identical to the live editor repaint.
+func TestReplayUserMessageWrapsAtProseWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		term  int
+		width int
+	}{
+		{"terminal 200 width 100", 200, 100},
+		{"terminal 80 width 79", 80, 79},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := wrappedWords250()
+			agent := mockAgent(t)
+			agent.Session.Messages = []session.Message{{Role: "user", Content: buf}}
+			out := &bytes.Buffer{}
+			c := &Console{Out: out, Agent: agent}
+			c.terminalWidthFn = func() int { return tc.term }
+			c.replaySession()
+
+			rule := strings.Repeat("\u2500", tc.width)
+			lines := strings.Split(strings.TrimSuffix(stripANSICodes(out.String()), "\n"), "\n")
+			start, end := -1, -1
+			for i, line := range lines {
+				if line == rule && start < 0 {
+					start = i
+				} else if line == rule && start >= 0 {
+					end = i
+					break
+				}
+			}
+			if start < 0 || end < 0 {
+				t.Fatalf("rules not found in replay %q", stripANSICodes(out.String()))
+			}
+			rows := lines[start+1 : end]
+			if len(rows) < 3 {
+				t.Fatalf("replay rows = %d, want at least 3 at width %d: %q", len(rows), tc.width, rows)
+			}
+			for i, row := range rows {
+				if got := len([]rune(row)); got > tc.width {
+					t.Fatalf("row %d visible width %d > %d: %q", i, got, tc.width, row)
+				}
+			}
+			if !strings.HasPrefix(rows[0], "\u276f ") {
+				t.Fatalf("first replay row = %q, want prompt prefix", rows[0])
+			}
+			for i, row := range rows[1:] {
+				if !strings.HasPrefix(row, "  ") || strings.HasPrefix(row, "   ") {
+					t.Fatalf("continuation row %d = %q, want exactly 2 leading spaces", i+1, row)
+				}
+			}
+			joined := append([]string{strings.TrimPrefix(rows[0], "\u276f ")}, rows[1:]...)
+			if got, want := strings.Fields(strings.Join(joined, "\n")), strings.Fields(buf); strings.Join(got, " ") != strings.Join(want, " ") {
+				t.Fatalf("replay words lost or split:\ngot  %q\nwant %q", got, want)
+			}
+
+			// Live editor submitted rows must match replay rows.
+			liveOut := &bytes.Buffer{}
+			width := tc.width
+			e := &LineEditor{out: liveOut, cols: tc.term, buf: []rune(buf), pos: len(buf)}
+			e.prompt = func() string { return userPrompt }
+			e.SetSubmitStyle(func(s string) string { return "\x1b[1m" + s + "\x1b[0m" })
+			e.SetSubmitWidth(func() int { return width })
+			screen := &vscreen{cols: tc.term}
+			e.render()
+			screen.feed(liveOut.String())
+			liveOut.Reset()
+			e.acceptLine(buf)
+			screen.feed(liveOut.String())
+			if screen.row != len(rows) {
+				t.Fatalf("live cursor row %d, want %d replay rows (live %q)", screen.row, len(rows), screen.rows)
+			}
+			for i, row := range rows {
+				if got := string(screen.rows[i]); got != row {
+					t.Fatalf("live row %d = %q, want replay row %q", i, got, row)
+				}
+			}
+		})
 	}
 }
 

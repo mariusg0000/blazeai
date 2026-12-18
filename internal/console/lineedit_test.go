@@ -263,6 +263,147 @@ func TestLineEditorSubmitStyleKeepsRowsAndCursor(t *testing.T) {
 	}
 }
 
+// wrappedWords250 returns a 249-column buffer of 4-letter words joined by spaces.
+func wrappedWords250() string {
+	words := make([]string, 50)
+	for i := range words {
+		words[i] = "word"
+	}
+	return strings.Join(words, " ")
+}
+
+// TestLineEditorSubmitWrapsAtSubmitWidth verifies a long submitted buffer is
+// repainted at the submit width: rows fit, breaks are at spaces, continuation
+// rows are indented by the prompt width, no word is lost, the header stays,
+// the notify row is deleted, and the cursor ends below the message.
+func TestLineEditorSubmitWrapsAtSubmitWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cols  int
+		width int
+	}{
+		{"terminal 200 width 100", 200, 100},
+		{"terminal 80 width 79", 80, 79},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := wrappedWords250()
+			out := &bytes.Buffer{}
+			e := &LineEditor{out: out, cols: tc.cols, buf: []rune(buf), pos: len(buf)}
+			e.prompt = func() string { return userPrompt }
+			e.SetHeader("[USER]")
+			e.SetSubmitStyle(func(s string) string { return colorUserText + s + colorReset })
+			e.SetSubmitWidth(func() int { return tc.width })
+			e.SetStatusLine(func() string { return "BARLINE" })
+			e.notifyActive = true
+			e.notify = "NOTE"
+			screen := &vscreen{cols: tc.cols}
+			e.render()
+			screen.feed(out.String())
+			out.Reset()
+
+			e.acceptLine(buf)
+			if !strings.Contains(out.String(), "\x1b[J") {
+				t.Fatalf("wrapped submit did not clear to end of screen: %q", out.String())
+			}
+			screen.feed(out.String())
+
+			if screen.row < 2 || screen.col != 0 {
+				t.Fatalf("cursor at (%d,%d), want last row+1 col 0", screen.row, screen.col)
+			}
+			if got := string(screen.rows[0]); got != "[USER]" {
+				t.Fatalf("row 0 = %q, want header [USER] after notify delete", got)
+			}
+			for _, row := range screen.rows {
+				if strings.Contains(string(row), "BARLINE") {
+					t.Fatalf("status lane left in committed rows: %q", screen.rows)
+				}
+			}
+			rows := screen.rows[1:screen.row]
+			if len(rows) < 3 {
+				t.Fatalf("wrapped rows = %d, want at least 3 at width %d: %q", len(rows), tc.width, screen.rows)
+			}
+			for i, row := range rows {
+				if len(row) > tc.width {
+					t.Fatalf("row %d visible width %d > %d: %q", i+1, len(row), tc.width, string(row))
+				}
+			}
+			if got := string(rows[0]); !strings.HasPrefix(got, "\u276f ") {
+				t.Fatalf("first wrapped row = %q, want prompt prefix", got)
+			}
+			for i, row := range rows[1:] {
+				if got := string(row); !strings.HasPrefix(got, "  ") || strings.HasPrefix(got, "   ") {
+					t.Fatalf("continuation row %d = %q, want exactly 2 leading spaces", i+2, got)
+				}
+			}
+			var joined []string
+			for _, row := range rows {
+				joined = append(joined, strings.TrimPrefix(string(row), "\u276f "))
+			}
+			if got, want := strings.Fields(strings.Join(joined, "\n")), strings.Fields(buf); strings.Join(got, " ") != strings.Join(want, " ") {
+				t.Fatalf("words lost or split at non-space:\ngot  %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// TestLineEditorSubmitShortUnchangedAtSubmitWidth verifies a short submitted
+// message produces byte-identical output with and without a submit width.
+func TestLineEditorSubmitShortUnchangedAtSubmitWidth(t *testing.T) {
+	capture := func(withWidth bool) string {
+		out := &bytes.Buffer{}
+		e := &LineEditor{out: out, cols: 80, buf: []rune("hi"), pos: 2}
+		e.prompt = func() string { return userPrompt }
+		e.SetHeader("[USER]")
+		e.SetSubmitStyle(func(s string) string { return colorUserText + s + colorReset })
+		if withWidth {
+			e.SetSubmitWidth(func() int { return 79 })
+		}
+		e.notifyActive = true
+		e.notify = "NOTE"
+		e.render()
+		out.Reset()
+		e.acceptLine("hi")
+		return out.String()
+	}
+	if got, want := capture(true), capture(false); got != want {
+		t.Fatalf("short submit with width = %q, want byte-identical %q", got, want)
+	}
+}
+
+// TestLineEditorSubmitWrapsPerSourceLine verifies a multi-line buffer wraps
+// per source line: the second line starts at column 0 and its continuation
+// rows are indented by the prompt width.
+func TestLineEditorSubmitWrapsPerSourceLine(t *testing.T) {
+	buf := "aaaa bbbb cccc dddd eeee ffff\ngggg hhhh iiii jjjj kkkk llll"
+	out := &bytes.Buffer{}
+	e := &LineEditor{out: out, cols: 200, buf: []rune(buf), pos: len(buf)}
+	e.prompt = func() string { return userPrompt }
+	e.SetSubmitStyle(func(s string) string { return colorUserText + s + colorReset })
+	e.SetSubmitWidth(func() int { return 20 })
+	screen := &vscreen{cols: 200}
+	e.render()
+	screen.feed(out.String())
+	out.Reset()
+
+	e.acceptLine(buf)
+	screen.feed(out.String())
+
+	want := []string{
+		"\u276f aaaa bbbb cccc",
+		"  dddd eeee ffff",
+		"gggg hhhh iiii jjjj",
+		"  kkkk llll",
+	}
+	for i, w := range want {
+		if got := string(screen.rows[i]); got != w {
+			t.Fatalf("row %d = %q, want %q (all rows %q)", i, got, w, screen.rows)
+		}
+	}
+	if screen.row != len(want) || screen.col != 0 {
+		t.Fatalf("cursor at (%d,%d), want (%d,0)", screen.row, screen.col, len(want))
+	}
+}
+
 // vscreen is a minimal terminal model for frame tests: rows of runes and one
 // cursor, with wrap at cols and the CSI moves, erases, and line delete the
 // line editor emits.

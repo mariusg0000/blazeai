@@ -51,6 +51,7 @@ type LineEditor struct {
 	notifyActive  bool
 	header        string
 	submitStyle   func(string) string
+	submitWidth   func() int
 	startCols     int
 	rows          int
 	cols          int
@@ -393,10 +394,27 @@ func (e *LineEditor) SetHeader(header string) {
 // WHY:   Submitted user text stays colored in scrollback while live typing is not.
 // HOW:   The frame is repainted once with the styled text before the line is committed.
 // Styles are CSI sequences, which the cursor math skips, so row bookkeeping is unchanged.
+// When a submit width is also set and the buffer wraps at it, fn is applied per source line
+// by wrapUserRows; the visible styling is the same.
 func (e *LineEditor) SetSubmitStyle(fn func(string) string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.submitStyle = fn
+}
+
+// SetSubmitWidth registers the wrap width for the submitted repaint.
+//
+// WHAT:  fn returns the column width at which a submitted buffer is re-wrapped;
+// a nil fn disables wrapping and keeps the full-terminal submitted repaint.
+// WHY:   The editor knows the terminal width but not the configured prose width;
+// the console supplies Console.proseWidth so submitted rows match other prose.
+// HOW:   Read only on submit of a non-empty line; live typing render and its
+// cursor math are untouched. A buffer that already fits is repainted exactly
+// as without this hook.
+func (e *LineEditor) SetSubmitWidth(fn func() int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.submitWidth = fn
 }
 
 // topRows returns the number of frame rows drawn above the buffer row.
@@ -647,11 +665,15 @@ func (e *LineEditor) endFrame(suffix string) {
 // WHAT:  Commits a non-empty line with a trailing newline, or erases an empty frame.
 // WHY:   Empty Enter must not leave a blank prompt line in scrollback; runTTY then
 // re-prompts on a clean line. Non-empty Enter keeps the normal submitted-line layout.
-// HOW:   Repaints once with the submit style, then delegates to endFrame plus
-// eraseNotifyLine for content; clearFrame otherwise.
+// HOW:   When a submit width is set and the buffer does not fit it, the wrapped
+// repaint commits the frame itself; otherwise repaints once with the submit
+// style, then delegates to endFrame plus eraseNotifyLine; clearFrame for empty.
 func (e *LineEditor) acceptLine(line string) {
 	if line == "" {
 		e.clearFrame()
+		return
+	}
+	if e.repaintSubmittedWrapped() {
 		return
 	}
 	e.repaintSubmitted()
@@ -663,7 +685,8 @@ func (e *LineEditor) acceptLine(line string) {
 //
 // WHAT:  Rewrites the submitted rows so they stay colored in scrollback.
 // HOW:   No-op without a submit style; otherwise the frame is drawn exactly as a
-// live render, with the buffer text replaced by its styled form.
+// live render, with the buffer text replaced by its styled form. Used when no
+// submit width is set or the buffer already fits the submit width.
 func (e *LineEditor) repaintSubmitted() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -671,6 +694,147 @@ func (e *LineEditor) repaintSubmitted() {
 		return
 	}
 	e.renderBody(e.submitStyle(string(e.buf)))
+}
+
+// repaintSubmittedWrapped repaints a submitted buffer wrapped at the submit width.
+//
+// WHAT:  Rewrites the frame with the buffer laid out by wrapUserRows at the
+// submit width, clears to the end of the screen, commits one newline, and
+// deletes the notify row when one is shown; reports whether it handled submit.
+// WHY:   Submitted rows must end at the prose width instead of spanning the
+// full terminal, while the user rule and turn output that follow keep their
+// position on the row after the message.
+// HOW:   Returns false without a submit width, or when every source line fits
+// the width and the terminal, so the caller keeps the byte-identical old
+// repaint. Otherwise the frame is rebuilt from its origin: notify and header
+// rows as in a live render, then prompt plus wrapped rows (CSI K clears
+// each shortened row tail), then CSI J erases the old full-width rows and
+// any status lane below. The notify delete uses
+// the wrapped row count, not the live full-width row count.
+func (e *LineEditor) repaintSubmittedWrapped() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.submitWidth == nil {
+		return false
+	}
+	width := e.submitWidth()
+	if width <= 0 {
+		return false
+	}
+	prompt := ""
+	if e.prompt != nil {
+		prompt = e.prompt()
+	}
+	promptWidth := visibleWidth([]rune(prompt))
+	if prompt == "" {
+		promptWidth = e.startCols
+	}
+	if submitFitsWidth(string(e.buf), width, promptWidth, e.cols) {
+		return false
+	}
+	wrapped := wrapUserRows(string(e.buf), width, promptWidth, e.submitStyle)
+	wrappedRows := strings.Count(wrapped, "\n") + 1
+
+	var b strings.Builder
+	b.WriteString("\x1b[?25l")
+	if e.lastCursorRow > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", e.lastCursorRow)
+	}
+	b.WriteString("\r")
+	if e.notifyActive {
+		b.WriteString(e.notify)
+		b.WriteString("\x1b[K")
+		b.WriteString("\n")
+	}
+	if e.header != "" {
+		b.WriteString(e.header)
+		b.WriteString("\x1b[K")
+		b.WriteString("\n")
+	}
+	b.WriteString(prompt)
+	rows := strings.Split(wrapped, "\n")
+	for i, row := range rows {
+		b.WriteString(row)
+		if i < len(rows)-1 {
+			b.WriteString("\x1b[K\n")
+		}
+	}
+	b.WriteString("\x1b[J")
+	b.WriteString("\x1b[?25h")
+	b.WriteString("\n")
+	if e.notifyActive {
+		totalRows := e.topRows() + wrappedRows
+		fmt.Fprintf(&b, "\x1b[%dA", totalRows)
+		b.WriteString("\x1b[1M")
+		if totalRows > 1 {
+			fmt.Fprintf(&b, "\x1b[%dB", totalRows-1)
+		}
+		e.notifyActive = false
+		e.notify = ""
+	}
+	fmt.Fprint(e.out, b.String())
+	e.lastCursorRow = 0
+	return true
+}
+
+// submitFitsWidth reports whether text already fits width on every source line.
+//
+// WHAT:  The first source line starts at firstCol columns, later lines at column 0;
+// a line fits when its visible width plus its start fits both width and cols.
+// WHY:   A fitting buffer needs no re-wrap, so the old repaint stays byte-identical.
+func submitFitsWidth(text string, width, firstCol, cols int) bool {
+	for i, line := range strings.Split(text, "\n") {
+		start := 0
+		if i == 0 {
+			start = firstCol
+		}
+		w := visibleWidth([]rune(line))
+		if start+w > width || (cols > 0 && start+w > cols) {
+			return false
+		}
+	}
+	return true
+}
+
+// wrapUserRows lays out submitted user text at a wrap width.
+//
+// WHAT:  Each source line (split at '\n') is laid out separately with proseRow:
+// breaks only at spaces (proseRow splits a word wider than the row), and
+// continuation rows are indented by firstCol spaces, under the text after the
+// prompt. The first source line starts at column firstCol, later lines at 0.
+// Style, when set, is applied per source line and is zero width to proseRow.
+// HOW:   Rows are joined with '\n' and no trailing newline is added; a width
+// of zero or less returns the styled text unchanged.
+// RETURNS: wrapped rows for text, without the prompt.
+func wrapUserRows(text string, width, firstCol int, style func(string) string) string {
+	if style != nil && width <= 0 {
+		return style(text)
+	}
+	if width <= 0 {
+		return text
+	}
+	if firstCol < 0 {
+		firstCol = 0
+	}
+	hang := strings.Repeat(" ", firstCol)
+	var b strings.Builder
+	for i, line := range strings.Split(text, "\n") {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		styled := line
+		if style != nil {
+			styled = style(line)
+		}
+		start := 0
+		if i == 0 {
+			start = firstCol
+		}
+		r := proseRow{widthOf: func() int { return width }, w: width, hang: hang, col: start, start: start}
+		r.layout(styled)
+		b.WriteString(r.out.String())
+	}
+	return b.String()
 }
 
 // clearFrame erases the whole live frame without emitting a newline.
