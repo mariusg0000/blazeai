@@ -25,7 +25,7 @@ Sources: `internal/tools/shell.go`, `internal/tools/shell_process_linux.go`
 Sources: `internal/tools/read_file.go`, `internal/tools/write_file.go`
 
 ### [X] replace_block
-`file_path` plus required `blocks` array of `{old_block, new_block}` (no single-block form). Exact byte matching against the original disk content; per-block failures: `not found`, `K matches (lines …)`, `overlaps block M` (touching ranges allowed). Any failure writes nothing and returns `error: no changes written`, one `block N: …` line per failure, and reload guidance. Replacements are spliced at the original offsets from the end backward; an empty `new_block` deletes; success `ok: N block(s) replaced`; permission bits are preserved.
+`file_path` plus required `blocks` array of `{old_block, new_block}` (no single-block form). Exact byte matching against the original disk content; per-block failures: `not found`, `K matches (lines …)`, `overlaps block M` (touching ranges allowed). Any failure writes nothing and returns `error: no changes written`, one `block N: …` line per failure, and reload guidance. Replacements are spliced at the original offsets from the end backward; an empty `new_block` deletes; success `ok: N block(s) replaced`; permission bits are preserved. Label: `Editing: <path> — <purpose>`; path relative to the work dir, or `…/<base name>` outside it.
 Sources: `internal/tools/replace_block.go`
 
 ### [X] load_skill, compact, worker tools

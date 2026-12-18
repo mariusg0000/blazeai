@@ -332,6 +332,15 @@ func TestReplaceBlockFormatArgsFallback(t *testing.T) {
 	}
 }
 
+// TestReplaceBlockFormatArgsOutsideWorkDir verifies a file outside the work dir shows only its base name.
+func TestReplaceBlockFormatArgsOutsideWorkDir(t *testing.T) {
+	r := NewReplaceBlockTool(func() string { return "/path/to" })
+	result := r.FormatArgs(json.RawMessage(`{"purpose":"Fix typo","file_path":"/home/u/blazeai/memory/025-report.md","old_block":"old","new_block":"new"}`))
+	if result != "Editing: …/025-report.md — Fix typo" {
+		t.Errorf("FormatArgs() = %q, want %q", result, "Editing: …/025-report.md — Fix typo")
+	}
+}
+
 // TestRegistryReadFileFormatArgsWithPurpose verifies the registry dispatches to read_file
 // FormatArgs and returns the purpose text when set.
 func TestRegistryReadFileFormatArgsWithPurpose(t *testing.T) {

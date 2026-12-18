@@ -117,8 +117,9 @@ func (t *ReplaceBlockTool) displayPath(path string) string {
 		return path
 	}
 	rel, err := filepath.Rel(workDir, path)
-	if err != nil {
-		return path
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		// Outside the work dir a relative path is a long "../../.." chain; the base name suffices.
+		return "…/" + filepath.Base(path)
 	}
 	return rel
 }
