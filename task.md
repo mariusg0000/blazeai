@@ -61,3 +61,5 @@ Next action: wait for the user; then remove all bench worktrees and branches.
 - blz20k: session ea10de, T0 2026-12-18T13:24:09Z, T1 2026-12-18T13:25:05Z, round 1, 1 compaction
 
 ## Round 5 — contract-3 (read-only exec workers, ~28 files), blz profile 48k
+- BASE3: 8cc9f2e
+- coder-haiku-low: agent a5eeb99e0b192fc9c, T0 2026-12-18T13:27:46Z

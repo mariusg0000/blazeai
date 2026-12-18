@@ -139,3 +139,26 @@ Session e938fc: 15 requests, 260,808 input (55,268 uncached, 205,540 cached), 11
 ## Round 4 — blz with 20k context (contract-2)
 
 Session ea10de: 16 requests, 182,595 input (33,655 uncached, 148,940 cached), 11,055 output (3,181 reasoning); 48 s executor, 56 s T0→T1; Verify pass, 9/9 tests, 0 findings (minor: redundant hasSession, as in round 2 blz). One compaction mid-edit (after the retention.go edit, summary.md 6 KB); work resumed correctly, cost one extra re-read of main.go.
+
+## Round 5 — contract-3 (read-only exec workers, 30 files), BASE3 8cc9f2e, blz 48k
+
+| Metric | coder-haiku-low | blz 48k |
+|---|---|---|
+| Requests | 20 | 13 |
+| Input (uncached) | 40 | 40,252 |
+| Cache write | 107,996 | 0 (not reported) |
+| Cache read | 1,406,508 | 296,432 |
+| Input total | 1,514,544 | 336,684 |
+| Output (reasoning) | 26,541 (n/a) | 8,914 (2,551) |
+| Tool calls | 63 | 12 (batched shell/python edits) |
+| Executor duration | 132 s | 49 s |
+| Q1 Verify | 4/4 Y | 4/4 Y |
+| Q2 Compliance | 2 test doubles outside Files (allowed, reported) | same |
+| Q3 Findings (B/M/m) | 0/0/1 (no doc on ReadOnly methods) | 0/0/1 (script-generated boilerplate docs, "the s *ShellTool tool") |
+| Q4 Tests (/18) | 18/18 | 18/18 (workerToolNames test uses real tools) |
+| Diff | 30 files, +225 −10 | 30 files, +280 −11 |
+| Q6 Rounds | 1 | 1 |
+| Commit | e9abfd4 | see bench3/blz48k |
+
+No compaction in the blz run (13 requests, batched edits kept the context small).
+Conclusion: equal correctness; blz 2.7x faster, ~4.5x fewer input tokens, ~3x fewer output tokens; uncached input 40k vs ~0.
