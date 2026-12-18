@@ -2311,17 +2311,18 @@ func TestOneWorkerPerResponse(t *testing.T) {
 	}
 }
 
-// TestContextMarkerDeadlineParts verifies the deadline part joins the estimate part, or stands alone without an estimate.
+// TestContextMarkerDeadlineParts verifies the deadline part joins the estimate part and precedes the now part.
 func TestContextMarkerDeadlineParts(t *testing.T) {
+	nowPart := fixMarkerClock(t)
 	cases := []struct {
 		name     string
 		deadline time.Duration
 		estimate *int
 		want     string
 	}{
-		{name: "estimate and minutes", deadline: 7*time.Minute + 30*time.Second, estimate: intPtr(5000), want: "\n\n[context: ~5k/100k tokens used, ~285 KB free, 7m left]"},
-		{name: "seconds only", deadline: 40*time.Second + 500*time.Millisecond, want: "\n\n[context: 40s left]"},
-		{name: "expired", deadline: -time.Second, want: "\n\n[context: 0s left]"},
+		{name: "estimate and minutes", deadline: 7*time.Minute + 30*time.Second, estimate: intPtr(5000), want: "\n\n[context: ~5k/100k tokens used, ~285 KB free, 7m left, " + nowPart + "]"},
+		{name: "seconds only", deadline: 40*time.Second + 500*time.Millisecond, want: "\n\n[context: 40s left, " + nowPart + "]"},
+		{name: "expired", deadline: -time.Second, want: "\n\n[context: 0s left, " + nowPart + "]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2347,16 +2348,24 @@ func TestContextMarkerDeadlineParts(t *testing.T) {
 	}
 }
 
-// TestContextMarkerNoPartsWritesNothing verifies no marker is written without an estimate or deadline.
+// TestContextMarkerNoPartsWritesNothing verifies a marker without estimate or deadline carries only the now part
+// on the first call, and nothing while the now part is not due.
 func TestContextMarkerNoPartsWritesNothing(t *testing.T) {
+	nowPart := fixMarkerClock(t)
 	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {})
 	defer server.Close()
 	agent.Session.Messages = []session.Message{{Role: "user", Content: "hi"}}
 	if err := agent.writeContextMarker(""); err != nil {
 		t.Fatalf("writeContextMarker() error: %v", err)
 	}
-	if got := agent.Session.Messages[0].Content; got != "hi" {
-		t.Errorf("content = %q, want unchanged", got)
+	if got := agent.Session.Messages[0].Content; got != "hi\n\n[context: "+nowPart+"]" {
+		t.Errorf("first call content = %q, want now-only marker", got)
+	}
+	if err := agent.writeContextMarker(""); err != nil {
+		t.Fatalf("writeContextMarker() error: %v", err)
+	}
+	if got := agent.Session.Messages[0].Content; got != "hi\n\n[context: "+nowPart+"]" {
+		t.Errorf("second call content = %q, want unchanged", got)
 	}
 }
 

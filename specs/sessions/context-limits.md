@@ -18,6 +18,11 @@ An agent with a deadline (`Agent.Deadline`, zero = none) gets `, <T> left` in th
 Rationale: a worker or daemon killed at its timeout loses its report; knowing the remaining time lets it report progress first.
 Sources: `internal/runtime/runtime.go` (`writeContextMarker`, `formatTimeLeft`), `internal/runtime/agent_orchestration.go` (`runChild`), `prompts/worker.md`, `prompts/transport.daemon.md`
 
+### [X] Current time in the context marker
+Every agent appends `now:YYYY-MM-DD HH:MM` (host local time, no zone) as the last marker part: `[context: ~Nk/Mk tokens used, ~F KB free, <T> left, now:2026-12-18 19:17]`, or `[context: now:...]` when it is the only part. Sent on the agent's first placed marker, then only when more than 5 minutes passed since the last one sent, and on the first marker after a successful compaction. The last-sent time lives in memory only (a new process or child sends it again) and advances only when the marker is placed and saved. No prompt explains it.
+Rationale: the model sees session age, gaps between tool calls, and idle time between user messages at near-zero token cost; sparse sending keeps markers short.
+Sources: `internal/runtime/runtime.go` (`writeContextMarker`, `compact`)
+
 ### [X] Output bound
 After each tool call (not `worker_done`) plain-string results are bounded, in bytes: free = max(0, threshold − estimate) × 3 (no estimate: threshold × 3), total = threshold × 3, max = 200000.
 - A result passes unchanged when at most 4000 bytes or at most min(max, 90% of free).

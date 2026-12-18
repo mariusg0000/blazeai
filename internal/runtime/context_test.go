@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mariusg0000/blazeai/internal/provider"
 	"github.com/mariusg0000/blazeai/internal/session"
@@ -69,9 +70,20 @@ func lastRequestContent(t *testing.T, body string) string {
 	return text
 }
 
-// TestRunTurnContextMarkerOnSecondCall verifies the usage marker tags the newest tool message below threshold,
-// is persisted, and is absent before any usage report exists; no compaction runs below threshold.
+// fixMarkerClock pins the context marker clock to 2026-12-18 19:17 local time and returns the formatted now part.
+func fixMarkerClock(t *testing.T) string {
+	t.Helper()
+	fixed := time.Date(2026, 12, 18, 19, 17, 0, 0, time.Local)
+	prev := markerNow
+	markerNow = func() time.Time { return fixed }
+	t.Cleanup(func() { markerNow = prev })
+	return "now:2026-12-18 19:17"
+}
+
+// TestRunTurnContextMarkerOnSecondCall verifies the first marker carries only the now part, the usage marker
+// tags the newest tool message below threshold without repeating now, is persisted, and no compaction runs below threshold.
 func TestRunTurnContextMarkerOnSecondCall(t *testing.T) {
+	nowPart := fixMarkerClock(t)
 	const marker = "\n\n[context: ~5k/100k tokens used, ~285 KB free]"
 	var bodies []string
 	summarizerCalls := 0
@@ -100,8 +112,8 @@ func TestRunTurnContextMarkerOnSecondCall(t *testing.T) {
 	if len(bodies) != 2 {
 		t.Fatalf("main calls = %d, want 2", len(bodies))
 	}
-	if strings.Contains(bodies[0], "[context:") {
-		t.Error("first call of a new session has a context marker")
+	if got := lastRequestContent(t, bodies[0]); !strings.HasSuffix(got, "\n\n[context: "+nowPart+"]") {
+		t.Errorf("first call last message = %q, want now-only marker", got)
 	}
 	if got := lastRequestContent(t, bodies[1]); !strings.HasSuffix(got, marker) {
 		t.Errorf("second call last message = %q, want suffix %q", got, marker)
@@ -118,13 +130,14 @@ func TestRunTurnContextMarkerOnSecondCall(t *testing.T) {
 // TestAppendContextMarkerFormatsFreeSpace verifies the marker shows token usage and free KB before compaction,
 // and clamps free space at 0 when the estimate is at or above the threshold.
 func TestAppendContextMarkerFormatsFreeSpace(t *testing.T) {
+	nowPart := fixMarkerClock(t)
 	cases := []struct {
 		name     string
 		estimate int
 		want     string
 	}{
-		{name: "below threshold", estimate: 40000, want: "\n\n[context: ~40k/100k tokens used, ~180 KB free]"},
-		{name: "above threshold", estimate: 120000, want: "\n\n[context: ~120k/100k tokens used, ~0 KB free]"},
+		{name: "below threshold", estimate: 40000, want: "\n\n[context: ~40k/100k tokens used, ~180 KB free, " + nowPart + "]"},
+		{name: "above threshold", estimate: 120000, want: "\n\n[context: ~120k/100k tokens used, ~0 KB free, " + nowPart + "]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,6 +153,105 @@ func TestAppendContextMarkerFormatsFreeSpace(t *testing.T) {
 				t.Errorf("content = %q, want suffix %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestContextMarkerNowPart verifies the now part is due on the first marker and after more than 5 minutes
+// since the last one sent; exactly 5 minutes is not due.
+func TestContextMarkerNowPart(t *testing.T) {
+	base := time.Date(2026, 12, 18, 19, 17, 0, 0, time.Local)
+	clock := base
+	prev := markerNow
+	markerNow = func() time.Time { return clock }
+	t.Cleanup(func() { markerNow = prev })
+
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {})
+	defer server.Close()
+	steps := []struct {
+		at   time.Time
+		part string
+	}{
+		{base, "now:2026-12-18 19:17"},
+		{base.Add(4 * time.Minute), ""},
+		{base.Add(5 * time.Minute), ""},
+		{base.Add(11 * time.Minute), "now:2026-12-18 19:28"},
+	}
+	for i, st := range steps {
+		clock = st.at
+		agent.Session.Messages = append(agent.Session.Messages, session.Message{Role: "user", Content: "m"})
+		if err := agent.writeContextMarker(""); err != nil {
+			t.Fatalf("step %d: writeContextMarker() error: %v", i, err)
+		}
+		want := "m"
+		if st.part != "" {
+			want += "\n\n[context: " + st.part + "]"
+		}
+		got, _ := agent.Session.Messages[len(agent.Session.Messages)-1].Content.(string)
+		if got != want {
+			t.Errorf("step %d: content = %q, want %q", i, got, want)
+		}
+	}
+}
+
+// TestContextMarkerNowWaitsForPlacement verifies an unplaced marker keeps the now part due for the next placed marker.
+func TestContextMarkerNowWaitsForPlacement(t *testing.T) {
+	base := time.Date(2026, 12, 18, 19, 17, 0, 0, time.Local)
+	prev := markerNow
+	markerNow = func() time.Time { return base }
+	t.Cleanup(func() { markerNow = prev })
+
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {})
+	defer server.Close()
+	agent.Session.Messages = []session.Message{{Role: "assistant", Content: "a"}}
+	if err := agent.writeContextMarker(""); err != nil {
+		t.Fatalf("writeContextMarker() error: %v", err)
+	}
+	if !agent.contextTimeSent.IsZero() {
+		t.Fatal("timestamp recorded although no marker was placed")
+	}
+	agent.Session.Messages = append(agent.Session.Messages, session.Message{Role: "user", Content: "m"})
+	if err := agent.writeContextMarker(""); err != nil {
+		t.Fatalf("writeContextMarker() error: %v", err)
+	}
+	got, _ := agent.Session.Messages[1].Content.(string)
+	if got != "m\n\n[context: now:2026-12-18 19:17]" {
+		t.Errorf("content = %q, want now-only marker", got)
+	}
+}
+
+// TestRunTurnCompactionResetsContextMarkerNow verifies the marker after a compaction carries the now part
+// even within 5 minutes of the last marker.
+func TestRunTurnCompactionResetsContextMarkerNow(t *testing.T) {
+	base := time.Date(2026, 12, 18, 19, 17, 0, 0, time.Local)
+	prev := markerNow
+	markerNow = func() time.Time { return base }
+	t.Cleanup(func() { markerNow = prev })
+
+	summary := validSummaryForRuntime("reset summary")
+	var mainBodies []string
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if isSummarizerBody(body) {
+			writeSSETextUsage(w, summary, 1)
+			return
+		}
+		mainBodies = append(mainBodies, string(body))
+		if len(mainBodies) == 1 {
+			writeSSEToolUsage(w, "call_1", "compact", "{}", 5)
+			return
+		}
+		writeSSETextUsage(w, "Done", 5)
+	})
+	defer server.Close()
+	if err := agent.RunTurn(context.Background(), "compact task"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	if len(mainBodies) != 2 {
+		t.Fatalf("main calls = %d, want 2", len(mainBodies))
+	}
+	const suffix = "\n\n[context: now:2026-12-18 19:17]"
+	if got := lastRequestContent(t, mainBodies[1]); !strings.HasSuffix(got, suffix) {
+		t.Errorf("second call last message = %q, want suffix %q", got, suffix)
 	}
 }
 

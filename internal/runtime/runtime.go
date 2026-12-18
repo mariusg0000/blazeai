@@ -140,6 +140,8 @@ type Agent struct {
 	compactionRequested bool
 	// namePending is set while the session is empty and unnamed; the first persisted assistant message names it.
 	namePending bool
+	// contextTimeSent is the time of the last context marker that carried a "now:" part; zero = due.
+	contextTimeSent time.Time
 
 	// jobs holds background shell jobs; see jobs.go.
 	jobs jobRegistry
@@ -742,6 +744,9 @@ func (a *Agent) compact(ctx context.Context, payload []session.Message, toolDefs
 	if a.Handler != nil && compacted {
 		a.Handler.OnMaintenanceResult("compaction", okResult)
 	}
+	if compacted {
+		a.contextTimeSent = time.Time{}
+	}
 	return compacted, nil
 }
 
@@ -840,7 +845,7 @@ func messageChars(msg session.Message) int {
 
 // appendContextMarker tags the newest user or tool message with the context usage before a model call.
 //
-// WHAT:  Appends "[context: ~Nk/Mk tokens used, ~F KB free]" (plus ", <T> left" when Deadline is set) to the last session message when it is user or tool, then persists.
+// WHAT:  Appends "[context: ~Nk/Mk tokens used, ~F KB free]" (plus ", <T> left" when Deadline is set and the now part when due) to the last session message when it is user or tool, then persists.
 // WHY:   The model sees its usage against the threshold and can request compaction at a natural break.
 // HOW:   k values round to the nearest thousand. F = max(0, threshold-estimate)*3 bytes, rounded to the nearest KB:
 // the factor 3 matches the estimate's characters per token; the clamp covers markers shown at or above the
@@ -851,11 +856,22 @@ func (a *Agent) appendContextMarker(estimate int) error {
 	return a.writeContextMarker(fmt.Sprintf("~%dk/%dk tokens used, ~%d KB free", (estimate+500)/1000, (threshold+500)/1000, (freeBytes+500)/1000))
 }
 
-// writeContextMarker writes the context marker from its estimate part (empty when omitted) and the deadline part.
+// markerNow is the clock for context markers; tests override it.
+var markerNow = time.Now
+
+// writeContextMarker writes the context marker from its estimate part (empty when omitted), the deadline part, and the now part.
 //
 // WHAT:  Appends "[context: <parts joined by ', '>]" to the last session message when it is user or tool, then persists.
+//
+//	The now part "now:YYYY-MM-DD HH:MM" (local time) is added on the first marker, after a compaction, and when more than 5 minutes passed since the last one.
+//
 // WHY:   Agents with a deadline see the time left even without a context estimate or after a compaction.
+//
+//	The model sees the current time without a timestamp on every marker.
+//
 // HOW:   Writes nothing when there are no parts. T = Deadline-now: >=60s as whole minutes (rounded down), 0<T<60s as whole seconds, <=0 as "0s".
+//
+//	The now part is due while contextTimeSent is zero or older than 5 minutes; contextTimeSent moves only when the marker is saved.
 func (a *Agent) writeContextMarker(estimatePart string) error {
 	var parts []string
 	if estimatePart != "" {
@@ -863,6 +879,11 @@ func (a *Agent) writeContextMarker(estimatePart string) error {
 	}
 	if !a.Deadline.IsZero() {
 		parts = append(parts, formatTimeLeft(time.Until(a.Deadline))+" left")
+	}
+	current := markerNow()
+	withNow := a.contextTimeSent.IsZero() || current.Sub(a.contextTimeSent) > 5*time.Minute
+	if withNow {
+		parts = append(parts, "now:"+current.Format("2006-01-02 15:04"))
 	}
 	if len(parts) == 0 {
 		return nil
@@ -873,7 +894,13 @@ func (a *Agent) writeContextMarker(estimatePart string) error {
 	}
 	msg := &a.Session.Messages[last]
 	msg.Content = appendContentSuffix(msg.Content, "\n\n[context: "+strings.Join(parts, ", ")+"]")
-	return a.Session.Save()
+	if err := a.Session.Save(); err != nil {
+		return err
+	}
+	if withNow {
+		a.contextTimeSent = current
+	}
+	return nil
 }
 
 // formatTimeLeft renders a remaining duration for the context marker.

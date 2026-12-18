@@ -1321,13 +1321,14 @@ func TestWorkerReportNumbersDistinctUnderConcurrency(t *testing.T) {
 
 // TestRunOneChildDeadlineFromOwnTimeout verifies the child's context marker shows time left from its own overall timeout.
 func TestRunOneChildDeadlineFromOwnTimeout(t *testing.T) {
+	nowPart := fixMarkerClock(t)
 	cases := []struct {
 		name    string
 		timeout time.Duration
 		want    string
 	}{
-		{name: "default timeout", timeout: defaultChildOverallTimeout, want: "[context: 19m left]"},
-		{name: "explicit timeout", timeout: 2 * time.Minute, want: "[context: 1m left]"},
+		{name: "default timeout", timeout: defaultChildOverallTimeout, want: "[context: 19m left, " + nowPart + "]"},
+		{name: "explicit timeout", timeout: 2 * time.Minute, want: "[context: 1m left, " + nowPart + "]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
