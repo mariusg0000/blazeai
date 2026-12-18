@@ -131,3 +131,7 @@ One contract and one sample per configuration, so variance is unknown.
 
 Round 2 conclusion: equal quality; blz faster (62 s vs 79 s), fewer total
 input tokens (253k vs 505k) but 52k uncached vs ~0, similar output.
+
+## Round 3 — blz with 48k context (contract-2)
+
+Session e938fc: 15 requests, 260,808 input (55,268 uncached, 205,540 cached), 11,225 output (3,611 reasoning); 47 s executor, 51 s T0→T1; Verify pass, 9/9 tests. Compaction not triggered: largest prompt ~27k < 48k threshold.

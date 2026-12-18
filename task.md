@@ -57,3 +57,4 @@ Next action: wait for the user; then remove all bench worktrees and branches.
 - coder-haiku-low: T1 2026-12-18T13:19:51Z, round 1 accepted, commit 70cec86 (minor: bufio.Scanner 64KB line limit fails whole list)
 - blz: T0 2026-12-18T13:19:52Z
 - blz: session 98a095, T1 2026-12-18T13:20:54Z, round 1, commit b8d9ecb
+- blz48k: session e938fc, T0 2026-12-18T13:22:51Z, T1 2026-12-18T13:23:42Z, round 1, no compaction (max prompt ~27k < 48k)
