@@ -162,3 +162,11 @@ Session ea10de: 16 requests, 182,595 input (33,655 uncached, 148,940 cached), 11
 
 No compaction in the blz run (13 requests, batched edits kept the context small).
 Conclusion: equal correctness; blz 2.7x faster, ~4.5x fewer input tokens, ~3x fewer output tokens; uncached input 40k vs ~0.
+
+## Round 6 — contract-3, blz 48k with per-file edit hint
+
+Prompt addition: "Edit files with the replace_block and write_file tools, one file at a time; do not edit files through shell scripts (python, sed, heredocs)."
+
+Session 0ea4aa: 58 requests, 1,514,181 input (150,489 uncached, 1,363,692 cached), 18,304 output (2,906 reasoning); 66 tool calls (34 replace_block, 12 read_file, 15 shell); 1 compaction; 122 s executor. Verify 4/4, tests 18/18, 0/0/1 (unneeded ReadOnly override on countingWorker, which embeds tools.Tool). 31 files, +278 −11.
+
+Versus round 5 blz (batched python edits): 4.5x input, 3.7x uncached input, 2x output, 2.5x time; same correctness. Versus coder Haiku low: same total input and time, but 150k uncached vs ~0.
