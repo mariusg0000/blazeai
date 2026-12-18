@@ -99,7 +99,7 @@ One contract and one sample per configuration, so variance is unknown.
   in quality and time; task too small to separate them.
 - Caveats: one sample, a small task, blz ran second (Main had already
   reviewed one solution).
-- Winner (user's choice): pending.
+- Winner: none delivered (test only); coder profile left at 100k context.
 
 ## Round 2 — contract-2 (`exec -list`), BASE2 2748870
 

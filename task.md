@@ -1,5 +1,5 @@
 # Benchmark: blz-background-coder vs coder subagent
-Status: active
+Status: completed
 
 ## Request
 Test `blz-background-coder` (BlazeAI exec, profile `coder`) against the
@@ -31,7 +31,7 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 - [X] 4. Run coder-haiku-low on contract-2 — round 1, 70cec86
 - [X] 5. Run blz on contract-2 — round 1, b8d9ecb
 - [X] 6. Report round 2 — sent, waiting for the user
-- [ ] 7. Clean up worktrees and bench branches (no delivery)
+- [X] 7. Clean up — worktrees and bench branches removed; no delivery
 
 ## Coder sessions
 - coder-haiku-low: a9dbb116d869323b1
@@ -44,9 +44,9 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 ## Current
 Task: 7
 Subtask: 7
-Stage: implement
+Stage: close
 Coder session: none
-Next action: wait for the user; then remove all bench worktrees and branches.
+Next action: none
 
 ## Issues
 - none
