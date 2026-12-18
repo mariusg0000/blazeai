@@ -135,3 +135,7 @@ input tokens (253k vs 505k) but 52k uncached vs ~0, similar output.
 ## Round 3 — blz with 48k context (contract-2)
 
 Session e938fc: 15 requests, 260,808 input (55,268 uncached, 205,540 cached), 11,225 output (3,611 reasoning); 47 s executor, 51 s T0→T1; Verify pass, 9/9 tests. Compaction not triggered: largest prompt ~27k < 48k threshold.
+
+## Round 4 — blz with 20k context (contract-2)
+
+Session ea10de: 16 requests, 182,595 input (33,655 uncached, 148,940 cached), 11,055 output (3,181 reasoning); 48 s executor, 56 s T0→T1; Verify pass, 9/9 tests, 0 findings (minor: redundant hasSession, as in round 2 blz). One compaction mid-edit (after the retention.go edit, summary.md 6 KB); work resumed correctly, cost one extra re-read of main.go.
