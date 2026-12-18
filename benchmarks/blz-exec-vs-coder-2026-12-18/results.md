@@ -66,25 +66,37 @@ Scored on the first submission unless noted.
 
 | Metric | coder-haiku-low | blz |
 |---|---|---|
-| Requests | | |
-| Input (uncached) | | |
-| Cache write | | |
-| Cache read | | |
-| Output (reasoning) | | |
-| Tool calls | | |
-| Executor duration | | |
-| Main in run window | | |
-| Wall time T0→T1 | | |
-| Q1 Verify | | |
-| Q2 Compliance | | |
-| Q3 Findings (B/M/m) | | |
-| Q4 Tests (/4) | | |
-| Q5 Diff / new items | | |
-| Q6 Rounds | | |
+| Requests | 6 | 9 |
+| Input (uncached) | 12 | 30,064 |
+| Cache write | 33,037 | 0 (not reported) |
+| Cache read | 122,700 | 61,984 |
+| Output (reasoning) | 4,988 (n/a) | 4,620 (1,271) |
+| Tool calls | 11 | 10 (progress lines) |
+| Executor duration | 25 s | 25 s |
+| Main in run window | 5 req, 443,900 cache read, 966 out | 3 req, 284,776 cache read, 833 out |
+| Wall time T0→T1 | 33 s | 33 s |
+| Q1 Verify | 6/6 Y | 6/6 Y |
+| Q2 Compliance | 0 / 0 / 0 | 0 / 0 / 0 |
+| Q3 Findings (B/M/m) | 0/0/0 | 0/0/0 |
+| Q4 Tests (/4) | 4/4 | 4/4 |
+| Q5 Diff / new items | +73 −4; Usage, execUsageFail, Parse unwraps ErrHelp (unneeded) | +73 −6; Usage, execFailWithUsageHint; Parse logic unchanged |
+| Q6 Rounds | 1 | 1 |
 | Q7 Manual | n/a | n/a |
 
 ## Conclusions
 
 One contract and one sample per configuration, so variance is unknown.
 
-- Pending.
+- **Quality:** both accepted in round 1 with no findings; identical Usage
+  literal and behavior. blz kept `Parse` logic unchanged (the existing `%w`
+  wrap already preserves `flag.ErrHelp`); coder added a redundant unwrap.
+- **Tokens:** coder 155.7k input total (mostly cache), 5.0k output; blz
+  92.0k input (30.1k uncached, 62.0k cached), 4.6k output.
+- **Time:** equal, 25 s executor, 33 s T0→T1.
+- **Main:** review cost similar; blz needs no subagent transcript, result read
+  from the `--- result ---` block.
+- **Answer:** on this small task blz-background-coder matches coder Haiku low
+  in quality and time; task too small to separate them.
+- Caveats: one sample, a small task, blz ran second (Main had already
+  reviewed one solution).
+- Winner (user's choice): pending.

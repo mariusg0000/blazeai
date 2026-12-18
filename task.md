@@ -24,25 +24,25 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 
 ## Tasks
 - [X] 0. Planning — contract, results, BASE d4001f6
-- [ ] 1. Run coder-haiku-low (depends on 0)
-- [ ] 2. Run blz (depends on 0)
-- [ ] 3. Report; stop and wait for the user
+- [X] 1. Run coder-haiku-low — accepted round 1, 6487b34
+- [X] 2. Run blz — accepted round 1, da3fe6b
+- [X] 3. Report — sent, waiting for the user
 - [ ] 4. Clean up worktrees and bench branches (no delivery)
 
 ## Coder sessions
-- coder-haiku-low: none
-- blz: none
+- coder-haiku-low: a9dbb116d869323b1
+- blz: session 2f427d
 
 ## Run log
-- coder-haiku-low: T0 -, T1 -, rounds -, commit -
-- blz: T0 -, T1 -, rounds -, commit -
+- coder-haiku-low: T0 2026-12-18T13:15:32Z, T1 2026-12-18T13:16:05Z, rounds 1, commit 6487b34
+- blz: T0 2026-12-18T13:16:12Z, T1 2026-12-18T13:16:45Z, rounds 1, commit da3fe6b
 
 ## Current
-Task: 1
-Subtask: 1
+Task: 4
+Subtask: 4
 Stage: implement
 Coder session: none
-Next action: run 1 (coder-haiku-low): worktree from d4001f6, pre-warm, T0, launch coder.
+Next action: wait for the user; then remove worktrees and bench branches.
 
 ## Issues
 - none
