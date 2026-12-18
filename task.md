@@ -24,7 +24,7 @@ Acceptance: all `[ ]` sections of `specs/runtime/exec.md` met; `go test -race ./
 
 ## Tasks
 - [ ] 1. `blazeai exec` command with profiles, resume, result block, progress
-  - [ ] 1.1 Exported runtime worker core (RunWorker)
+  - [X] 1.1 Exported runtime worker core (RunWorker)
   - [ ] 1.2 `internal/headless` package and `exec` subcommand wiring (depends on 1.1)
 
 ## Contracts
@@ -77,10 +77,10 @@ Stop if: `RunWorker` lacks a field needed by the spec; a spec literal conflicts 
 
 ## Current
 Task: 1
-Subtask: 1.1
+Subtask: 1.2
 Stage: implement
-Coder session: none
-Next action: launch coder with contract 1.1 unchanged
+Coder session: a60d45dac95eb3a85
+Next action: launch coder with contract 1.2 unchanged; RunWorker passes Timeout unchanged (exec must set 20 min default)
 
 ## Issues
 - none

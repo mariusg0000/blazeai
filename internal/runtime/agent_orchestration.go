@@ -95,6 +95,7 @@ type childParent struct {
 	transport      string
 	maxContext     int
 	workerMaxTurns int
+	reasoning      string
 	emit           func(AgentActivity)
 	onText         func(string)
 }
@@ -170,35 +171,130 @@ func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose stri
 // A failure reports the session ID and, when the session folder has summary.md or notes.md, their saved paths.
 // A worker_done completion returns its report via workerReportBody; without it, the last assistant message is used.
 // Reads only the parent snapshot, never the Agent, so it may run on a background job goroutine.
-func runChild(parentCtx context.Context, parent childParent, task string, purpose string, sessionID string, overallTimeout time.Duration) (result string, err error) {
-	childID := strings.TrimSpace(sessionID)
-	childFolder := ""
-	// Decorate failures before they reach the parent so resume always uses the exact session ID.
-	defer func() {
-		if err != nil {
-			if childID == "" {
-				childID = shortChildID()
-			}
-			err = formatChildError(childID, childFolder, err)
+func runChild(parentCtx context.Context, parent childParent, task string, purpose string, sessionID string, overallTimeout time.Duration) (string, error) {
+	run, err := runChildCore(parentCtx, parent, childCall{task: task, purpose: purpose, sessionID: sessionID, timeout: overallTimeout, writeReport: true})
+	if err != nil {
+		// Decorate failures before they reach the parent so resume always uses the exact session ID.
+		childID := run.sessionID
+		if childID == "" {
+			childID = shortChildID()
 		}
-	}()
-
-	if strings.TrimSpace(task) == "" {
-		return "", fmt.Errorf("worker task is empty")
+		return "", formatChildError(childID, run.folder, err)
 	}
-	childFolder, childSession, resolvedID, resumed, err := openWorkerSession(parent.sessionFolder, sessionID)
+	if run.status == "completed-with-warning" {
+		warning := "status: completed-with-warning\n" + notesLinePath(run.notesPath) + "worker_done was not called; the last assistant message was used.\n\n"
+		return formatChildResult(run.sessionID, warning, run.answer), nil
+	}
+	return formatChildResult(run.sessionID, "", run.body), nil
+}
+
+// WorkerRequest describes one standalone worker run for RunWorker.
+// WHAT: Carries the same parent state a worker tool call snapshots, without a parent Agent.
+// HOW: Root holds workers/<id>; SessionID empty starts a new session, non-empty resumes it. OnStart runs after the
+// session is opened and before the child agent is built; its error aborts the run. OnActivity may be nil.
+type WorkerRequest struct {
+	Root             string
+	SessionID        string
+	Task             string
+	Config           *config.Config
+	Model            string
+	ReasoningLevel   string
+	OS               platform.OS
+	PromptsFS        fs.FS
+	SkillsFS         fs.FS
+	WorkDir          string
+	MaxContextTokens int
+	MaxTurns         int
+	Timeout          time.Duration
+	OnStart          func(sessionID, folder string) error
+	OnActivity       func(AgentActivity)
+}
+
+// WorkerResult is the structured outcome of RunWorker.
+// WHAT: Status is done, followup, or completed-with-warning (worker_done not called; last assistant message used).
+// HOW: SessionID is set whenever the session id is known, including on error. NotesPath is set when notes.md exists.
+type WorkerResult struct {
+	SessionID string
+	Status    string
+	Outcome   string
+	Answer    string
+	NotesPath string
+}
+
+// RunWorker runs one standalone worker child without a parent Agent and without writing a memory report.
+// WHAT: Used by headless worker runs; the worker tool path keeps its own report and text formatting.
+// HOW: Runs the shared worker core with transport "exec" and the request's reasoning level; errors are returned plain.
+func RunWorker(ctx context.Context, req WorkerRequest) (WorkerResult, error) {
+	emit := req.OnActivity
+	if emit == nil {
+		emit = func(AgentActivity) {}
+	}
+	parent := childParent{
+		sessionFolder:  req.Root,
+		cfg:            req.Config,
+		model:          req.Model,
+		os:             req.OS,
+		promptsFS:      req.PromptsFS,
+		skillsFS:       req.SkillsFS,
+		workDir:        req.WorkDir,
+		transport:      "exec",
+		maxContext:     req.MaxContextTokens,
+		workerMaxTurns: req.MaxTurns,
+		reasoning:      req.ReasoningLevel,
+		emit:           emit,
+	}
+	run, err := runChildCore(ctx, parent, childCall{task: req.Task, sessionID: req.SessionID, timeout: req.Timeout, onStart: req.OnStart})
+	result := WorkerResult{SessionID: run.sessionID, Status: run.status, Outcome: run.outcome, Answer: run.answer, NotesPath: run.notesPath}
+	return result, err
+}
+
+// childCall is one worker child invocation.
+// WHAT: Inputs of runChildCore that differ between the worker tool and RunWorker.
+// HOW: writeReport saves done reports to the parent memory folder (tool path only); onStart is optional.
+type childCall struct {
+	task        string
+	purpose     string
+	sessionID   string
+	timeout     time.Duration
+	writeReport bool
+	onStart     func(sessionID, folder string) error
+}
+
+// childRun is the structured outcome of runChildCore.
+// WHAT: Holds the session identity and result fields; on error, the identity fields are set when already known.
+// HOW: body is the formatted worker_done result text, set only when writeReport is true and the run completed.
+type childRun struct {
+	sessionID string
+	folder    string
+	status    string
+	outcome   string
+	answer    string
+	notesPath string
+	body      string
+}
+
+// runChildCore creates, runs, and removes one ephemeral worker child session and returns its structured result.
+// WHAT: Bounded by the call's timeout and parent cancellation. Errors are plain; callers decorate them.
+// HOW: The timeout never resets and no inactivity limit applies. A worker_done completion is used as the answer; without
+// it, the last assistant message is used with status completed-with-warning. Reads only the parent snapshot, never the
+// Agent, so it may run on a background job goroutine.
+func runChildCore(parentCtx context.Context, parent childParent, call childCall) (run childRun, err error) {
+	childID := strings.TrimSpace(call.sessionID)
+	if strings.TrimSpace(call.task) == "" {
+		return run, fmt.Errorf("worker task is empty")
+	}
+	childFolder, childSession, resolvedID, resumed, err := openWorkerSession(parent.sessionFolder, call.sessionID)
 	if resolvedID != "" {
 		childID = resolvedID
 	}
+	run.sessionID = childID
 	if err != nil {
-		return "", err
+		return run, err
 	}
-	if childID == "" {
-		childID = resolvedID
-	}
+	run.folder = childFolder
 	displayID := fmt.Sprintf("[worker_%s]", childID)
 
-	parent.emit(AgentActivity{Agent: displayID, Kind: "started", Status: "running", Text: strings.TrimSpace(purpose)})
+	parent.emit(AgentActivity{Agent: displayID, Kind: "started", Status: "running", Text: strings.TrimSpace(call.purpose)})
 	completionStatus := "completed"
 	defer func() {
 		if err != nil {
@@ -214,24 +310,29 @@ func runChild(parentCtx context.Context, parent childParent, task string, purpos
 		parent.emit(AgentActivity{Agent: displayID, Kind: "completed", Status: "ok", Text: completionStatus})
 	}()
 
-	child, err := newChildAgent(parent.cfg, childSession, parent.os, parent.promptsFS, parent.skillsFS, parent.workDir, &childHandler{agentID: displayID, emit: parent.emit, onText: parent.onText}, parent.transport, parent.model, parent.maxContext)
+	if call.onStart != nil {
+		if err := call.onStart(childID, childFolder); err != nil {
+			return run, err
+		}
+	}
+	child, err := newAgent(parent.cfg, childSession, parent.os, parent.promptsFS, parent.skillsFS, parent.workDir, &childHandler{agentID: displayID, emit: parent.emit, onText: parent.onText}, parent.transport, parent.model, parent.reasoning, parent.maxContext)
 	if err != nil {
-		return "", fmt.Errorf("cannot initialize worker child %q: %w", displayID, err)
+		return run, fmt.Errorf("cannot initialize worker child %q: %w", displayID, err)
 	}
 	child.TurnBudget = parent.workerMaxTurns
 	child.Builder.Worker = true
 	if child.Compactor != nil {
 		child.Compactor.Worker = true
 	}
-	request, err := prepareWorkerTask(childFolder, task, resumed)
+	request, err := prepareWorkerTask(childFolder, call.task, resumed)
 	if err != nil {
-		return "", err
+		return run, err
 	}
 	child.Builder.Request = request
 
 	if resumed && child.Compactor != nil {
 		if err := child.Compactor.RebuildForResume(childSession); err != nil {
-			return "", fmt.Errorf("cannot rebuild worker session summaries: %w", err)
+			return run, fmt.Errorf("cannot rebuild worker session summaries: %w", err)
 		}
 	}
 
@@ -255,38 +356,46 @@ func runChild(parentCtx context.Context, parent childParent, task string, purpos
 	}
 	child.Tools, err = child.BaseTools.Filter(filteredNames)
 	if err != nil {
-		return "", fmt.Errorf("cannot build worker child tool registry for %q: %w", displayID, err)
+		return run, fmt.Errorf("cannot build worker child tool registry for %q: %w", displayID, err)
 	}
 	child.Completion = ""
 
-	otctx, otCancel := context.WithTimeout(parentCtx, overallTimeout)
+	otctx, otCancel := context.WithTimeout(parentCtx, call.timeout)
 	defer otCancel()
-	child.Deadline = time.Now().Add(overallTimeout)
+	child.Deadline = time.Now().Add(call.timeout)
 
 	input := buildChildInput(resumed)
 	if err := child.RunTurn(otctx, input); err != nil {
 		if parentCtx.Err() != nil {
-			return "", fmt.Errorf("worker child %q cancelled: %w", displayID, parentCtx.Err())
+			return run, fmt.Errorf("worker child %q cancelled: %w", displayID, parentCtx.Err())
 		}
 		if otctx.Err() != nil {
-			return "", fmt.Errorf("worker child %q timed out after %s", displayID, overallTimeout)
+			return run, fmt.Errorf("worker child %q timed out after %s", displayID, call.timeout)
 		}
-		return "", fmt.Errorf("worker child %q failed: %w", displayID, err)
+		return run, fmt.Errorf("worker child %q failed: %w", displayID, err)
 	}
+	run.notesPath = notesPathOf(childFolder)
 	if completion == "" {
 		completion = lastAssistantAnswer(childSession)
 		if completion == "" {
-			return "", fmt.Errorf("worker child %q incomplete: worker_done was not called and no final assistant answer was available", displayID)
+			return run, fmt.Errorf("worker child %q incomplete: worker_done was not called and no final assistant answer was available", displayID)
 		}
-		warning := "status: completed-with-warning\n" + notesLine(childFolder) + "worker_done was not called; the last assistant message was used.\n\n"
 		completionStatus = "completed-with-warning"
-		return formatChildResult(childID, warning, completion), nil
+		run.status = "completed-with-warning"
+		run.answer = completion
+		return run, nil
 	}
-	body, err := workerReportBody(parent.sessionFolder, childFolder, done)
-	if err != nil {
-		return "", err
+	run.status = done.Status
+	run.outcome = done.Outcome
+	run.answer = done.Answer
+	if call.writeReport {
+		body, err := workerReportBody(parent.sessionFolder, childFolder, done)
+		if err != nil {
+			return run, err
+		}
+		run.body = body
 	}
-	return formatChildResult(childID, "", body), nil
+	return run, nil
 }
 
 // workerReportBody builds the worker_done result body and saves done reports to the main session.
@@ -326,14 +435,29 @@ func workerReportBody(mainFolder, childFolder string, done tools.WorkerDoneArgs)
 // WHAT: Lets the parent find the worker's saved notes in successful results.
 // HOW: Read-only stat; an empty folder or a missing file adds nothing.
 func notesLine(childFolder string) string {
+	return notesLinePath(notesPathOf(childFolder))
+}
+
+// notesPathOf returns <childFolder>/notes.md when it is a regular file, else "".
+// WHAT: Gives the saved notes location of a worker session, for results and resume metadata.
+// HOW: Read-only stat; an empty folder or a missing file yields "".
+func notesPathOf(childFolder string) string {
 	if childFolder == "" {
 		return ""
 	}
 	path := filepath.Join(childFolder, "notes.md")
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		return fmt.Sprintf("notes: %s\n", path)
+		return path
 	}
 	return ""
+}
+
+// notesLinePath formats a "notes: <path>" line for a non-empty notes path, else "".
+func notesLinePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	return fmt.Sprintf("notes: %s\n", path)
 }
 
 // nextMemoryNumber returns one more than the highest numeric prefix among memory entry names.
