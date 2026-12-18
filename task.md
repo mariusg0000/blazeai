@@ -28,9 +28,9 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 - [X] 1. Run coder-haiku-low — accepted round 1, 6487b34
 - [X] 2. Run blz — accepted round 1, da3fe6b
 - [X] 3. Report — sent, waiting for the user
-- [ ] 4. Run coder-haiku-low on contract-2 (`exec -list`), branch bench2/coder-haiku-low
-- [ ] 5. Run blz on contract-2, branch bench2/blz
-- [ ] 6. Report round 2; wait for the user
+- [X] 4. Run coder-haiku-low on contract-2 — round 1, 70cec86
+- [X] 5. Run blz on contract-2 — round 1, b8d9ecb
+- [X] 6. Report round 2 — sent, waiting for the user
 - [ ] 7. Clean up worktrees and bench branches (no delivery)
 
 ## Coder sessions
@@ -42,11 +42,18 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 - blz: T0 2026-12-18T13:16:12Z, T1 2026-12-18T13:16:45Z, rounds 1, commit da3fe6b
 
 ## Current
-Task: 4
-Subtask: 4
+Task: 7
+Subtask: 7
 Stage: implement
 Coder session: none
-Next action: run 4: worktree ../BlazeAI-bench2-coder-haiku-low from BASE2, T0, launch coder.
+Next action: wait for the user; then remove all bench worktrees and branches.
 
 ## Issues
 - none
+
+## Run log 2
+- BASE2: 2748870
+- coder-haiku-low: agent a95026ecc671e13d4, T0 2026-12-18T13:18:32Z
+- coder-haiku-low: T1 2026-12-18T13:19:51Z, round 1 accepted, commit 70cec86 (minor: bufio.Scanner 64KB line limit fails whole list)
+- blz: T0 2026-12-18T13:19:52Z
+- blz: session 98a095, T1 2026-12-18T13:20:54Z, round 1, commit b8d9ecb

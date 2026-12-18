@@ -100,3 +100,34 @@ One contract and one sample per configuration, so variance is unknown.
 - Caveats: one sample, a small task, blz ran second (Main had already
   reviewed one solution).
 - Winner (user's choice): pending.
+
+## Round 2 — contract-2 (`exec -list`), BASE2 2748870
+
+| Metric | coder-haiku-low | blz |
+|---|---|---|
+| Requests | 14 | 15 |
+| Input (uncached) | 28 | 52,446 |
+| Cache write | 42,442 | 0 (not reported) |
+| Cache read | 462,371 | 200,932 |
+| Output (reasoning) | 14,336 (n/a) | 12,061 (4,541) |
+| Tool calls | 17 | 20 (progress lines) |
+| Executor duration | 67 s | 54 s |
+| Main in run window | 4 req, 447,180 cache read, 727 out | 3 req, 364,925 cache read, 1,100 out |
+| Wall time T0→T1 | 79 s | 62 s |
+| Q1 Verify | 6/6 Y | 6/6 Y |
+| Q2 Compliance | 0 / 0 / 0 | 0 / 0 / 0 |
+| Q3 Findings (B/M/m) | 0/0/1 | 0/0/1 |
+| Q4 Tests (/9) | 9/9 | 9/9 |
+| Q5 Diff / new items | +316 −9; readSessions, ListSessions, sessionState, sessionTask, const | +322 −15; rankedSessions, ListSessions, sessionState, sessionTask, 2 struct fields |
+| Q6 Rounds | 1 | 1 |
+| Commit | 70cec86 | b8d9ecb |
+
+- coder minor: `bufio.Scanner` 64 KB line limit makes the whole list fail on a
+  very long first prompt line (self-reported).
+- blz minor: redundant `sessionEntry.hasSession`/`name` (derivable from zero
+  mtime / path); test expected times computed with `Format` instead of literals.
+- Both: identical behavior, shared ranking without retention change, probe
+  lock released, nothing created on disk.
+
+Round 2 conclusion: equal quality; blz faster (62 s vs 79 s), fewer total
+input tokens (253k vs 505k) but 52k uncached vs ~0, similar output.
