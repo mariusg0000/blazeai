@@ -19,11 +19,11 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 
 ## Benchmark
 - Dir: `benchmarks/blz-exec-vs-coder-2026-12-18/`
-- Baseline commit (BASE): pending
+- Baseline commit (BASE): d4001f6
 - Main transcript: `/home/marius/.local/share/ccam/profiles/marius_01/projects/-mnt-DATA-Work-AI-PROJECTS-BlazeAI/dd4f50b3-423c-4d41-a3ac-5fd649e3cdc2.jsonl`
 
 ## Tasks
-- [ ] 0. Planning — contract, results, BASE
+- [X] 0. Planning — contract, results, BASE d4001f6
 - [ ] 1. Run coder-haiku-low (depends on 0)
 - [ ] 2. Run blz (depends on 0)
 - [ ] 3. Report; stop and wait for the user
@@ -38,11 +38,11 @@ skill. Metrics: tokens in/out/cached, code quality after review, time.
 - blz: T0 -, T1 -, rounds -, commit -
 
 ## Current
-Task: 0
-Subtask: 0
+Task: 1
+Subtask: 1
 Stage: implement
 Coder session: none
-Next action: commit BASE, record its hash, then start run 1.
+Next action: run 1 (coder-haiku-low): worktree from d4001f6, pre-warm, T0, launch coder.
 
 ## Issues
 - none
