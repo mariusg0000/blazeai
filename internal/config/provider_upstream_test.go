@@ -121,6 +121,7 @@ func TestValidateRejectsOverrideKeysOutsideUpstreamNamespace(t *testing.T) {
 				Roles:            Roles{Default: "openai-gpt/gpt-5.6-luna"},
 				WorkerMaxTurns:   60,
 				MaxImageLongSize: 1024,
+				TerminalWidth:    100,
 				Search:           Search{Backend: "duckduckgo"},
 			}
 			err := cfg.Validate()

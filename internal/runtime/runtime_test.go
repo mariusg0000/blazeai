@@ -116,6 +116,7 @@ func setupAgentTransport(t *testing.T, transport string, handler http.HandlerFun
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
 		Search:           config.Search{Backend: "duckduckgo"},
 	}
 
@@ -739,6 +740,7 @@ func TestSetModelReloadsMissingCatalogEntry(t *testing.T) {
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
 		Search:           config.Search{Backend: "duckduckgo"},
 	}
 	if err := diskCfg.Save(); err != nil {
@@ -778,6 +780,7 @@ func TestSetModelMissingCatalogEntryAfterReloadPreservesState(t *testing.T) {
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
 		Search:           config.Search{Backend: "duckduckgo"},
 	}
 	if err := diskCfg.Save(); err != nil {
@@ -854,6 +857,7 @@ func TestSetModelNonCatalogErrorDoesNotReload(t *testing.T) {
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
 		Search:           config.Search{Backend: "duckduckgo"},
 	}
 	if err := diskCfg.Save(); err != nil {

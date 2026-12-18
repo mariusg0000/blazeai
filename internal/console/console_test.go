@@ -51,6 +51,7 @@ func mockAgentAt(t *testing.T, endpoint string) *runtime.Agent {
 		FavoriteModels:   []string{"test/test-model", "test/other-model"},
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
 		Search:           config.Search{Backend: "duckduckgo"},
 		Compaction:       config.Compaction{MaxContextTokens: 100000},
 	}

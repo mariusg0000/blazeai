@@ -15,8 +15,8 @@ Acceptance: see the `[ ]` sections in specs/console/console.md and specs/platfor
 - Min 40 so hanging indents never leave no room.
 
 ## Tasks
-- [ ] 1. Config `terminal_width` and help skill
-  - [ ] 1.1 config field, default, validation, tests, help skill
+- [X] 1. Config `terminal_width` and help skill — field, validation, help skill
+  - [X] 1.1 config field, default, validation, tests, help skill — see git log
 - [ ] 2. Console: configurable width and wrapped tool lines (depends on 1)
   - [ ] 2.1 use config width and wrap tool lines, tests
 
@@ -47,11 +47,11 @@ Verify: go build ./... && go vet ./... && go test -race ./internal/console/ ./
 Stop if: a tool line is written from a place that cannot share the open-row state without a larger restructure.
 
 ## Current
-Task: 1
-Subtask: 1.1
+Task: 2
+Subtask: 2.1
 Stage: implement
 Coder session: none
-Next action: launch blz on contract 1.1
+Next action: launch blz on contract 2.1; at task 2 close mark specs [X] (console and config sections)
 
 ## Issues
 - none

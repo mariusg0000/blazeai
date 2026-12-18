@@ -443,6 +443,7 @@ func TestSetModelCatalogRetryCompactorTracksCurrentModel(t *testing.T) {
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
 		Search:           config.Search{Backend: "duckduckgo"},
 	}
 	if err := diskCfg.Save(); err != nil {

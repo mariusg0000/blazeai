@@ -42,6 +42,7 @@ func validConfig() *Config {
 		Compaction:       DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
 		Search:           Search{Backend: "duckduckgo"},
 	}
 }
@@ -656,7 +657,7 @@ func TestResolveModelAdapterUserOverridesRemote(t *testing.T) {
 // TestProviderAliasValidation verifies provider alias format and uniqueness rules.
 func TestProviderAliasValidation(t *testing.T) {
 	for _, alias := range []string{"", " ", " bad", "bad ", "bad/name", "bad|name", "bad*name"} {
-		cfg := &Config{Providers: []Provider{{Name: "one", Alias: alias, Endpoint: "https://example.com", APIKey: "key"}}, WorkerMaxTurns: 60, MaxImageLongSize: 1024, Search: Search{Backend: "duckduckgo"}}
+		cfg := &Config{Providers: []Provider{{Name: "one", Alias: alias, Endpoint: "https://example.com", APIKey: "key"}}, WorkerMaxTurns: 60, MaxImageLongSize: 1024, TerminalWidth: 100, Search: Search{Backend: "duckduckgo"}}
 		if alias != "" && cfg.Validate() == nil {
 			t.Fatalf("accepted invalid alias %q", alias)
 		}
@@ -1138,6 +1139,80 @@ func TestMaxImageLongSize(t *testing.T) {
 		cfg.MaxImageLongSize = size
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "max_image_long_size must be at least 1") {
 			t.Fatalf("Validate(max_image_long_size=%d) error = %v, want containing %q", size, err, "max_image_long_size must be at least 1")
+		}
+	}
+}
+
+// TestTerminalWidth verifies default, absent-key, minimum, and invalid terminal_width values.
+func TestTerminalWidth(t *testing.T) {
+	if got := Default().TerminalWidth; got != 100 {
+		t.Fatalf("Default().TerminalWidth = %d, want 100", got)
+	}
+
+	writeWithWidth := func(t *testing.T, width *int) string {
+		t.Helper()
+		cfg := validConfig()
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("marshal config: %v", err)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Fatalf("unmarshal config map: %v", err)
+		}
+		if width == nil {
+			delete(raw, "terminal_width")
+		} else {
+			value, err := json.Marshal(*width)
+			if err != nil {
+				t.Fatalf("marshal terminal_width: %v", err)
+			}
+			raw["terminal_width"] = value
+		}
+		data, err = json.Marshal(raw)
+		if err != nil {
+			t.Fatalf("remarshal config: %v", err)
+		}
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config", "config.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatalf("mkdir config dir: %v", err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		catalogData, err := json.Marshal(cfg.AdapterCatalog)
+		if err != nil {
+			t.Fatalf("marshal catalog: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "model_adapters.json"), catalogData, 0600); err != nil {
+			t.Fatalf("write catalog: %v", err)
+		}
+		return path
+	}
+
+	loaded, err := LoadFrom(writeWithWidth(t, nil))
+	if err != nil {
+		t.Fatalf("LoadFrom(absent terminal_width) error: %v", err)
+	}
+	if loaded.TerminalWidth != 100 {
+		t.Fatalf("absent terminal_width = %d, want 100", loaded.TerminalWidth)
+	}
+
+	forty := 40
+	loaded, err = LoadFrom(writeWithWidth(t, &forty))
+	if err != nil {
+		t.Fatalf("LoadFrom(terminal_width=40) error: %v", err)
+	}
+	if loaded.TerminalWidth != 40 {
+		t.Fatalf("terminal_width = %d, want 40", loaded.TerminalWidth)
+	}
+
+	for _, width := range []int{39, 0} {
+		cfg := validConfig()
+		cfg.TerminalWidth = width
+		if err := cfg.Validate(); err == nil || err.Error() != "terminal_width must be at least 40" {
+			t.Fatalf("Validate(terminal_width=%d) error = %v, want %q", width, err, "terminal_width must be at least 40")
 		}
 	}
 }

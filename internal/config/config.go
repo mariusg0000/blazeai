@@ -258,6 +258,7 @@ type Config struct {
 	DebugPrompt      bool                `json:"debugPrompt,omitempty"`
 	WorkerMaxTurns   int                 `json:"worker_max_turns"`
 	MaxImageLongSize int                 `json:"max_image_long_size"`
+	TerminalWidth    int                 `json:"terminal_width"`
 	Search           Search              `json:"search"`
 }
 
@@ -304,6 +305,7 @@ func Default() *Config {
 		},
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
 		Search:           Search{Backend: "duckduckgo"},
 	}
 }
@@ -572,6 +574,9 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxImageLongSize < 1 {
 		return fmt.Errorf("max_image_long_size must be at least 1")
+	}
+	if c.TerminalWidth < 40 {
+		return fmt.Errorf("terminal_width must be at least 40")
 	}
 	if c.Compaction.MaxContextTokens < 1 {
 		return fmt.Errorf("compaction.maxContextTokens must be at least 1")
