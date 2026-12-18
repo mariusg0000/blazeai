@@ -226,6 +226,34 @@ func TestBuildRuntimePartExcludesChildTask(t *testing.T) {
 	}
 }
 
+// TestBuildRuntimePartWorkerProfileRules verifies {PROFILE_RULES} is substituted verbatim (trimmed, no variable rescanning) before [REQUEST], and renders an empty section when Rules is empty.
+func TestBuildRuntimePartWorkerProfileRules(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "worker.md"), "[PROFILE RULES]\n\n{PROFILE_RULES}\n\n[REQUEST]\n{REQUEST}\n")
+
+	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", Rules: "rule {OS}"}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	if !strings.Contains(result, "[PROFILE RULES]\n\nrule {OS}") {
+		t.Fatalf("profile rules not substituted verbatim:\n%s", result)
+	}
+	if rulesIdx, requestIdx := strings.Index(result, "[PROFILE RULES]"), strings.Index(result, "[REQUEST]"); !(rulesIdx >= 0 && requestIdx > rulesIdx) {
+		t.Fatalf("profile rules section not before [REQUEST]: rules=%d request=%d:\n%s", rulesIdx, requestIdx, result)
+	}
+
+	b.Rules = ""
+	result, err = b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() empty rules error: %v", err)
+	}
+	if !strings.Contains(result, "[PROFILE RULES]\n\n\n\n[REQUEST]") {
+		t.Fatalf("empty profile rules section mismatch:\n%s", result)
+	}
+}
+
 // TestBuildRuntimePartFull verifies the full runtime part with all sources.
 func TestBuildRuntimePartFull(t *testing.T) {
 	promptsFS, workDir := setupTestDirs(t)

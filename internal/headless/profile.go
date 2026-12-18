@@ -1,8 +1,8 @@
 // Package headless runs standalone worker sessions for the `blazeai exec` subcommand.
 // Layer: application headless mode. Dependencies: config, runtime worker core, gofrs/flock.
 //
-// WHAT: Parses exec arguments and optional JSON profiles, resolves run settings from config, runs one worker through runtime.RunWorker, and maps the outcome to stdout and exit codes.
-// HOW: Profiles live in {APP_HOME}/profiles/<name>.json and are strict; absent keys take config defaults. Sessions live under {APP_HOME}/exec/workers and are pruned before each run.
+// WHAT: Parses exec arguments and optional profiles, resolves run settings from config, runs one worker through runtime.RunWorker, and maps the outcome to stdout and exit codes.
+// HOW: Profiles live in {APP_HOME}/profiles/<name>.json (strict) plus an optional <name>.md holding trimmed rules; absent JSON keys take config defaults. Sessions live under {APP_HOME}/exec/workers and are pruned before each run.
 package headless
 
 import (
@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/mariusg0000/blazeai/internal/config"
@@ -28,7 +29,7 @@ var profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Settings are the resolved run parameters of one exec run.
 //
-// WHAT: Every field is final: profile values override config defaults.
+// WHAT: Every field is final: profile values override config defaults. Rules carries the trimmed profiles/<name>.md content, empty when no profile is set or the file is absent.
 // HOW: Reasoning is empty when the model default applies.
 type Settings struct {
 	Model            string
@@ -36,6 +37,7 @@ type Settings struct {
 	MaxContextTokens int
 	Timeout          time.Duration
 	MaxTurns         int
+	Rules            string
 }
 
 // profileFile mirrors the JSON profile keys; nil means the key is absent.
@@ -49,8 +51,8 @@ type profileFile struct {
 
 // LoadSettings resolves exec settings from an optional profile and the config defaults.
 //
-// WHAT: Returns settings for an exec run; a set profile name must exist and be valid, otherwise an error naming the file or key.
-// HOW: Model defaults to roles.worker, then roles.default; the reasoning level is checked against the model's declared levels.
+// WHAT: Returns settings for an exec run; a set profile name must exist and be valid, otherwise an error naming the file or key. With a profile, an optional profiles/<name>.md is read once into Rules (trimmed); without a profile it is never read.
+// HOW: Model defaults to roles.worker, then roles.default; the reasoning level is checked against the model's declared levels. A missing .md leaves Rules empty; a whitespace-only .md is an error.
 func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Settings, error) {
 	var p profileFile
 	path := ""
@@ -61,6 +63,21 @@ func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Se
 		path = filepath.Join(appHome, "profiles", name+".json")
 		if err := readProfile(path, &p); err != nil {
 			return Settings{}, err
+		}
+	}
+	rules := ""
+	if profileSet {
+		rulesPath := filepath.Join(appHome, "profiles", name+".md")
+		data, err := os.ReadFile(rulesPath)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return Settings{}, fmt.Errorf("cannot read profile %s: %w", rulesPath, err)
+			}
+		} else {
+			rules = strings.TrimSpace(string(data))
+			if rules == "" {
+				return Settings{}, fmt.Errorf("%s: profile rules are empty", rulesPath)
+			}
 		}
 	}
 
@@ -81,6 +98,7 @@ func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Se
 		MaxContextTokens: cfg.Compaction.MaxContextTokens,
 		Timeout:          defaultTimeout,
 		MaxTurns:         cfg.WorkerMaxTurns,
+		Rules:            rules,
 	}
 	if p.Reasoning != nil {
 		level := *p.Reasoning

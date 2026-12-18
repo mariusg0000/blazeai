@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/mariusg0000/blazeai/internal/config"
@@ -166,6 +167,78 @@ func TestRunWorkerOnStartErrorAbortsBeforeProvider(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Fatalf("provider calls = %d, want 0", calls)
+	}
+}
+
+// TestRunWorkerRulesInSystemPromptOnly verifies Rules reaches the provider system message on every call (including resume, with the new value) and is never stored in session messages or task.md.
+func TestRunWorkerRulesInSystemPromptOnly(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(data))
+		mu.Unlock()
+		writeSSEToolCall(w, "c1", "worker_done", `{"status":"followup","answer":"ok"}`)
+	})
+	defer server.Close()
+	root := t.TempDir()
+	fsys := workerPromptsFS()
+	fsys["worker.md"] = &fstest.MapFile{Data: []byte("[PROFILE RULES]\n\n{PROFILE_RULES}\n\n[REQUEST]\n{REQUEST}\n{OS}\n{OS_INFO}\n{WORK_DIR}\n{APP_HOME}\n{HOST_HELPERS_AVAILABLE}\n{HOST_HELPERS_OPTIONAL}\n{SKILLS_AVAILABLE}")}
+
+	newReq := func(task, rules string) WorkerRequest {
+		req := runWorkerRequest(agent, root, task)
+		req.PromptsFS = fsys
+		req.Rules = rules
+		return req
+	}
+
+	first, err := RunWorker(context.Background(), newReq("first task", "RULE-X"))
+	if err != nil {
+		t.Fatalf("first RunWorker() error: %v", err)
+	}
+	mu.Lock()
+	firstBody := ""
+	if len(bodies) > 0 {
+		firstBody = bodies[0]
+	}
+	mu.Unlock()
+	if !strings.Contains(firstBody, "RULE-X") {
+		t.Fatalf("first provider request missing RULE-X in system message: %s", firstBody)
+	}
+	folder := filepath.Join(root, "workers", first.SessionID)
+	for _, name := range []string{"session.json", "task.md"} {
+		data, err := os.ReadFile(filepath.Join(folder, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if strings.Contains(string(data), "RULE-X") {
+			t.Fatalf("%s contains RULE-X: %s", name, data)
+		}
+	}
+
+	req := newReq("second task", "RULE-Y")
+	req.SessionID = first.SessionID
+	if _, err := RunWorker(context.Background(), req); err != nil {
+		t.Fatalf("resume RunWorker() error: %v", err)
+	}
+	mu.Lock()
+	secondBody := ""
+	if len(bodies) > 1 {
+		secondBody = bodies[1]
+	}
+	mu.Unlock()
+	if !strings.Contains(secondBody, "RULE-Y") || strings.Contains(secondBody, "RULE-X") {
+		t.Fatalf("resume provider request must contain RULE-Y and not RULE-X: %s", secondBody)
+	}
+	for _, name := range []string{"session.json", "task.md"} {
+		data, err := os.ReadFile(filepath.Join(folder, name))
+		if err != nil {
+			t.Fatalf("read %s after resume: %v", name, err)
+		}
+		if strings.Contains(string(data), "RULE-Y") || strings.Contains(string(data), "RULE-X") {
+			t.Fatalf("%s after resume contains rules: %s", name, data)
+		}
 	}
 }
 

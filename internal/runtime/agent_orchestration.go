@@ -82,7 +82,7 @@ func childTimeout(minutes *int) time.Duration {
 }
 
 // childParent is the parent state one worker child run reads.
-// WHAT: Captured on the turn goroutine when a child starts, so a background job never reads mutable Agent fields.
+// WHAT: Captured on the turn goroutine when a child starts, so a background job never reads mutable Agent fields. rules carries standalone-run profile rules to the child builder only; the worker tool path leaves it empty.
 // HOW: emit receives child lifecycle and tool activity; onText receives streamed child text (nil for foreground).
 type childParent struct {
 	sessionFolder  string
@@ -96,6 +96,7 @@ type childParent struct {
 	maxContext     int
 	workerMaxTurns int
 	reasoning      string
+	rules          string
 	emit           func(AgentActivity)
 	onText         func(string)
 }
@@ -189,7 +190,7 @@ func runChild(parentCtx context.Context, parent childParent, task string, purpos
 }
 
 // WorkerRequest describes one standalone worker run for RunWorker.
-// WHAT: Carries the same parent state a worker tool call snapshots, without a parent Agent.
+// WHAT: Carries the same parent state a worker tool call snapshots, without a parent Agent. Rules is rendered in the worker system prompt on every call and is never stored in task.md or any session message.
 // HOW: Root holds workers/<id>; SessionID empty starts a new session, non-empty resumes it. OnStart runs after the
 // session is opened and before the child agent is built; its error aborts the run. OnActivity may be nil.
 type WorkerRequest struct {
@@ -206,6 +207,7 @@ type WorkerRequest struct {
 	MaxContextTokens int
 	MaxTurns         int
 	Timeout          time.Duration
+	Rules            string
 	OnStart          func(sessionID, folder string) error
 	OnActivity       func(AgentActivity)
 }
@@ -222,7 +224,7 @@ type WorkerResult struct {
 }
 
 // RunWorker runs one standalone worker child without a parent Agent and without writing a memory report.
-// WHAT: Used by headless worker runs; the worker tool path keeps its own report and text formatting.
+// WHAT: Used by headless worker runs; the worker tool path keeps its own report and text formatting and never sets Rules.
 // HOW: Runs the shared worker core with transport "exec" and the request's reasoning level; errors are returned plain.
 func RunWorker(ctx context.Context, req WorkerRequest) (WorkerResult, error) {
 	emit := req.OnActivity
@@ -241,6 +243,7 @@ func RunWorker(ctx context.Context, req WorkerRequest) (WorkerResult, error) {
 		maxContext:     req.MaxContextTokens,
 		workerMaxTurns: req.MaxTurns,
 		reasoning:      req.ReasoningLevel,
+		rules:          req.Rules,
 		emit:           emit,
 	}
 	run, err := runChildCore(ctx, parent, childCall{task: req.Task, sessionID: req.SessionID, timeout: req.Timeout, onStart: req.OnStart})
@@ -321,6 +324,7 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	}
 	child.TurnBudget = parent.workerMaxTurns
 	child.Builder.Worker = true
+	child.Builder.Rules = parent.rules
 	if child.Compactor != nil {
 		child.Compactor.Worker = true
 	}

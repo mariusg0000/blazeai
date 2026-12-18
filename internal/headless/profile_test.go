@@ -124,6 +124,79 @@ func TestLoadSettingsErrors(t *testing.T) {
 	}
 }
 
+func TestLoadSettingsProfileRules(t *testing.T) {
+	writeRules := func(t *testing.T, appHome, name, content string) string {
+		t.Helper()
+		path := filepath.Join(appHome, "profiles", name+".md")
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	t.Run("json plus md", func(t *testing.T) {
+		appHome := writeProfile(t, "r", `{}`)
+		writeRules(t, appHome, "r", "  rule A\n")
+		got, err := LoadSettings(testConfig(t), appHome, "r", true)
+		if err != nil {
+			t.Fatalf("LoadSettings() error = %v", err)
+		}
+		if got.Rules != "rule A" {
+			t.Fatalf("Rules = %q, want %q", got.Rules, "rule A")
+		}
+	})
+
+	t.Run("json without md", func(t *testing.T) {
+		appHome := writeProfile(t, "r", `{}`)
+		got, err := LoadSettings(testConfig(t), appHome, "r", true)
+		if err != nil {
+			t.Fatalf("LoadSettings() error = %v", err)
+		}
+		if got.Rules != "" {
+			t.Fatalf("Rules = %q, want empty", got.Rules)
+		}
+	})
+
+	t.Run("whitespace only md", func(t *testing.T) {
+		appHome := writeProfile(t, "r", `{}`)
+		path := writeRules(t, appHome, "r", "  \n\t \n")
+		_, err := LoadSettings(testConfig(t), appHome, "r", true)
+		if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "profile rules are empty") {
+			t.Fatalf("LoadSettings() error = %v, want error containing %q and profile rules are empty", err, path)
+		}
+	})
+
+	t.Run("md is a directory", func(t *testing.T) {
+		appHome := writeProfile(t, "r", `{}`)
+		path := filepath.Join(appHome, "profiles", "r.md")
+		if err := os.Mkdir(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadSettings(testConfig(t), appHome, "r", true)
+		if err == nil || !strings.Contains(err.Error(), path) {
+			t.Fatalf("LoadSettings() error = %v, want error containing %q", err, path)
+		}
+	})
+
+	t.Run("no profile with stray md", func(t *testing.T) {
+		appHome := t.TempDir()
+		dir := filepath.Join(appHome, "profiles")
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "stray.md"), []byte("stray rule"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadSettings(testConfig(t), appHome, "", false)
+		if err != nil {
+			t.Fatalf("LoadSettings() error = %v", err)
+		}
+		if got.Rules != "" {
+			t.Fatalf("Rules = %q, want empty", got.Rules)
+		}
+	})
+}
+
 func TestLoadSettingsMissingFileAndInvalidName(t *testing.T) {
 	if _, err := LoadSettings(testConfig(t), t.TempDir(), "absent", true); err == nil || !strings.Contains(err.Error(), "absent.json") {
 		t.Fatalf("missing profile error = %v, want error naming file", err)

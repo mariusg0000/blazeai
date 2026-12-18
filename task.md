@@ -27,8 +27,8 @@ Acceptance: `specs/runtime/exec.md` → "Profile rules".
 - Executor for this plan: blz (`blz-background-coder`).
 
 ## Tasks
-- [ ] 1. Profile rules in exec — code, tests, specs `[X]`
-  - [ ] 1.1 Load `<name>.md` and render it in the worker prompt
+- [X] 1. Profile rules in exec — code, tests, specs `[X]` — delivered
+  - [X] 1.1 Load `<name>.md` and render it in the worker prompt — this commit
 - [ ] 2. Write `~/blazeai/profiles/coder.md`, deploy local, smoke run (depends on 1)
 
 ## Contracts
@@ -63,11 +63,11 @@ Verify:
 Stop if: rules cannot reach the child builder without changing the `worker` tool's behavior; the compaction payload would need to differ from the baseline payload.
 
 ## Current
-Task: 1
-Subtask: 1.1
+Task: 2
+Subtask: none
 Stage: implement
 Coder session: none
-Next action: run contract 1.1 with blz-background-coder (executor blz) in the repo root.
+Next action: write `~/blazeai/profiles/coder.md` (agreed content), deploy local, smoke run; then drop the prompt prefix from the global CLAUDE.md Executor section.
 
 ## Issues
 - none

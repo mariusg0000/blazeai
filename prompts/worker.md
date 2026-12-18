@@ -12,6 +12,10 @@ MANDATORY: after tool results, before the next tool call, write one sentence sta
 
 Final report = `worker_done` answer, saved for you; never write report files. Result first, then changed files, validation, remaining issues. No narration of routine tool usage.
 
+[PROFILE RULES]
+
+{PROFILE_RULES}
+
 [REQUEST]
 
 {REQUEST}

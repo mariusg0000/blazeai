@@ -54,6 +54,7 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 //	TransportName — required transport prompt selector for prompts/transport.<name>.md;
 //	Worker — renders the embedded worker prompt (prompts/worker.md) instead of the main prompt;
 //	Request — worker task text substituted for {REQUEST} in worker mode;
+//	Rules — profile rules substituted for {PROFILE_RULES} in worker mode (trimmed, verbatim, never rescanned);
 //	HelperSetup — user UX preferences for host helper installation prompts;
 //	HelperLookup — binary lookup function for helper detection (injectable for tests).
 //
@@ -67,6 +68,7 @@ type Builder struct {
 	TransportName   string
 	Worker          bool
 	Request         string
+	Rules           string
 	HelperSetup     config.HelperSetup
 	HelperLookup    helpers.LookupFunc
 }
@@ -416,6 +418,7 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		"USER_INFO":              userInfo,
 		"USER_RULES":             userRules,
 		"REQUEST":                strings.TrimSpace(b.Request),
+		"PROFILE_RULES":          strings.TrimSpace(b.Rules),
 	}
 	transportPrompt, err = b.injectTemplateVariables(transportPrompt, templateValues, "")
 	if err != nil {
