@@ -112,7 +112,7 @@ func (r *Reader) injectedSource() byteSource {
 func (r *Reader) ReadApproval(ctx context.Context) (string, error) {
 	if r.injected() {
 		out := r.outWriter()
-		value, err := readLineCore(ctx, r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, true)
+		value, err := readLineCore(r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, true)
 		if err == nil || err == context.Canceled {
 			fmt.Fprint(out, "\r\n")
 		}
@@ -135,7 +135,7 @@ func (r *Reader) ReadApproval(ctx context.Context) (string, error) {
 func (r *Reader) ReadApprovalLine(ctx context.Context) (string, error) {
 	if r.injected() {
 		out := r.outWriter()
-		return readLineCore(ctx, r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, true)
+		return readLineCore(r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, true)
 	}
 	tty, err := openApprovalTTY()
 	if err != nil {
@@ -149,7 +149,7 @@ func (r *Reader) ReadApprovalLine(ctx context.Context) (string, error) {
 	}
 	defer term.Restore(fd, oldState)
 	out := r.outWriter()
-	return readLineCore(ctx, ttyByteSource(ctx, tty), func(s string) { fmt.Fprint(out, s) }, true)
+	return readLineCore(ttyByteSource(ctx, tty), func(s string) { fmt.Fprint(out, s) }, true)
 }
 
 // readHiddenInputTTY reads masked input from /dev/tty without printing a prompt or a trailing newline.
@@ -159,7 +159,7 @@ func (r *Reader) ReadApprovalLine(ctx context.Context) (string, error) {
 func (r *Reader) readHiddenInputTTY(ctx context.Context) (string, error) {
 	if r.injected() {
 		out := r.outWriter()
-		return readLineCore(ctx, r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, false)
+		return readLineCore(r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, false)
 	}
 	tty, err := openApprovalTTY()
 	if err != nil {
@@ -173,7 +173,7 @@ func (r *Reader) readHiddenInputTTY(ctx context.Context) (string, error) {
 	}
 	defer term.Restore(fd, oldState)
 	out := r.outWriter()
-	return readLineCore(ctx, ttyByteSource(ctx, tty), func(s string) { fmt.Fprint(out, s) }, false)
+	return readLineCore(ttyByteSource(ctx, tty), func(s string) { fmt.Fprint(out, s) }, false)
 }
 
 // ReadEvent is no longer used by the main REPL, which is managed by the LineEditor.
@@ -227,7 +227,7 @@ func (r *Reader) ReadHiddenInput(ctx context.Context, prompt string) (string, er
 	fmt.Fprint(r.outWriter(), prompt)
 	if r.injected() {
 		out := r.outWriter()
-		value, err := readLineCore(ctx, r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, false)
+		value, err := readLineCore(r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, false)
 		if err == nil || err == context.Canceled {
 			fmt.Fprint(out, "\r\n")
 		}
@@ -265,7 +265,7 @@ func readTerminalLine(ctx context.Context, tty *os.File, echo bool, out io.Write
 	if out == nil {
 		out = os.Stdout
 	}
-	value, err := readLineCore(ctx, ttyByteSource(ctx, tty), func(s string) { fmt.Fprint(out, s) }, echo)
+	value, err := readLineCore(ttyByteSource(ctx, tty), func(s string) { fmt.Fprint(out, s) }, echo)
 	if err == nil || err == context.Canceled {
 		fmt.Fprint(out, "\r\n")
 	}
@@ -331,10 +331,7 @@ func readEscapeSequence(src byteSource) (seq []byte, lone bool, err error) {
 // ESC[200~ / ESC[201~ are stripped (pasted text is accepted, masked), and other
 // escape sequences are ignored. No trailing newline is emitted: callers own the line.
 // PARAMS: echo — true echoes typed bytes unchanged; false masks.
-func readLineCore(ctx context.Context, src byteSource, emit func(string), echo bool) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func readLineCore(src byteSource, emit func(string), echo bool) (string, error) {
 	var buf []byte
 	for {
 		one, err := src.next()

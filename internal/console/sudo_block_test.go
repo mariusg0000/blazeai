@@ -110,7 +110,7 @@ func TestSudoPromptLinePlain(t *testing.T) {
 func TestVisibleAnswerLineCore(t *testing.T) {
 	run := func(b []byte) (string, string, error) {
 		var emitted strings.Builder
-		v, err := readLineCore(context.Background(), scriptSource(b), func(s string) { emitted.WriteString(s) }, true)
+		v, err := readLineCore(scriptSource(b), func(s string) { emitted.WriteString(s) }, true)
 		return v, emitted.String(), err
 	}
 	v, out, err := run([]byte("yes\r"))
@@ -136,7 +136,7 @@ func TestVisibleAnswerLineCore(t *testing.T) {
 func TestMaskedInputCore(t *testing.T) {
 	run := func(b []byte) (string, string, error) {
 		var emitted strings.Builder
-		v, err := readLineCore(context.Background(), scriptSource(b), func(s string) { emitted.WriteString(s) }, false)
+		v, err := readLineCore(scriptSource(b), func(s string) { emitted.WriteString(s) }, false)
 		return v, emitted.String(), err
 	}
 	v, out, err := run([]byte("abc\r"))
