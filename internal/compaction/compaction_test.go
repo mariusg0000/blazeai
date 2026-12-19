@@ -207,12 +207,12 @@ func TestMainPromptTexts(t *testing.T) {
 	}
 	for _, frag := range []string{
 		"Goal: the session's overall goal in one or two lines; replace it when it is finished and new work starts.",
-		"Plan: the session's tasks as a checklist, one line per item:",
+		"Plan: the session's tasks as a checklist, one line per item, open step contracts indented below:",
 		"Next step: the single concrete action the latest request still requires; \"None\" when it is finished or waits for the user.",
 		"Output ONLY the summary; do not call tools, continue the conversation, or answer any request in it.",
 		"anything omitted is lost",
 		"up to its end marker",
-		"Limit: ~137 words. If tight, cut in this order: Findings unrelated to the Goal and open items; then finished-task results; then Current detail. Never cut Constraints, open Plan items, or Next step.",
+		"Limit: ~137 words. If tight, cut in this order: Findings unrelated to the Goal and open items; then finished-task results; then Current detail. Never cut Constraints, open Plan items with contracts, or Next step.",
 		"Lines after its end marker are added by the runtime: never copy them.",
 		"Details saved in a memory file (worker report NNN-keywords.md): cite it as M<n> (n = its number) instead of restating them.",
 	} {
