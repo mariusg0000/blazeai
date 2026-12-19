@@ -78,7 +78,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## telegram
 
-- [~] [telegram/telegram.md](telegram/telegram.md) — Telegram bridge: instance model, polling, turn control, commands, streaming handler, sudo approval.
+- [X] [telegram/telegram.md](telegram/telegram.md) — Telegram bridge: instance model, polling, turn control, commands, streaming handler, sudo approval.
   Keywords: telegram, bridge, polling, commands, stop, streaming, photos, instance, sudo, state
 
 ## tools

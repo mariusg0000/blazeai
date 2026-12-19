@@ -35,4 +35,4 @@ Sources: `internal/tools/replace_block.go`
 Sources: `internal/tools/skill_tools.go`, `internal/tools/compact_tool.go`, `internal/tools/worker_tools.go`
 
 ## Constraints
-Secrets (API keys in `config.json` 0600, the context-scoped sudo password) never enter session JSON or prompts. There is no command allow or deny list; sudo is approval-based and gated per transport (console hidden input; Telegram and daemons denied).
+Secrets (API keys in `config.json` 0600, the context-scoped sudo password) never enter session JSON or prompts. There is no command allow or deny list; sudo is approval-based and gated per transport (console: hidden input; Telegram: inline buttons with the bridge's configured password; daemons and worker children denied).

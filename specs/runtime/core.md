@@ -24,7 +24,7 @@ Sources: `internal/runtime/runtime.go`
 Sources: `internal/runtime/runtime.go`
 
 ### [X] Shared sudo password validation
-`tools.ValidateSudoPassword(ctx, password)` runs `sudo -k -S -p '' true` with the password on stdin in a new session without controlling terminal (same setup as the shell tool, never prompts on a tty, ignores cached credentials); exit 0 means valid, otherwise an error starting `sudo password validation failed` without the password. The per-call approval path and the `Handler.RequestSudoApproval` contract are unchanged; per-session "always" state lives in each transport ([console](../console/console.md#x-sudo-and-secret-prompts), [Telegram](../telegram/telegram.md#-sudo-approval)).
+`tools.ValidateSudoPassword(ctx, password)` runs `sudo -k -S -p '' true` with the password on stdin in a new session without controlling terminal (same setup as the shell tool, never prompts on a tty, ignores cached credentials); exit 0 means valid, otherwise an error starting `sudo password validation failed` without the password. The per-call approval path and the `Handler.RequestSudoApproval` contract are unchanged; per-session "always" state lives in each transport ([console](../console/console.md#x-sudo-and-secret-prompts), [Telegram](../telegram/telegram.md#x-sudo-approval)).
 Sources: `internal/tools/sudo_validate.go` (`ValidateSudoPassword`)
 
 ### [X] Secret input
