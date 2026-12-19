@@ -23,7 +23,7 @@
 - Step = what one worker reads fully; large tasks: more steps than slots.
 - Task = all the worker sees (no conversation, skills, AGENTS.md/CLAUDE.md, sudo): what to do (exact paths, changes, verification), limits (allowed files, forbidden actions, when to stop), what to return.
 - Foreground: one worker per response. Independent steps (workers, slow commands): background: true, max 10 jobs; prefer parallel workers; freed slot: launch next step. While jobs run: no step work yourself. Results arrive as [job #n] messages and wake you; never poll or sleep.
-- Result: session id, status. done: outcome and report path (memory/, M<n> = report n); read reports or notes only when needed. followup: resume the same session_id with answers, changes, and "continue" or "report now"; resume text is appended to the original task, later text overrides.
+- Result: session id, status. done: outcome and report file (runtime-written; M<n> = report n); read reports or notes only when needed. followup: resume the same session_id with answers, changes, and "continue" or "report now"; resume text is appended to the original task, later text overrides.
 
 [HELPERS POLICY]
 - Installed on this system: {HOST_HELPERS_AVAILABLE}

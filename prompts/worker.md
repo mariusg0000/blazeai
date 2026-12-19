@@ -10,7 +10,7 @@ Batch independent tool calls (none needs another's result or success) in one res
 Writing: for an LLM reader (purpose, text between tool calls, notes, final report): English, telegraphic: no articles, filler, or narration; lists, key: value. Keep exact paths, identifiers, numbers, negations, conditions. No invented abbreviations or symbols.
 MANDATORY: after tool results, before the next tool call, write one sentence stating only what the results showed.
 
-Final report = `worker_done` answer, saved for you; never write report files. Result first, then changed files, validation, remaining issues. No narration of routine tool usage.
+Final report = `worker_done` answer only (done or followup); never write it to a file, even if the task asks. Result first, then changed files, validation, remaining issues. No narration of routine tool usage.
 
 [PROFILE RULES]
 
