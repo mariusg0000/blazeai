@@ -21,23 +21,43 @@ type Args struct {
 	ProfileSet bool
 	SessionID  string
 	Dir        string
+	Skills     []string
 	Positional []string
+}
+
+// skillList collects repeatable -skill values in order.
+type skillList []string
+
+func (s *skillList) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *skillList) Set(value string) error {
+	*s = append(*s, value)
+	return nil
 }
 
 // Parse reads exec arguments (those after the `exec` word).
 //
-// WHAT: Accepts -p, -session, -dir, and positional prompt arguments.
-// HOW: -dir defaults to the current directory and must be an existing directory.
+// WHAT: Accepts -p, -session, -dir, repeatable -skill, and positional prompt arguments.
+// HOW: -dir defaults to the current directory and must be an existing directory; empty -skill values are an error.
 func Parse(args []string) (Args, error) {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	profile := fs.String("p", "", "profile name")
 	session := fs.String("session", "", "session id to resume")
 	dir := fs.String("dir", "", "working directory")
+	var skills skillList
+	fs.Var(&skills, "skill", "skill name (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return Args{}, fmt.Errorf("invalid exec arguments: %w", err)
 	}
-	result := Args{Profile: *profile, SessionID: *session, Positional: fs.Args()}
+	for _, skill := range skills {
+		if strings.TrimSpace(skill) == "" {
+			return Args{}, fmt.Errorf("-skill requires a skill name")
+		}
+	}
+	result := Args{Profile: *profile, SessionID: *session, Skills: []string(skills), Positional: fs.Args()}
 	dirSet := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {

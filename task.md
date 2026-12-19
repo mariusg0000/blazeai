@@ -34,7 +34,7 @@ Worker has no skill access but may need skills. Tool `worker` gets new param `sk
   - project and builtin skills resolve like `load_skill` (`skills.Resolve`).
 - Specs: specs/runtime/worker.md (Worker skills), specs/prompts/skills.md (Skills for worker children).
 
-### [ ] 2. Exec `-skill` flag (depends on 1)
+### [X] 2. Exec `-skill` flag — skills passed to exec worker runs
 - Scope: `internal/headless/args.go`, `internal/headless/run.go`, tests; pass names to `runtime.WorkerRequest.Skills`. Out: profiles.
 - Acceptance:
   - `blazeai exec -skill a -skill b "task"` → worker prompt has both bodies; session `skills` file lists them.

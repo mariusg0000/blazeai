@@ -1,13 +1,21 @@
 package headless
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"github.com/mariusg0000/blazeai/internal/config"
+	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/runtime"
 )
 
@@ -152,5 +160,124 @@ func TestProgressLine(t *testing.T) {
 	got := progressLine(now, "write", long)
 	if want := "09:05:07 write: " + strings.Repeat("é", 120); got != want {
 		t.Fatalf("truncated progressLine() has %d runes, want %d", len([]rune(got)), len([]rune(want)))
+	}
+}
+
+// execPromptsFS builds the worker prompts FS from the repository prompts directory.
+func execPromptsFS(t *testing.T) fstest.MapFS {
+	t.Helper()
+	fsys := fstest.MapFS{
+		"worker.md": &fstest.MapFile{Data: []byte("[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n{OS}\n{OS_INFO}\n{WORK_DIR}\n{APP_HOME}\n{HOST_HELPERS_AVAILABLE}\n{HOST_HELPERS_OPTIONAL}\n{SKILLS_AVAILABLE}")},
+	}
+	for _, name := range []string{"compaction.main.md", "compaction.worker.md", "compaction.oversized.md"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fsys[name] = &fstest.MapFile{Data: data}
+	}
+	files, err := filepath.Glob(filepath.Join("..", "..", "prompts", "tools", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fsys["tools/"+filepath.Base(file)] = &fstest.MapFile{Data: data}
+	}
+	return fsys
+}
+
+// executeEnv builds an Env backed by a mock provider answering worker_done, plus a temp HOME holding disk skill a (global/a).
+func executeEnv(t *testing.T) (Env, string, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		argsJSON, err := json.Marshal(`{"status":"done","outcome":"finished","answer":"the answer"}`)
+		if err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"worker_done\",\"arguments\":%s}}]}}]}\n\n", argsJSON)
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	}))
+	t.Cleanup(server.Close)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	skillDir := filepath.Join(home, "blazeai", "skills", "a")
+	if err := os.MkdirAll(skillDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "skill.md"), []byte("Body A\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Providers:        []config.Provider{{Name: "test", Endpoint: server.URL, APIKey: "sk-test"}},
+		AdapterCatalog:   config.ModelAdapterCatalog{Adapters: map[string]config.ModelDefinition{"test/test-model": {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: false, IncludeReasoningContent: true}}}},
+		Roles:            config.Roles{Default: "test/test-model"},
+		Compaction:       config.DefaultCompaction(),
+		WorkerMaxTurns:   60,
+		MaxImageLongSize: 1024,
+		TerminalWidth:    100,
+		Search:           config.Search{Backend: "duckduckgo"},
+	}
+	appHome := t.TempDir()
+	stdout := &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
+	env := Env{Cfg: cfg, AppHome: appHome, OS: platform.Linux, PromptsFS: execPromptsFS(t), SkillsFS: fstest.MapFS{}, Stdout: stdout, Stderr: stderr}
+	return env, appHome, stdout, stderr
+}
+
+func execRequest(workDir string, skills []string) Request {
+	return Request{
+		Args:     Args{Dir: workDir, Skills: skills},
+		Prompt:   "task",
+		Settings: Settings{Model: "test/test-model", MaxContextTokens: 100000, MaxTurns: 10, Timeout: time.Minute},
+	}
+}
+
+func TestExecuteWithSkillPersistsResolvedID(t *testing.T) {
+	env, appHome, stdout, stderr := executeEnv(t)
+	code := Execute(context.Background(), env, execRequest(t.TempDir(), []string{"a"}))
+	if code != 0 {
+		t.Fatalf("Execute() = %d, want 0; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	var sessionID string
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		if strings.HasPrefix(line, "session: ") {
+			sessionID = strings.TrimSpace(strings.TrimPrefix(line, "session: "))
+		}
+	}
+	if sessionID == "" {
+		t.Fatalf("no session id in stdout %q", stdout.String())
+	}
+	data, err := os.ReadFile(filepath.Join(appHome, "exec", "workers", sessionID, "skills"))
+	if err != nil {
+		t.Fatalf("read skills file: %v", err)
+	}
+	if string(data) != "global/a\n" {
+		t.Fatalf("skills file = %q, want %q", data, "global/a\n")
+	}
+}
+
+func TestExecuteUnknownSkillNoSessionFolder(t *testing.T) {
+	env, appHome, stdout, stderr := executeEnv(t)
+	code := Execute(context.Background(), env, execRequest(t.TempDir(), []string{"zz"}))
+	if code != 1 {
+		t.Fatalf("Execute() = %d, want 1; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if want := `unknown skill "zz"; use a name from [SKILLS]`; !strings.Contains(stderr.String(), want) {
+		t.Fatalf("stderr = %q, want containing %q", stderr.String(), want)
+	}
+	entries, err := os.ReadDir(filepath.Join(appHome, "exec", "workers"))
+	if err == nil && len(entries) != 0 {
+		t.Fatalf("exec/workers has %d entries after unknown skill, want none", len(entries))
+	}
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("read exec/workers: %v", err)
 	}
 }

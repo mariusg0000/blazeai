@@ -53,6 +53,36 @@ func TestParseDefaultsDirAndDetectsEmptyProfileFlag(t *testing.T) {
 	}
 }
 
+func TestParseSkills(t *testing.T) {
+	got, err := Parse([]string{"-skill", "a", "-skill", "b", "task"})
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(got.Skills) != 2 || got.Skills[0] != "a" || got.Skills[1] != "b" {
+		t.Fatalf("Parse() Skills = %v, want [a b]", got.Skills)
+	}
+	prompt, err := ReadPrompt(got.Positional, strings.NewReader(""), true)
+	if err != nil || prompt != "task" {
+		t.Fatalf("ReadPrompt() = %q, %v, want task", prompt, err)
+	}
+	plain, err := Parse([]string{"task"})
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(plain.Skills) != 0 {
+		t.Fatalf("Parse() Skills = %v, want empty", plain.Skills)
+	}
+}
+
+func TestParseSkillEmptyValue(t *testing.T) {
+	for _, value := range []string{"", "  "} {
+		_, err := Parse([]string{"-skill", value, "task"})
+		if err == nil || err.Error() != "-skill requires a skill name" {
+			t.Fatalf("Parse(-skill %q) error = %v, want literal -skill requires a skill name", value, err)
+		}
+	}
+}
+
 func TestReadPrompt(t *testing.T) {
 	got, err := ReadPrompt([]string{"  do it \n"}, strings.NewReader("ignored"), false)
 	if err != nil || got != "do it" {

@@ -87,6 +87,7 @@ func Execute(ctx context.Context, env Env, req Request) int {
 		MaxTurns:         req.Settings.MaxTurns,
 		Timeout:          req.Settings.Timeout,
 		Rules:            req.Settings.Rules,
+		Skills:           req.Args.Skills,
 		OnStart: func(id, folder string) error {
 			announced = id
 			fmt.Fprintf(env.Stderr, "session: %s\n", id)
