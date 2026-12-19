@@ -19,6 +19,10 @@ Sources: `internal/skills/skills.go`, `skills/skill-crud.md`
 - `load_skill` returns the expanded body (variables incl. `{SKILL_DIR}`: the real dir for global and project, empty for builtin) as an ordinary persisted tool result; there is no active-skill state, no unload; re-calls create new results. The `[SKILLS]` prompt section lists display names only, and only in the main prompt: worker children get no skills section and no `load_skill` tool.
 Sources: `internal/skills/skills.go`, `internal/tools/skill_tools.go`
 
+### [ ] Skills for worker children
+Description: worker children receive skills only as named by the delegator (`worker` tool `skills`, exec `-skill`), rendered in their system prompt; see [worker skills](../runtime/worker.md). They keep no `load_skill` tool and no `[SKILLS]` name list.
+Acceptance: as in the linked section.
+
 ### [X] Builtin skills (embedded, immutable)
 `skill-crud` (skill authoring and repair), `daemons-crud` ([daemons](../daemons/daemons.md)), `telegram-bridge-crud` (bridge instances: `bridge.json`, `state.json`, systemd hosting, troubleshooting), `blazeai-help-config` (LLM-assisted config reconfiguration, helper setup), `user-info-crud` ([user info](user-info.md)), `mcp-crud` (MCP servers as disk skills, below).
 Sources: `skills/`

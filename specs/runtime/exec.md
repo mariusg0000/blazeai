@@ -31,6 +31,10 @@ Sources: `internal/headless/profile.go` (`LoadSettings`), `internal/headless/run
 `runtime.RunWorker` runs the worker core shared with the `worker` tool: `worker.md` prompt, base tools minus `worker` and `load_skill`, plus `worker_done`, `compact`, `append_note`; sudo denied, secret requests declined, background refused, as for worker children. A new run creates `{APP_HOME}/exec/workers/<id>`; `-session <id>` resumes an existing one, appending the prompt to `task.md` as `[UPDATE]`; a missing id is `session <id> not found`. A non-blocking `run.lock` flock in the session folder, taken in `OnStart` before the child agent is built, rejects a concurrent run of the same session (`session <id> is already running`). A `done` answer is returned, not saved as a memory report.
 Sources: `internal/runtime/agent_orchestration.go` (`RunWorker`, `runChildCore`), `internal/headless/run.go` (`Execute`)
 
+### [ ] Exec skills
+Description: repeatable flag `-skill <name>` passes skill names to `WorkerRequest.Skills`, with the semantics of the `worker` tool's `skills` parameter ([worker skills](worker.md)): bodies in the worker system prompt, ids stored in the session's `skills` file, merged on `-session` resume, no flag on resume → unchanged. An unknown name is the same literal error on stderr, exit 1, no session created for a new run. Profiles get no skills key.
+Acceptance: `-skill a -skill b` → both bodies in the prompt and listed in `skills`; `-session <id> -skill c` appends `c`; unknown name → error, exit 1, no new session folder.
+
 ### [X] Output and exit codes
 The session id, status, outcome, and notes path come from the runtime, never from the model. At start stderr gets `session: <id>`; during the run one stderr line per tool or maintenance call and per system notice: `HH:MM:SS <tool>: <first line of args, at most 120 runes>`. On completion stdout gets exactly:
 ```
