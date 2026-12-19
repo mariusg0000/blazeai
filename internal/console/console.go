@@ -153,8 +153,8 @@ type Console struct {
 	terminalWidthFn          func() int // test seam; nil reads the terminal
 	// readApproval overrides the approval input for kill confirmations; nil uses Reader.
 	readApproval func(context.Context) (string, error)
-	// readApprovalKeyFn overrides the single-key sudo approval read; nil uses Reader.ReadApprovalKey.
-	readApprovalKeyFn func(context.Context) (approvalDecision, error)
+	// readApprovalLineFn overrides the typed sudo approval line read; nil uses Reader.ReadApprovalLine.
+	readApprovalLineFn func(context.Context) (string, error)
 	// readHiddenFn overrides masked sudo/secret input; nil uses Reader.readHiddenInputTTY.
 	readHiddenFn func(context.Context) (string, error)
 	// validateSudoPasswordFn overrides sudo password validation; nil uses tools.ValidateSudoPassword.
@@ -1697,16 +1697,20 @@ func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens i
 	}
 }
 
-// RequestSudoApproval prompts for sudo approval as a delimited block with single-key input.
+// RequestSudoApproval prompts for sudo approval as a delimited block with a typed answer.
 //
-// WHAT:  Renders rule/command/separator/prompt, reads one key (y/n/a), then masked password
-// input for yes/always. The prompt and password lines are replaced by one result line and a
-// bottom rule. "always" validates via validateSudoPasswordFn (default tools.ValidateSudoPassword)
-// and caches the password in memory for this session only; a cached password skips the block
-// entirely and prints one dim auto-approved line.
+// WHAT:  Renders rule/command/separator/prompt, reads a visible answer line on the prompt
+// line (see sudoApprovalAnswer for the mapping), then masked password input for yes/always.
+// The prompt line (including the typed answer) and password row(s) are replaced by one result
+// line and a bottom rule directly below it. "always" validates via validateSudoPasswordFn
+// (default tools.ValidateSudoPassword) and caches the password in memory for this session only;
+// a cached password skips the block entirely and prints one dim auto-approved line.
 // HOW:   Output holds lockOutput for the whole block so spinner/output cannot interleave.
-// Ctrl+C (context.Canceled) during the key or password read shows `✗ cancelled` (other
-// declines show `✗ declined`) and returns the same error as before.
+// Row counts use terminalWidth, not proseWidth: the terminal wraps at its true width
+// (proseWidth may be capped smaller by Config.TerminalWidth), and cursor-up must match the
+// rows actually displayed or block lines above get erased.
+// Ctrl+C or lone Esc (context.Canceled) during the answer or password read shows `✗ cancelled`
+// (other declines show `✗ declined`) and returns the same error as before.
 // PARAMS: command — the shell command that contains sudo.
 // RETURNS: approved — true if user confirmed; password — the sudo password, empty if declined.
 func (c *Console) RequestSudoApproval(ctx context.Context, command string) (approved bool, password string, err error) {
@@ -1723,87 +1727,116 @@ func (c *Console) RequestSudoApproval(ctx context.Context, command string) (appr
 	fmt.Fprintln(c.Out, "  "+c.color(colorDim, strings.Repeat("┄", max(width-2, 0))))
 	fmt.Fprint(c.Out, c.sudoPromptLine())
 
-	decision, keyErr := c.readApprovalKey(ctx)
-	if keyErr != nil {
+	answer, answerErr := c.readApprovalLine(ctx)
+	promptRows := wrappedRows(proseTextWidth(c.sudoPromptLine()), runeCount(answer), c.terminalWidth())
+	if answerErr != nil {
 		result := "✗ declined"
-		if errors.Is(keyErr, context.Canceled) {
+		if errors.Is(answerErr, context.Canceled) {
 			result = "✗ cancelled"
 		}
-		c.finishSudoBlock(width, 0, c.color(colorFgRed, result))
-		return false, "", keyErr
+		c.finishSudoBlock(width, promptRows, 0, c.color(colorFgRed, result))
+		return false, "", answerErr
 	}
-	if decision == approvalNo {
-		c.finishSudoBlock(width, 0, c.color(colorFgRed, "✗ declined"))
+	decision := sudoApprovalAnswer(answer)
+	if decision == sudoNo {
+		c.finishSudoBlock(width, promptRows, 0, c.color(colorFgRed, "✗ declined"))
 		return false, "", nil
 	}
 	fmt.Fprint(c.Out, "\n  Password: ")
 	pass, err := c.readHidden(ctx)
-	// WHAT: Row count uses terminalWidth, not proseWidth: the terminal wraps at its true
-	// width (proseWidth may be capped smaller by Config.TerminalWidth), and cursor-up must
-	// match the rows actually displayed or block lines above get erased.
 	rows := wrappedRows(12, runeCount(pass), c.terminalWidth())
 	if err != nil {
 		result := "✗ declined"
 		if errors.Is(err, context.Canceled) {
 			result = "✗ cancelled"
 		}
-		c.finishSudoBlock(width, rows, c.color(colorFgRed, result))
+		c.finishSudoBlock(width, promptRows, rows, c.color(colorFgRed, result))
 		return false, "", err
 	}
 	if pass == "" {
-		c.finishSudoBlock(width, rows, c.color(colorFgRed, "✗ declined"))
+		c.finishSudoBlock(width, promptRows, rows, c.color(colorFgRed, "✗ declined"))
 		return false, "", nil
 	}
-	if decision == approvalAlways {
+	if decision == sudoAlways {
 		validate := c.validateSudoPasswordFn
 		if validate == nil {
 			validate = tools.ValidateSudoPassword
 		}
 		if verr := validate(ctx, pass); verr != nil {
-			c.finishSudoBlock(width, rows, c.color(colorFgRed, "✗ wrong password"))
+			c.finishSudoBlock(width, promptRows, rows, c.color(colorFgRed, "✗ wrong password"))
 			return false, "", nil
 		}
 		c.cachedSudoPassword = pass
-		c.finishSudoBlock(width, rows, c.color(colorFgGreen, "✓ approved · always for this session"))
+		c.finishSudoBlock(width, promptRows, rows, c.color(colorFgGreen, "✓ approved · always for this session"))
 		return true, pass, nil
 	}
-	c.finishSudoBlock(width, rows, c.color(colorFgGreen, "✓ approved"))
+	c.finishSudoBlock(width, promptRows, rows, c.color(colorFgGreen, "✓ approved"))
 	return true, pass, nil
 }
 
-// finishSudoBlock replaces the prompt/password lines with one result line plus the bottom rule.
+// sudoDecision is the parsed answer to the sudo approval prompt.
+type sudoDecision int
+
+const (
+	sudoNo sudoDecision = iota
+	sudoYes
+	sudoAlways
+)
+
+// sudoApprovalAnswer maps a typed sudo answer to yes, always, or no.
 //
-// WHAT:  Cursor is on the prompt line when passwordRows is 0, else on the last row of the
-// password line (prompt line above it). Moves up to the prompt line, clears each replaced
-// line, writes the indented result on the first, then the fg-red bottom rule.
-func (c *Console) finishSudoBlock(width, passwordRows int, result string) {
-	up := passwordRows
+// WHAT:  After TrimSpace, case-insensitive: y/yes yes, a/always always, and empty, n/no or
+// anything else no.
+func sudoApprovalAnswer(answer string) sudoDecision {
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "y", "yes":
+		return sudoYes
+	case "a", "always":
+		return sudoAlways
+	default:
+		return sudoNo
+	}
+}
+
+// finishSudoBlock replaces the prompt/password rows with one result line plus the bottom rule.
+//
+// WHAT:  Cursor is on the last prompt row when passwordRows is 0, else on the last row of the
+// password line below the prompt rows. Moves up to the first prompt row, clears each replaced
+// row, writes the indented result on the first, then the fg-red bottom rule directly below it.
+func (c *Console) finishSudoBlock(width, promptRows, passwordRows int, result string) {
+	up := promptRows - 1 + passwordRows
 	if up > 0 {
 		fmt.Fprintf(c.Out, "\033[%dA", up)
 	}
-	lines := 1 + passwordRows
-	for i := 0; i < lines; i++ {
-		if i == 0 {
-			fmt.Fprintf(c.Out, "\r\033[2K  %s", result)
-		} else {
-			fmt.Fprint(c.Out, "\r\033[2K")
-		}
-		if i < lines-1 {
-			fmt.Fprint(c.Out, "\n")
-		}
-	}
-	fmt.Fprintln(c.Out)
-	fmt.Fprintln(c.Out, c.color(colorFgRed, strings.Repeat("─", width)))
+	c.writeBlockResult(promptRows+passwordRows, result, c.color(colorFgRed, strings.Repeat("─", width)))
 }
 
-// sudoPromptLine builds the single-key prompt: bold question, colored keys, dim labels.
+// writeBlockResult writes the result over the first of lines replaced rows, clears the rest,
+// and draws the bottom rule directly below the result so no blank row remains.
+//
+// WHAT:  Cursor must be on the first replaced row; it ends on the row after the rule.
+func (c *Console) writeBlockResult(lines int, result, rule string) {
+	fmt.Fprintf(c.Out, "\r\033[2K  %s", result)
+	for i := 1; i < lines; i++ {
+		fmt.Fprint(c.Out, "\n\r\033[2K")
+	}
+	if lines > 1 {
+		fmt.Fprintf(c.Out, "\033[%dA", lines-1)
+	}
+	fmt.Fprintln(c.Out)
+	fmt.Fprintln(c.Out, "\r\033[2K"+rule)
+}
+
+// sudoPromptLine builds the typed-answer prompt: bold question, colored keys, dim labels and separators.
+// Its visible width (proseTextWidth skips SGR codes) drives the prompt row count.
 func (c *Console) sudoPromptLine() string {
 	return "  " + c.color(colorBold, "Execute with sudo?") + "  " +
 		c.color(colorFgGreen, "y") + " " + c.color(colorDim, "yes") +
 		c.color(colorDim, " · ") +
 		c.color(colorFgRed, "n") + " " + c.color(colorDim, "no") +
 		c.color(colorDim, " · ") +
-		c.color(colorFgYellow, "a") + " " + c.color(colorDim, "always (this session)")
+		c.color(colorFgYellow, "a") + " " + c.color(colorDim, "always (this session)") +
+		c.color(colorDim, ": ")
 }
 
 // sudoAutoLine builds the cached-password line, truncated to width with an ellipsis.
@@ -1865,34 +1898,23 @@ func (c *Console) RequestSecret(ctx context.Context, command string) (value stri
 	if err != nil || value == "" {
 		result = c.color(colorFgRed, "✗ cancelled")
 	}
-	for i := 0; i < rows; i++ {
-		if i == 0 {
-			fmt.Fprintf(c.Out, "\r\033[2K  %s", result)
-		} else {
-			fmt.Fprint(c.Out, "\r\033[2K")
-		}
-		if i < rows-1 {
-			fmt.Fprint(c.Out, "\n")
-		}
-	}
-	fmt.Fprintln(c.Out)
-	fmt.Fprintln(c.Out, c.color(colorFgYellow, strings.Repeat("─", width)))
+	c.writeBlockResult(rows, result, c.color(colorFgYellow, strings.Repeat("─", width)))
 	if err != nil {
 		return "", err
 	}
 	return value, nil
 }
 
-// readApprovalKey reads the single-key sudo decision via the test seam or the Reader.
-func (c *Console) readApprovalKey(ctx context.Context) (approvalDecision, error) {
-	if c.readApprovalKeyFn != nil {
-		return c.readApprovalKeyFn(ctx)
+// readApprovalLine reads the typed sudo answer via the test seam or the Reader (visible echo, no trailing newline).
+func (c *Console) readApprovalLine(ctx context.Context) (string, error) {
+	if c.readApprovalLineFn != nil {
+		return c.readApprovalLineFn(ctx)
 	}
 	if c.Reader == nil {
-		return approvalNo, fmt.Errorf("no reader configured for sudo approval")
+		return "", fmt.Errorf("no reader configured for sudo approval")
 	}
 	c.Reader.out = c.Out
-	return c.Reader.ReadApprovalKey(ctx)
+	return c.Reader.ReadApprovalLine(ctx)
 }
 
 // readHidden reads masked input via the test seam or the Reader (no prompt, no trailing newline).

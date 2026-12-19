@@ -1,4 +1,4 @@
-// sudo_block_test.go — tests for sudo/secret approval blocks, single-key reads, masked input.
+// sudo_block_test.go — tests for sudo/secret approval blocks, typed answer reads, masked input.
 // Layer: console transport tests. Dependencies: internal/console seams (no real tty).
 package console
 
@@ -75,23 +75,61 @@ func TestHighlightWordBoundary(t *testing.T) {
 	}
 }
 
-func TestApprovalKeyMapping(t *testing.T) {
+func TestSudoApprovalAnswerMapping(t *testing.T) {
 	cases := []struct {
 		in   string
-		want approvalDecision
+		want sudoDecision
 	}{
-		{"y", approvalYes}, {"Y", approvalYes}, {"a", approvalAlways}, {"A", approvalAlways},
-		{"n", approvalNo}, {"N", approvalNo}, {"\r", approvalNo}, {"\n", approvalNo}, {"\x1b", approvalNo},
-		{"xy", approvalYes}, {"\x1b[Ay", approvalYes}, {"\x1b[200~\x1b[201~n", approvalNo},
+		{"y", sudoYes}, {"Y", sudoYes}, {"yes", sudoYes}, {"YES", sudoYes}, {" y ", sudoYes},
+		{"a", sudoAlways}, {"A", sudoAlways}, {"always", sudoAlways}, {"ALWAYS", sudoAlways}, {" a ", sudoAlways},
+		{"n", sudoNo}, {"N", sudoNo}, {"no", sudoNo}, {"", sudoNo}, {"x", sudoNo}, {"xy", sudoNo}, {"yes please", sudoNo},
 	}
 	for _, tc := range cases {
-		got, err := readApprovalKeyCore(context.Background(), scriptSource([]byte(tc.in)))
-		if err != nil || got != tc.want {
-			t.Errorf("keys %q = %v, %v; want %v", tc.in, got, err, tc.want)
+		if got := sudoApprovalAnswer(tc.in); got != tc.want {
+			t.Errorf("answer %q = %d, want %d", tc.in, got, tc.want)
 		}
 	}
-	if _, err := readApprovalKeyCore(context.Background(), scriptSource([]byte{0x03})); !errors.Is(err, context.Canceled) {
-		t.Errorf("Ctrl+C err = %v, want context.Canceled", err)
+}
+
+func TestSudoPromptLinePlain(t *testing.T) {
+	out := &bytes.Buffer{}
+	c := blockConsole(t, out)
+	plain := stripANSICodes(c.sudoPromptLine())
+	want := "  Execute with sudo?  y yes · n no · a always (this session): "
+	if plain != want {
+		t.Fatalf("prompt plain = %q, want %q", plain, want)
+	}
+	if !strings.HasSuffix(plain, "(this session): ") {
+		t.Fatalf("prompt plain %q does not end with %q", plain, "(this session): ")
+	}
+	if !strings.HasSuffix(c.sudoPromptLine(), colorDim+": "+colorReset) {
+		t.Fatalf("prompt trailing %q not dim %q", c.sudoPromptLine(), colorDim+": ")
+	}
+}
+
+func TestVisibleAnswerLineCore(t *testing.T) {
+	run := func(b []byte) (string, string, error) {
+		var emitted strings.Builder
+		v, err := readLineCore(context.Background(), scriptSource(b), func(s string) { emitted.WriteString(s) }, true)
+		return v, emitted.String(), err
+	}
+	v, out, err := run([]byte("yes\r"))
+	if err != nil || v != "yes" || out != "yes" {
+		t.Fatalf("yes = %q out %q err %v", v, out, err)
+	}
+	v, out, err = run(append([]byte("yx"), 0x7f, '\r'))
+	if err != nil || v != "y" || out != "yx\b \b" {
+		t.Fatalf("backspace = %q out %q err %v", v, out, err)
+	}
+	v, out, err = run([]byte("y\x1b[Aes\r"))
+	if err != nil || v != "yes" || out != "yes" {
+		t.Fatalf("escape ignored = %q out %q err %v", v, out, err)
+	}
+	if _, _, err = run([]byte{0x1b}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lone Esc err = %v, want context.Canceled", err)
+	}
+	if _, _, err = run([]byte{0x03}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Ctrl+C err = %v, want context.Canceled", err)
 	}
 }
 
@@ -128,8 +166,8 @@ func TestMaskedInputCore(t *testing.T) {
 func TestSudoAlwaysCacheAndClear(t *testing.T) {
 	out := &bytes.Buffer{}
 	c := blockConsole(t, out)
-	keyCalls := 0
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) { keyCalls++; return approvalAlways, nil }
+	answerCalls := 0
+	c.readApprovalLineFn = func(context.Context) (string, error) { answerCalls++; return "always", nil }
 	c.readHiddenFn = func(context.Context) (string, error) { return "pw123", nil }
 	c.validateSudoPasswordFn = func(context.Context, string) error { return nil }
 
@@ -146,17 +184,17 @@ func TestSudoAlwaysCacheAndClear(t *testing.T) {
 	}
 
 	out.Reset()
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) {
-		t.Error("key read called with cached password")
-		return approvalNo, nil
+	c.readApprovalLineFn = func(context.Context) (string, error) {
+		t.Error("answer read called with cached password")
+		return "n", nil
 	}
 	c.readHiddenFn = func(context.Context) (string, error) { t.Error("hidden read with cached password"); return "", nil }
 	ok, pass, err = c.RequestSudoApproval(context.Background(), "sudo cp a b")
 	if !ok || pass != "pw123" || err != nil || !strings.Contains(stripANSICodes(out.String()), "sudo ✓ auto") {
 		t.Fatalf("cached = %v %q %v out %q", ok, pass, err, out.String())
 	}
-	if keyCalls != 1 {
-		t.Fatalf("keyCalls = %d, want 1", keyCalls)
+	if answerCalls != 1 {
+		t.Fatalf("answerCalls = %d, want 1", answerCalls)
 	}
 
 	// /new clears the cache.
@@ -166,18 +204,18 @@ func TestSudoAlwaysCacheAndClear(t *testing.T) {
 	if c.cachedSudoPassword != "" {
 		t.Fatal("cache not cleared on /new")
 	}
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) { keyCalls++; return approvalYes, nil }
+	c.readApprovalLineFn = func(context.Context) (string, error) { answerCalls++; return "y", nil }
 	c.readHiddenFn = func(context.Context) (string, error) { return "pw123", nil }
-	if ok, _, _ := c.RequestSudoApproval(context.Background(), "sudo ls"); !ok || keyCalls != 2 {
-		t.Fatalf("after /new should prompt again: ok=%v keyCalls=%d", ok, keyCalls)
+	if ok, _, _ := c.RequestSudoApproval(context.Background(), "sudo ls"); !ok || answerCalls != 2 {
+		t.Fatalf("after /new should prompt again: ok=%v answerCalls=%d", ok, answerCalls)
 	}
 }
 
 func TestSudoAlwaysWrongPassword(t *testing.T) {
 	out := &bytes.Buffer{}
 	c := blockConsole(t, out)
-	keyCalls := 0
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) { keyCalls++; return approvalAlways, nil }
+	answerCalls := 0
+	c.readApprovalLineFn = func(context.Context) (string, error) { answerCalls++; return "a", nil }
 	c.readHiddenFn = func(context.Context) (string, error) { return "bad", nil }
 	c.validateSudoPasswordFn = func(context.Context, string) error { return errors.New("sudo password validation failed") }
 
@@ -193,8 +231,8 @@ func TestSudoAlwaysWrongPassword(t *testing.T) {
 	}
 	c.validateSudoPasswordFn = func(context.Context, string) error { return nil }
 	out.Reset()
-	if _, _, _ = c.RequestSudoApproval(context.Background(), "sudo ls"); keyCalls != 2 {
-		t.Fatalf("next call should prompt again, keyCalls=%d", keyCalls)
+	if _, _, _ = c.RequestSudoApproval(context.Background(), "sudo ls"); answerCalls != 2 {
+		t.Fatalf("next call should prompt again, answerCalls=%d", answerCalls)
 	}
 }
 
@@ -255,13 +293,34 @@ func TestSecretBlock(t *testing.T) {
 func TestSudoInjectedReaderInput(t *testing.T) {
 	out := &bytes.Buffer{}
 	c := blockConsole(t, out)
-	c.Reader = NewReader(strings.NewReader("ypw123\n"), false)
+	c.Reader = NewReader(strings.NewReader("y\npw123\n"), false)
 	ok, pass, err := c.RequestSudoApproval(context.Background(), "sudo ls")
 	if !ok || pass != "pw123" || err != nil {
 		t.Fatalf("injected = %v %q %v", ok, pass, err)
 	}
-	if !strings.Contains(stripANSICodes(out.String()), "✓ approved") || strings.Count(out.String(), "•") != 5 {
+	plain := stripANSICodes(out.String())
+	if !strings.Contains(plain, "(this session): y") || !strings.Contains(plain, "\n  Password: ") || !strings.Contains(plain, "✓ approved") || strings.Count(out.String(), "•") != 5 {
 		t.Fatalf("injected output = %q", out.String())
+	}
+}
+
+func TestSudoAnswerCancelViaInjectedReader(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+	}{
+		{"ctrlc", "\x03"},
+		{"esc", "\x1b"},
+	} {
+		out := &bytes.Buffer{}
+		c := blockConsole(t, out)
+		c.Reader = NewReader(strings.NewReader(tc.in), false)
+		c.readHiddenFn = func(context.Context) (string, error) { t.Error("hidden read on cancel"); return "x", nil }
+		ok, pass, err := c.RequestSudoApproval(context.Background(), "sudo ls")
+		plain := stripANSICodes(out.String())
+		if ok || pass != "" || !errors.Is(err, context.Canceled) || !strings.Contains(plain, "✗ cancelled") || strings.Contains(plain, "✗ declined") {
+			t.Errorf("%s = %v %q %v out=%q", tc.name, ok, pass, err, out.String())
+		}
 	}
 }
 
@@ -269,7 +328,7 @@ var cursorUpRe = regexp.MustCompile(`\x1b\[\d+A`)
 
 // TestRowMathUsesTerminalWidth: terminal (300) wider than prose cap (100); a 120-rune
 // password exceeds proseWidth-12 but fits terminalWidth-12, so it occupies one terminal
-// row: sudo moves up exactly 1 (to the prompt line), secret moves up 0.
+// row: sudo moves up 1 to the prompt line (and 1 back after clearing), secret moves up 0.
 func TestRowMathUsesTerminalWidth(t *testing.T) {
 	out := &bytes.Buffer{}
 	c := blockConsole(t, out)
@@ -278,17 +337,19 @@ func TestRowMathUsesTerminalWidth(t *testing.T) {
 		t.Fatalf("proseWidth = %d, want 100 (Config cap)", got)
 	}
 	pw := strings.Repeat("p", 120)
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) { return approvalYes, nil }
+	c.readApprovalLineFn = func(context.Context) (string, error) { return "y", nil }
 	c.readHiddenFn = func(context.Context) (string, error) { return pw, nil }
 	ok, pass, err := c.RequestSudoApproval(context.Background(), "sudo ls")
 	if !ok || pass != pw || err != nil {
 		t.Fatalf("sudo = %v len(pass)=%d err=%v", ok, len(pass), err)
 	}
-	if n := strings.Count(out.String(), "\x1b[1A"); n != 1 {
-		t.Fatalf("sudo cursor-up ESC[1A count = %d, want 1; out=%q", n, out.String())
+	// One row up to the prompt line, then one row back up after clearing the password row,
+	// so the bottom rule lands directly under the result line.
+	if ups := cursorUpRe.FindAllString(out.String(), -1); len(ups) != 2 || ups[0] != "\x1b[1A" || ups[1] != "\x1b[1A" {
+		t.Fatalf("sudo cursor-ups = %q, want [ESC[1A ESC[1A]; out=%q", ups, out.String())
 	}
-	if ups := cursorUpRe.FindAllString(out.String(), -1); len(ups) != 1 || ups[0] != "\x1b[1A" {
-		t.Fatalf("sudo cursor-ups = %q, want exactly [ESC[1A]", ups)
+	if !strings.Contains(out.String(), "\x1b[1A\n\r\x1b[2K\x1b[31m─") {
+		t.Fatalf("bottom rule not written over the cleared password row; out=%q", out.String())
 	}
 
 	out.Reset()
@@ -299,6 +360,30 @@ func TestRowMathUsesTerminalWidth(t *testing.T) {
 	}
 	if ups := cursorUpRe.FindAllString(out.String(), -1); len(ups) != 0 {
 		t.Fatalf("secret cursor-ups = %q, want none (count 0); out=%q", ups, out.String())
+	}
+}
+
+// TestSudoRowMathWrappedPrompt: prompt plain width 62 plus answer "yes" (3 runes) wraps to
+// 2 rows at terminal width 40; the 1-row password adds a third replaced row. Cursor must move
+// up 2 to the first prompt row, then up 2 again after clearing, rule directly below result.
+func TestSudoRowMathWrappedPrompt(t *testing.T) {
+	out := &bytes.Buffer{}
+	c := blockConsole(t, out)
+	c.terminalWidthFn = func() int { return 40 }
+	c.readApprovalLineFn = func(context.Context) (string, error) { return "yes", nil }
+	c.readHiddenFn = func(context.Context) (string, error) { return "pw", nil }
+	ok, pass, err := c.RequestSudoApproval(context.Background(), "sudo ls")
+	if !ok || pass != "pw" || err != nil {
+		t.Fatalf("sudo = %v %q %v", ok, pass, err)
+	}
+	if ups := cursorUpRe.FindAllString(out.String(), -1); len(ups) != 2 || ups[0] != "\x1b[2A" || ups[1] != "\x1b[2A" {
+		t.Fatalf("cursor-ups = %q, want [ESC[2A ESC[2A]; out=%q", ups, out.String())
+	}
+	if !strings.Contains(out.String(), "\x1b[2A\n\r\x1b[2K\x1b[31m─") {
+		t.Fatalf("bottom rule not directly below result; out=%q", out.String())
+	}
+	if !strings.Contains(stripANSICodes(out.String()), "✓ approved") {
+		t.Fatalf("missing approved line: %q", out.String())
 	}
 }
 
@@ -323,7 +408,7 @@ func TestSudoAutoLineWholeCommand(t *testing.T) {
 func TestMultiLineCommandRendering(t *testing.T) {
 	out := &bytes.Buffer{}
 	c := blockConsole(t, out)
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) { return approvalNo, nil }
+	c.readApprovalLineFn = func(context.Context) (string, error) { return "n", nil }
 	cmd := "echo one\nsudo cp a b\necho three"
 	if _, _, err := c.RequestSudoApproval(context.Background(), cmd); err != nil {
 		t.Fatalf("err = %v", err)
@@ -355,13 +440,13 @@ func TestMultiLineCommandRendering(t *testing.T) {
 func TestSudoCtrlCCancelledLabel(t *testing.T) {
 	out := &bytes.Buffer{}
 	c := blockConsole(t, out)
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) { return approvalNo, context.Canceled }
+	c.readApprovalLineFn = func(context.Context) (string, error) { return "", context.Canceled }
 	ok, _, err := c.RequestSudoApproval(context.Background(), "sudo ls")
 	if ok || !errors.Is(err, context.Canceled) || !strings.Contains(stripANSICodes(out.String()), "✗ cancelled") || strings.Contains(stripANSICodes(out.String()), "✗ declined") {
-		t.Fatalf("key Ctrl+C = %v %v out=%q", ok, err, out.String())
+		t.Fatalf("answer Ctrl+C = %v %v out=%q", ok, err, out.String())
 	}
 	out.Reset()
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) { return approvalYes, nil }
+	c.readApprovalLineFn = func(context.Context) (string, error) { return "y", nil }
 	c.readHiddenFn = func(context.Context) (string, error) { return "", context.Canceled }
 	ok, _, err = c.RequestSudoApproval(context.Background(), "sudo ls")
 	if ok || !errors.Is(err, context.Canceled) || !strings.Contains(stripANSICodes(out.String()), "✗ cancelled") || strings.Contains(stripANSICodes(out.String()), "✗ declined") {
@@ -369,10 +454,10 @@ func TestSudoCtrlCCancelledLabel(t *testing.T) {
 	}
 }
 
-func TestSudoDeclinedByEnter(t *testing.T) {
+func TestSudoDeclinedByEmptyAnswer(t *testing.T) {
 	out := &bytes.Buffer{}
 	c := blockConsole(t, out)
-	c.readApprovalKeyFn = func(context.Context) (approvalDecision, error) { return approvalNo, nil }
+	c.readApprovalLineFn = func(context.Context) (string, error) { return "", nil }
 	c.readHiddenFn = func(context.Context) (string, error) { t.Error("hidden read on decline"); return "x", nil }
 	ok, pass, err := c.RequestSudoApproval(context.Background(), "sudo ls")
 	if ok || pass != "" || err != nil || !strings.Contains(stripANSICodes(out.String()), "✗ declined") {

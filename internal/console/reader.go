@@ -88,7 +88,7 @@ func (r *Reader) ReadLine() (string, error) {
 // injected reports whether input comes from an injected non-tty reader (tests, pipes).
 func (r *Reader) injected() bool { return !r.isTTY && r.in != nil }
 
-// injectedSource binds the injected reader to a byteSource for the line/key cores.
+// injectedSource binds the injected reader to a byteSource for the line core.
 //
 // WHAT:  try peeks one byte without consuming it, so a trailing lone Esc is detected at EOF.
 func (r *Reader) injectedSource() byteSource {
@@ -126,36 +126,30 @@ func (r *Reader) ReadApproval(ctx context.Context) (string, error) {
 	return readTerminalLine(ctx, tty, true, r.outWriter())
 }
 
-// approvalDecision is the answer to a single-key sudo approval prompt.
-type approvalDecision int
-
-const (
-	approvalYes approvalDecision = iota
-	approvalNo
-	approvalAlways
-)
-
-// ReadApprovalKey reads one keypress for sudo approval from /dev/tty.
+// ReadApprovalLine reads the typed sudo answer from /dev/tty with visible echo.
 //
-// WHAT:  y/Y yes, a/A always, n/N/Enter/lone Esc no (see readApprovalKeyCore for the full mapping).
-// WHY:   Sudo approval is a single-key prompt, not a submitted line.
-// RETURNS: the decision, context.Canceled on Ctrl+C, or a terminal/input error.
-func (r *Reader) ReadApprovalKey(ctx context.Context) (approvalDecision, error) {
+// WHAT:  Delegates to readLineCore in echo mode: Enter submits, Backspace edits, escape
+// sequences are ignored, Ctrl+C and lone Esc return context.Canceled. No trailing newline
+// is emitted: the caller owns the prompt line and any following Password line.
+// RETURNS: the typed answer, context.Canceled on Ctrl+C/lone Esc, or a terminal/input error.
+func (r *Reader) ReadApprovalLine(ctx context.Context) (string, error) {
 	if r.injected() {
-		return readApprovalKeyCore(ctx, r.injectedSource())
+		out := r.outWriter()
+		return readLineCore(ctx, r.injectedSource(), func(s string) { fmt.Fprint(out, s) }, true)
 	}
 	tty, err := openApprovalTTY()
 	if err != nil {
-		return approvalNo, err
+		return "", err
 	}
 	defer tty.Close()
 	fd := int(tty.Fd())
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
-		return approvalNo, fmt.Errorf("cannot enter raw terminal mode: %w", err)
+		return "", fmt.Errorf("cannot enter raw terminal mode: %w", err)
 	}
 	defer term.Restore(fd, oldState)
-	return readApprovalKeyCore(ctx, ttyByteSource(ctx, tty))
+	out := r.outWriter()
+	return readLineCore(ctx, ttyByteSource(ctx, tty), func(s string) { fmt.Fprint(out, s) }, true)
 }
 
 // readHiddenInputTTY reads masked input from /dev/tty without printing a prompt or a trailing newline.
@@ -278,7 +272,7 @@ func readTerminalLine(ctx context.Context, tty *os.File, echo bool, out io.Write
 	return value, err
 }
 
-// byteSource abstracts single-byte terminal input for the line/key cores.
+// byteSource abstracts single-byte terminal input for the line core.
 //
 // WHAT:  next blocks for a byte; try reports a byte only when one is already pending.
 // WHY:   A lone Esc (no following byte) must cancel, while an escape sequence must be dropped;
@@ -391,46 +385,6 @@ func readLineCore(ctx context.Context, src byteSource, emit func(string), echo b
 					emit(colorDim + "•" + colorReset)
 				}
 			}
-		}
-	}
-}
-
-// readApprovalKeyCore maps keypresses to a sudo approval decision.
-//
-// WHAT:  y/Y yes; a/A always; n/N, Enter and lone Esc no; Ctrl+C context.Canceled;
-// other keys ignored. Escape sequences (arrows, bracketed paste) are dropped and
-// waiting continues, so a sequence is never taken as "no".
-func readApprovalKeyCore(ctx context.Context, src byteSource) (approvalDecision, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	for {
-		one, err := src.next()
-		if err != nil {
-			return approvalNo, err
-		}
-		switch one {
-		case 0x03:
-			return approvalNo, context.Canceled
-		case 0x1b:
-			_, lone, err := readEscapeSequence(src)
-			if err != nil {
-				return approvalNo, err
-			}
-			if lone {
-				return approvalNo, nil
-			}
-			continue
-		case '\r', '\n':
-			return approvalNo, nil
-		case 'y', 'Y':
-			return approvalYes, nil
-		case 'a', 'A':
-			return approvalAlways, nil
-		case 'n', 'N':
-			return approvalNo, nil
-		default:
-			continue
 		}
 	}
 }
