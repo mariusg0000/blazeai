@@ -1,18 +1,24 @@
 # MCP client for a skill: lists and calls the tools of the server in server.json.
-# Usage: client.py tools | client.py call <tool> '<json-object>'
+# Usage: client.py tools [<tool>] | client.py call <tool> '<json-object>'|@<file>|-
+# tools <tool> prints the full description and input schema of one tool.
+# Arguments: inline JSON object, @<file> read from file, - read from stdin.
+# Image blocks are saved to temp files and printed as [image saved: <path>].
+# The tools action also prints the server name/version and instructions.
 # Requires Python >= 3.10 and the official mcp package; failures print one
 # error line on stderr and exit 1.
 
 import asyncio
+import base64
 import json
 import os
 import sys
+import tempfile
 
 import httpx2
 from mcp import Client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 
-USAGE = "usage: client.py tools | client.py call <tool> '<json-object>'"
+USAGE = "usage: client.py tools [<tool>] | client.py call <tool> '<json-object>'|@<file>|-"
 STDIO_KEYS = {"transport", "command", "args", "env"}
 HTTP_KEYS = {"transport", "url", "headers"}
 
@@ -90,6 +96,10 @@ def open_client(config):
 
 
 def type_of(prop):
+    if isinstance(prop, dict):
+        enum = prop.get("enum")
+        if isinstance(enum, list) and enum:
+            return "|".join(v if isinstance(v, str) else json.dumps(v) for v in enum)
     kind = prop.get("type") if isinstance(prop, dict) else None
     if isinstance(kind, list):
         return "|".join(str(k) for k in kind) or "any"
@@ -116,6 +126,12 @@ def content_text(result):
     for block in result.content:
         if block.type == "text":
             parts.append(block.text)
+        elif block.type == "image":
+            suffix = ".png" if block.mime_type == "image/png" else ".jpg" if block.mime_type == "image/jpeg" else ".bin"
+            fd, path = tempfile.mkstemp(suffix=suffix)
+            with os.fdopen(fd, "wb") as f:
+                f.write(base64.b64decode(block.data))
+            parts.append("[image saved: " + path + "]")
         else:
             parts.append("[" + block.type + " content omitted]")
     return parts
@@ -137,6 +153,20 @@ async def run(config, action, tool, arguments):
     async with open_client(config) as client:
         if action == "tools":
             listing = await client.list_tools()
+            if tool is not None:
+                for item in listing.tools:
+                    if item.name == tool:
+                        print(item.name)
+                        if item.description:
+                            print(item.description)
+                        print("schema: " + json.dumps(item.input_schema or {}, separators=(",", ":")))
+                        return 0
+                print("error: unknown tool " + tool, file=sys.stderr)
+                return 1
+            print("server: " + client.server_info.name + " " + client.server_info.version)
+            if client.instructions:
+                print("instructions:")
+                print(client.instructions)
             for item in listing.tools:
                 print(tool_line(item))
             return 0
@@ -153,10 +183,23 @@ def error_text(exc):
 def main(argv):
     if argv == ["tools"]:
         action, tool, arguments = "tools", None, None
+    elif len(argv) == 2 and argv[0] == "tools":
+        action, tool, arguments = "tools", argv[1], None
     elif len(argv) == 3 and argv[0] == "call":
         action, tool = "call", argv[1]
+        raw = argv[2]
+        if raw == "-" or raw.startswith("@"):
+            try:
+                if raw == "-":
+                    raw = sys.stdin.read()
+                else:
+                    with open(raw[1:], encoding="utf-8") as f:
+                        raw = f.read()
+            except (OSError, ValueError) as exc:
+                print("error: " + str(exc), file=sys.stderr)
+                return 1
         try:
-            arguments = json.loads(argv[2])
+            arguments = json.loads(raw)
         except ValueError:
             arguments = None
         if not isinstance(arguments, dict):
