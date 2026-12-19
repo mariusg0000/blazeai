@@ -9,8 +9,8 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## console
 
-- [X] [console/console.md](console/console.md) — Console transport: raw-mode line editor, slash commands, shortcuts, pinned status bar, rendering, session resume.
-  Keywords: console, terminal, lineeditor, statusbar, shortcuts, slash, rendering, spinner, resume, width
+- [~] [console/console.md](console/console.md) — Console transport: raw-mode line editor, slash commands, shortcuts, pinned status bar, rendering, session resume, sudo and secret prompts.
+  Keywords: console, terminal, lineeditor, statusbar, shortcuts, slash, rendering, sudo, resume, width
 
 ## daemons
 
@@ -58,7 +58,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 - [X] [runtime/background-jobs.md](runtime/background-jobs.md) — Background shell and worker jobs: launch, notifications, wake turns, jobs tool, console lanes, Telegram delivery.
   Keywords: background, jobs, notifications, wake, kill, shell, worker, lanes, concurrency, statusbar
-- [X] [runtime/core.md](runtime/core.md) — Main agent turn loop, sudo pipeline, secret input, model switching, handler contract.
+- [~] [runtime/core.md](runtime/core.md) — Main agent turn loop, sudo pipeline, secret input, model switching, handler contract.
   Keywords: runtime, turn, agent, loop, sudo, secrets, dispatch, handler, abort, models
 - [X] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: profiles, profile rules, skills, resume, stdout result block, progress, exit codes.
   Keywords: exec, cli, headless, profiles, rules, worker, resume, stdout, progress, orchestrator
@@ -78,8 +78,8 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## telegram
 
-- [X] [telegram/telegram.md](telegram/telegram.md) — Telegram bridge: instance model, polling, turn control, commands, streaming handler.
-  Keywords: telegram, bridge, polling, commands, stop, streaming, photos, instance, chat, state
+- [~] [telegram/telegram.md](telegram/telegram.md) — Telegram bridge: instance model, polling, turn control, commands, streaming handler, sudo approval.
+  Keywords: telegram, bridge, polling, commands, stop, streaming, photos, instance, sudo, state
 
 ## tools
 

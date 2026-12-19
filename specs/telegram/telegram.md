@@ -1,7 +1,7 @@
 # Telegram bridge
 
 WHAT: Opt-in transport: one process = one bot = one chat = one agent, started with `-telegram <instance>`.
-HOW: Long polling; a single turn at a time runs in its own goroutine while polling continues; commands are handled locally and never reach the LLM; sudo is never allowed.
+HOW: Long polling; a single turn at a time runs in its own goroutine while polling continues; commands are handled locally and never reach the LLM; sudo is never allowed (planned change: [Sudo approval](#-sudo-approval)).
 
 ## Scope
 Bridge instances, polling and turn control, commands, streaming output. Photos: [images](../tools/images.md).
@@ -23,5 +23,10 @@ Sources: `internal/telegram/telegram.go`
 Sources: `internal/telegram/commands.go`
 
 ### [X] Streaming handler
-`OnContent` is buffered and flushed every 500 ms (the first flush sends, later ones edit; an edit failure sends a new message); messages split at 3500 characters (at the last newline); typing action every 4 s. Tool activity is one "🛠 Activity" message whose pending lines complete with ✅/❌/⏱/⚠️ (❌ carries no error text; ⏱ and ⚠️ keep detail). `OnUsage` is stored; `OnSystem` and maintenance callbacks are no-ops; `RequestSudoApproval` always returns false.
+`OnContent` is buffered and flushed every 500 ms (the first flush sends, later ones edit; an edit failure sends a new message); messages split at 3500 characters (at the last newline); typing action every 4 s. Tool activity is one "🛠 Activity" message whose pending lines complete with ✅/❌/⏱/⚠️ (❌ carries no error text; ⏱ and ⚠️ keep detail). `OnUsage` is stored; `OnSystem` and maintenance callbacks are no-ops; `RequestSudoApproval` always returns false (planned change: [Sudo approval](#-sudo-approval)).
 Sources: `internal/telegram/handler.go`
+
+### [ ] Sudo approval
+Description: `bridge.json` optional `sudo_password`. When set, startup refuses a file readable by group or others and validates the password (`tools.ValidateSudoPassword`); invalid stops startup. When absent, `RequestSudoApproval` returns error `sudo is not configured for this Telegram bridge: set sudo_password in <path>`. A sudo command sends `🔐 sudo` + command with inline buttons `✅ Yes`, `❌ No`, `♾ Always`; the callback from the allowed chat on that message decides, the message is edited to the result without buttons. Yes/Always return the configured password; Always skips buttons for later sudo commands (one `🔐 sudo ✓ auto: <command>` message) until `/new` or `/exit`. `/stop` while waiting cancels the turn; stale or foreign callbacks are answered and ignored. The password is never typed in chat; secrets stay declined on Telegram.
+Acceptance: yes/no/always flows, always skip and reset, `/stop` cancel, missing password error, permission check, stale callback ignored; `telegram-bridge-crud` documents `sudo_password`.
+Rationale: a password typed in chat would be stored by Telegram; a 0600 config on the bridge host keeps it local, like API keys.
