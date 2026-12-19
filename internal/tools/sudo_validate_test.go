@@ -4,6 +4,7 @@ package tools
 
 import (
 	"context"
+	"io"
 	"os/exec"
 	"strings"
 	"testing"
@@ -11,13 +12,25 @@ import (
 )
 
 // TestValidateSudoPasswordWrong verifies a wrong password fails fast without prompting.
-// It skips when sudo is absent; it never needs correct credentials.
+// It skips when sudo is absent or passwordless; it never needs correct credentials.
 func TestValidateSudoPasswordWrong(t *testing.T) {
 	if _, err := exec.LookPath("sudo"); err != nil {
 		t.Skip("sudo not present")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	// Passwordless sudo (e.g. GitHub runners) accepts any password, so a wrong
+	// password cannot be distinguished. After -k invalidates any cached
+	// timestamp, `sudo -n true` succeeds only when no password is required
+	// (-n never prompts).
+	probeCtx, probeCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer probeCancel()
+	probe := exec.CommandContext(probeCtx, "sudo", "-k", "-n", "true")
+	probe.Stdout = io.Discard
+	probe.Stderr = io.Discard
+	if err := probe.Run(); err == nil {
+		t.Skip("passwordless sudo: wrong password is indistinguishable")
+	}
 	done := make(chan error, 1)
 	go func() { done <- ValidateSudoPassword(ctx, "definitely-wrong-password-blazeai-test") }()
 	select {
