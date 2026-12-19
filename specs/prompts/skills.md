@@ -16,12 +16,12 @@ Sources: `internal/skills/skills.go`, `skills/skill-crud.md`
 ### [X] Scopes, discovery, and loading
 - Scopes: builtin `<name>.md` at the embedded FS root (`builtin/<name>`); global `app_home/skills/<name>/skill.md` (`global/<name>`); project `app_home/projects/<project>/skills/<name>/skill.md` (`project/<name>`).
 - `DiscoverAll(workDir, builtinFS)`: builtins first, then disk global and project; a disk skill whose bare name collides with a builtin is skipped. An empty disk skill is a non-fatal `CompatDiag` surfaced as `[SKILL COMPATIBILITY DIAGNOSTICS]` with guidance to `load_skill skill-crud`; other read errors are fatal. A bare name resolves builtin first, then global; an explicit prefix does an exact lookup.
-- `load_skill` returns the expanded body (variables incl. `{SKILL_DIR}`: the real dir for global and project, empty for builtin) as an ordinary persisted tool result; there is no active-skill state, no unload; re-calls create new results. The `[SKILLS]` prompt section lists display names only, and only in the main prompt: worker children get no skills section and no `load_skill` tool.
+- `load_skill` returns the expanded body (variables incl. `{SKILL_DIR}`: the real dir for global and project, empty for builtin) as an ordinary persisted tool result; there is no active-skill state, no unload; re-calls create new results. The `[SKILLS]` name list appears only in the main prompt: worker children get no name list and no `load_skill` tool.
 Sources: `internal/skills/skills.go`, `internal/tools/skill_tools.go`
 
-### [ ] Skills for worker children
-Description: worker children receive skills only as named by the delegator (`worker` tool `skills`, exec `-skill`), rendered in their system prompt; see [worker skills](../runtime/worker.md). They keep no `load_skill` tool and no `[SKILLS]` name list.
-Acceptance: as in the linked section.
+### [X] Skills for worker children
+Worker children receive skills only as named by the delegator (`worker` tool `skills`), rendered in their system prompt; see [worker delegation](../runtime/worker.md). They keep no `load_skill` tool and no `[SKILLS]` name list.
+Sources: `internal/runtime/agent_orchestration.go` (`resolveWorkerSkills`), `internal/prompt/prompt.go` (`buildWorkerSkillsSection`)
 
 ### [X] Builtin skills (embedded, immutable)
 `skill-crud` (skill authoring and repair), `daemons-crud` ([daemons](../daemons/daemons.md)), `telegram-bridge-crud` (bridge instances: `bridge.json`, `state.json`, systemd hosting, troubleshooting), `blazeai-help-config` (LLM-assisted config reconfiguration, helper setup), `user-info-crud` ([user info](user-info.md)), `mcp-crud` (MCP servers as disk skills, below).
@@ -30,7 +30,7 @@ Sources: `skills/`
 ### [X] MCP skills (`mcp-crud` builtin)
 `mcp-crud` is instructions only: the model loads `skill-crud` first (format, naming, location rules not repeated) and turns one MCP server into one disk skill: `<name>/skill.md` (trigger, call syntax, needed tools one line each), `<name>/scripts/client.py` (copied with `cp` from the installed [MCP client](#x-mcp-client-installed-on-disk)), `<name>/scripts/server.json` (0600; exactly stdio `command`/`args`/`env` or Streamable HTTP `url`/`headers`; the only place for credentials, written through [secret input](../runtime/core.md#x-secret-input)). The client needs the app venv with `mcp>=2`: `tools` prints `name(arg: type, opt?: type) — first description line`; `call <tool> '<json-object>'` prints text content (non-text blocks as `[<type> content omitted]`, structured content as compact JSON); invalid config, arguments, connection, or tool errors print `error: <reason>` and exit 1; bad usage exits 2. No Go code, no registry tools, no prompt tokens until loaded.
 Rationale: MCP servers become ordinary on-demand skills over the existing shell and venv, so unused servers cost no tokens and the runtime gains no protocol code.
-Limits: every call starts a fresh server session (stateful servers unsupported); no legacy SSE, no OAuth login (deferred); main agent only, since workers have no `load_skill`; stdio server stderr passes through.
+Limits: every call starts a fresh server session (stateful servers unsupported); no legacy SSE, no OAuth login (deferred); workers only when named in `worker` `skills`, since they have no `load_skill`; stdio server stderr passes through.
 Sources: `skills/mcp-crud.md`, `skills/skill-crud.md`
 
 ### [X] MCP client installed on disk
