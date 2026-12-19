@@ -673,3 +673,31 @@ func TestJobActivityFollowsChildTextAndTools(t *testing.T) {
 		t.Fatalf("lifecycle event changed activity to %q", j.activity)
 	}
 }
+
+// TestBackgroundWorkerUnknownSkillRefusedBeforeRegistration checks an unknown skill name
+// refuses a background worker synchronously: exact error, no job registered, no session folder.
+func TestBackgroundWorkerUnknownSkillRefusedBeforeRegistration(t *testing.T) {
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+		writeSSEText(w, "done")
+	})
+	defer server.Close()
+	agent.Builder.PromptsFS = workerPromptsFS()
+
+	got := agent.startBackgroundCall(context.Background(), "worker", nil,
+		json.RawMessage(`{"purpose":"p","task":"t","background":true,"skills":["zz"]}`), "")
+	if want := `error: unknown skill "zz"; use a name from [SKILLS]`; got != want {
+		t.Fatalf("startBackgroundCall() = %q, want %q", got, want)
+	}
+	agent.jobs.mu.Lock()
+	jobCount := len(agent.jobs.jobs)
+	nextID := agent.jobs.nextID
+	agent.jobs.mu.Unlock()
+	if jobCount != 0 || nextID != 0 {
+		t.Fatalf("jobs registered = %d nextID = %d, want none", jobCount, nextID)
+	}
+	if entries, err := os.ReadDir(filepath.Join(agent.Session.Folder, "workers")); err == nil && len(entries) != 0 {
+		t.Fatalf("workers/ has %d entries after refusal, want none", len(entries))
+	} else if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("read workers/: %v", err)
+	}
+}

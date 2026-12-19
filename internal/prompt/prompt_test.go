@@ -1144,3 +1144,86 @@ func TestBuildRuntimePartCompatDiag(t *testing.T) {
 		t.Errorf("empty skill appeared in valid listing:\n%s", result)
 	}
 }
+
+// TestBuildRuntimePartWorkerSkills verifies stored ids render a [SKILLS] section after
+// [PROFILE RULES] and before [REQUEST], each id line followed by its RenderSkillBody
+// output ({SKILL_DIR} expanded), in stored order; no ids render no section at all.
+func TestBuildRuntimePartWorkerSkills(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("AppHome() error: %v", err)
+	}
+	writeFile(t, filepath.Join(appHome, "skills", "a", "skill.md"), "Body A {SKILL_DIR}/x\n")
+	writeFile(t, filepath.Join(appHome, "skills", "b", "skill.md"), "Body B\n")
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "worker.md"), "[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n")
+	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", Rules: "rule", WorkerSkills: []string{"global/a", "global/b"}}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	skillDir := filepath.Join(appHome, "skills", "a")
+	wantSection := "[SKILLS]\n\na\nBody A " + skillDir + "/x\n\nb\nBody B\n\n"
+	if !strings.Contains(result, wantSection) {
+		t.Fatalf("worker skills section mismatch:\n%s\nwant section:\n%s", result, wantSection)
+	}
+	if strings.Contains(result, "{SKILL_DIR}") {
+		t.Fatalf("skill body not expanded:\n%s", result)
+	}
+	if rulesIdx, skillsIdx, requestIdx := strings.Index(result, "[PROFILE RULES]"), strings.Index(result, "[SKILLS]"), strings.Index(result, "[REQUEST]"); !(rulesIdx >= 0 && rulesIdx < skillsIdx && skillsIdx < requestIdx) {
+		t.Fatalf("wrong section order: rules=%d skills=%d request=%d:\n%s", rulesIdx, skillsIdx, requestIdx, result)
+	}
+
+	// Rebuilt from stored ids on every call: a fresh builder (as after compaction) renders the same section.
+	b2 := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", Rules: "rule", WorkerSkills: []string{"global/a", "global/b"}}
+	again, err := b2.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("second BuildRuntimePart() error: %v", err)
+	}
+	if again != result {
+		t.Fatalf("rebuilt worker prompt differs:\nfirst:\n%s\nsecond:\n%s", result, again)
+	}
+
+	// No skills: section completely absent, output byte-identical to the pre-skills rendering.
+	b.WorkerSkills = nil
+	result, err = b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() no skills error: %v", err)
+	}
+	if want := "[PROFILE RULES]\n\nrule\n\n[REQUEST]\ntask\n"; result != want {
+		t.Fatalf("no-skills worker prompt = %q, want %q", result, want)
+	}
+	if strings.Contains(result, "[SKILLS]") {
+		t.Fatalf("no-skills worker prompt contains [SKILLS]:\n%s", result)
+	}
+}
+
+// TestBuildRuntimePartWorkerSkillMissing verifies a stored id no longer discoverable fails the prompt build.
+func TestBuildRuntimePartWorkerSkillMissing(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "worker.md"), "[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n")
+	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", WorkerSkills: []string{"global/a"}}
+	_, err := b.BuildRuntimePart()
+	if err == nil || err.Error() != `skill "global/a" of this worker no longer exists` {
+		t.Fatalf("BuildRuntimePart() error = %v, want skill no longer exists", err)
+	}
+}
+
+// TestBuildRuntimePartWorkerBuiltinSkill verifies a bare builtin name resolves by stored builtin id.
+func TestBuildRuntimePartWorkerBuiltinSkill(t *testing.T) {
+	_, workDir := setupTestDirs(t)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "worker.md"), "{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n")
+	builtin := fstest.MapFS{"bskill.md": &fstest.MapFile{Data: []byte("Builtin body.\n")}}
+	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: builtin, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", WorkerSkills: []string{"builtin/bskill"}}
+	result, err := b.BuildRuntimePart()
+	if err != nil {
+		t.Fatalf("BuildRuntimePart() error: %v", err)
+	}
+	if !strings.Contains(result, "[SKILLS]\n\nbskill\nBuiltin body.\n\n[REQUEST]") {
+		t.Fatalf("builtin worker skills section mismatch:\n%s", result)
+	}
+}

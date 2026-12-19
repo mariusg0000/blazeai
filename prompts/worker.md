@@ -16,7 +16,7 @@ Final report = `worker_done` answer, saved for you; never write report files. Re
 
 {PROFILE_RULES}
 
-[REQUEST]
+{WORKER_SKILLS}[REQUEST]
 
 {REQUEST}
 

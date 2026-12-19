@@ -11,12 +11,15 @@ import (
 )
 
 // WorkerArgs is the single worker launch/resume payload.
+// WHAT: Skills names skills from [SKILLS] rendered into the worker system prompt; empty/absent leaves stored skills unchanged on resume.
+// HOW: Runtime resolves each name before any session folder is created or changed.
 type WorkerArgs struct {
-	Purpose    string `json:"purpose"`
-	Task       string `json:"task,omitempty"`
-	SessionID  string `json:"session_id,omitempty"`
-	Timeout    *int   `json:"timeout,omitempty"` // minutes; nil = runtime default
-	Background bool   `json:"background,omitempty"`
+	Purpose    string   `json:"purpose"`
+	Task       string   `json:"task,omitempty"`
+	SessionID  string   `json:"session_id,omitempty"`
+	Timeout    *int     `json:"timeout,omitempty"` // minutes; nil = runtime default
+	Background bool     `json:"background,omitempty"`
+	Skills     []string `json:"skills,omitempty"`
 }
 
 // WorkerTool launches worker children through a runtime-owned callback.
@@ -34,7 +37,7 @@ func (t *WorkerTool) Name() string { return "worker" }
 
 // Parameters returns the JSON schema accepted by the tool.
 func (t *WorkerTool) Parameters() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"}}}`)
+	return json.RawMessage(`{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}}}}`)
 }
 
 // Execute validates arguments and delegates execution to runtime.

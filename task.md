@@ -14,11 +14,11 @@ Worker has no skill access but may need skills. Tool `worker` gets new param `sk
 - Exec: repeatable flag `-skill <name>`, same semantics as tool param (per run, merge on `-session` resume). No profile key.
 
 ## Tasks
-### [ ] 1. Worker tool `skills` param — skills rendered in worker system prompt
+### [X] 1. Worker tool `skills` param — skills rendered in worker system prompt
 - Scope: `internal/tools/worker_tools.go` (WorkerArgs.Skills, schema, FormatArgs unchanged unless needed), `prompts/tools/worker.md`, `prompts/worker.md`, `internal/runtime/agent_orchestration.go` (childCall, runChildCore, WorkerRequest.Skills field added but exec wiring in task 2), `internal/prompt/prompt.go` (worker `[SKILLS]` section), worker session persistence file in worker folder, tests. Out: `internal/headless`, compaction code.
 - Tool description literal (`prompts/tools/worker.md`):
   ```
-  ## skills (string array, optional)
+  ## skills (array, optional)
   Skill names from [SKILLS] the worker needs; only those. Resume: adds new ones.
   ```
 - Persistence: worker folder file `skills`, one resolved skill id per line; absent = none. Written only when set changes.

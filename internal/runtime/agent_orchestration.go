@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/session"
+	"github.com/mariusg0000/blazeai/internal/skills"
 	"github.com/mariusg0000/blazeai/internal/tools"
 )
 
@@ -139,9 +141,10 @@ func (a *Agent) runWorker(ctx context.Context, args tools.WorkerArgs) string {
 }
 
 // runWorkerTask runs one worker child and returns its result text, or "error: ..." on failure.
-// WHAT: Shared by foreground and background worker calls.
+// WHAT: Shared by foreground and background worker calls; skills names pass through to the child call.
+// HOW: An unknown skill error is returned undecorated by runChild, so the result is exactly "error: " + that text.
 func runWorkerTask(ctx context.Context, parent childParent, args tools.WorkerArgs) string {
-	result, err := runChild(ctx, parent, args.Task, args.Purpose, args.SessionID, childTimeout(args.Timeout))
+	result, err := runChildWithSkills(ctx, parent, args.Task, args.Purpose, args.SessionID, childTimeout(args.Timeout), args.Skills)
 	if err != nil {
 		return "error: " + err.Error()
 	}
@@ -173,8 +176,19 @@ func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose stri
 // A worker_done completion returns its report via workerReportBody; without it, the last assistant message is used.
 // Reads only the parent snapshot, never the Agent, so it may run on a background job goroutine.
 func runChild(parentCtx context.Context, parent childParent, task string, purpose string, sessionID string, overallTimeout time.Duration) (string, error) {
-	run, err := runChildCore(parentCtx, parent, childCall{task: task, purpose: purpose, sessionID: sessionID, timeout: overallTimeout, writeReport: true})
+	return runChildWithSkills(parentCtx, parent, task, purpose, sessionID, overallTimeout, nil)
+}
+
+// runChildWithSkills is runChild with skill names resolved, stored per worker session, and rendered in the child prompt.
+// WHAT: Unknown skill names fail before any session folder is created or changed and are returned undecorated.
+// HOW: Delegates to runChildCore; formatChildError decoration is skipped only for unknownSkillError.
+func runChildWithSkills(parentCtx context.Context, parent childParent, task string, purpose string, sessionID string, overallTimeout time.Duration, skillNames []string) (string, error) {
+	run, err := runChildCore(parentCtx, parent, childCall{task: task, purpose: purpose, sessionID: sessionID, timeout: overallTimeout, writeReport: true, skills: skillNames})
 	if err != nil {
+		var unknown *unknownSkillError
+		if errors.As(err, &unknown) {
+			return "", err
+		}
 		// Decorate failures before they reach the parent so resume always uses the exact session ID.
 		childID := run.sessionID
 		if childID == "" {
@@ -190,7 +204,7 @@ func runChild(parentCtx context.Context, parent childParent, task string, purpos
 }
 
 // WorkerRequest describes one standalone worker run for RunWorker.
-// WHAT: Carries the same parent state a worker tool call snapshots, without a parent Agent. Rules is rendered in the worker system prompt on every call and is never stored in task.md or any session message.
+// WHAT: Carries the same parent state a worker tool call snapshots, without a parent Agent. Rules is rendered in the worker system prompt on every call and is never stored in task.md or any session message. Skills names skills resolved, stored per worker session, and rendered in the worker system prompt like the worker tool path.
 // HOW: Root holds workers/<id>; SessionID empty starts a new session, non-empty resumes it. OnStart runs after the
 // session is opened and before the child agent is built; its error aborts the run. OnActivity may be nil.
 type WorkerRequest struct {
@@ -208,6 +222,7 @@ type WorkerRequest struct {
 	MaxTurns         int
 	Timeout          time.Duration
 	Rules            string
+	Skills           []string
 	OnStart          func(sessionID, folder string) error
 	OnActivity       func(AgentActivity)
 }
@@ -246,13 +261,13 @@ func RunWorker(ctx context.Context, req WorkerRequest) (WorkerResult, error) {
 		rules:          req.Rules,
 		emit:           emit,
 	}
-	run, err := runChildCore(ctx, parent, childCall{task: req.Task, sessionID: req.SessionID, timeout: req.Timeout, onStart: req.OnStart})
+	run, err := runChildCore(ctx, parent, childCall{task: req.Task, sessionID: req.SessionID, timeout: req.Timeout, onStart: req.OnStart, skills: req.Skills})
 	result := WorkerResult{SessionID: run.sessionID, Status: run.status, Outcome: run.outcome, Answer: run.answer, NotesPath: run.notesPath}
 	return result, err
 }
 
 // childCall is one worker child invocation.
-// WHAT: Inputs of runChildCore that differ between the worker tool and RunWorker.
+// WHAT: Inputs of runChildCore that differ between the worker tool and RunWorker. skills holds unresolved skill names from the caller.
 // HOW: writeReport saves done reports to the parent memory folder (tool path only); onStart is optional.
 type childCall struct {
 	task        string
@@ -261,6 +276,93 @@ type childCall struct {
 	timeout     time.Duration
 	writeReport bool
 	onStart     func(sessionID, folder string) error
+	skills      []string
+}
+
+// unknownSkillError refuses a worker call naming a skill that cannot be resolved.
+// WHAT: Carries the caller-supplied name verbatim; the tool result is exactly "error: " + Error().
+// HOW: Produced before any session folder is created or changed; runChild returns it undecorated.
+type unknownSkillError struct{ name string }
+
+func (e *unknownSkillError) Error() string {
+	return fmt.Sprintf("unknown skill %q; use a name from [SKILLS]", e.name)
+}
+
+// resolveWorkerSkills resolves caller skill names to canonical ids.
+// WHAT: Discovers skills once and resolves each name like load_skill; duplicates by resolved id collapse in first-seen order.
+// HOW: Unknown name returns *unknownSkillError; discovery failure is a plain run error.
+func resolveWorkerSkills(workDir string, skillsFS fs.FS, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	discovered, _, err := skills.DiscoverAll(workDir, skillsFS)
+	if err != nil {
+		return nil, fmt.Errorf("skills discovery: %w", err)
+	}
+	resolved := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		id, err := skills.Resolve(name, discovered)
+		if err != nil {
+			return nil, &unknownSkillError{name: name}
+		}
+		if !seen[id] {
+			seen[id] = true
+			resolved = append(resolved, id)
+		}
+	}
+	return resolved, nil
+}
+
+// readWorkerSkills reads stored resolved skill ids from <folder>/skills.
+// WHAT: Absent file means no skills; one id per line.
+// HOW: Read errors other than not-exist are run errors.
+func readWorkerSkills(folder string) ([]string, error) {
+	path := filepath.Join(folder, "skills")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("cannot read worker skills: %w", err)
+	}
+	var ids []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if id := strings.TrimSpace(line); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// persistWorkerSkills merges incoming resolved ids into stored ids and writes the file when the set changed.
+// WHAT: Empty incoming leaves stored ids untouched (no write); merged order is stored ids then new ids not already present, first-seen, deduped by resolved id. Returns the final stored ids for the prompt builder.
+// HOW: Writes one id per line with trailing newline via atomicfile.Write, only when the merged set differs from stored.
+func persistWorkerSkills(folder string, stored, incoming []string) ([]string, error) {
+	if len(incoming) == 0 {
+		return stored, nil
+	}
+	merged := append([]string(nil), stored...)
+	seen := make(map[string]bool, len(merged)+len(incoming))
+	for _, id := range merged {
+		seen[id] = true
+	}
+	changed := false
+	for _, id := range incoming {
+		if !seen[id] {
+			seen[id] = true
+			merged = append(merged, id)
+			changed = true
+		}
+	}
+	if !changed {
+		return merged, nil
+	}
+	content := strings.Join(merged, "\n") + "\n"
+	if err := atomicfile.Write(filepath.Join(folder, "skills"), []byte(content), 0644); err != nil {
+		return nil, fmt.Errorf("cannot save worker skills: %w", err)
+	}
+	return merged, nil
 }
 
 // childRun is the structured outcome of runChildCore.
@@ -277,7 +379,7 @@ type childRun struct {
 }
 
 // runChildCore creates, runs, and removes one ephemeral worker child session and returns its structured result.
-// WHAT: Bounded by the call's timeout and parent cancellation. Errors are plain; callers decorate them.
+// WHAT: Bounded by the call's timeout and parent cancellation. Errors are plain; callers decorate them. Skill names are validated before the session folder is touched, merged into the stored skills file, and rendered from stored ids in the system prompt on every call.
 // HOW: The timeout never resets and no inactivity limit applies. A worker_done completion is used as the answer; without
 // it, the last assistant message is used with status completed-with-warning. Reads only the parent snapshot, never the
 // Agent, so it may run on a background job goroutine.
@@ -285,6 +387,11 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	childID := strings.TrimSpace(call.sessionID)
 	if strings.TrimSpace(call.task) == "" {
 		return run, fmt.Errorf("worker task is empty")
+	}
+	// Validate skill names before any session folder is created or changed.
+	incomingSkills, err := resolveWorkerSkills(parent.workDir, parent.skillsFS, call.skills)
+	if err != nil {
+		return run, err
 	}
 	childFolder, childSession, resolvedID, resumed, err := openWorkerSession(parent.sessionFolder, call.sessionID)
 	if resolvedID != "" {
@@ -295,6 +402,14 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 		return run, err
 	}
 	run.folder = childFolder
+	storedSkills, err := readWorkerSkills(childFolder)
+	if err != nil {
+		return run, err
+	}
+	workerSkills, err := persistWorkerSkills(childFolder, storedSkills, incomingSkills)
+	if err != nil {
+		return run, err
+	}
 	displayID := fmt.Sprintf("[worker_%s]", childID)
 
 	parent.emit(AgentActivity{Agent: displayID, Kind: "started", Status: "running", Text: strings.TrimSpace(call.purpose)})
@@ -325,6 +440,7 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	child.TurnBudget = parent.workerMaxTurns
 	child.Builder.Worker = true
 	child.Builder.Rules = parent.rules
+	child.Builder.WorkerSkills = workerSkills
 	if child.Compactor != nil {
 		child.Compactor.Worker = true
 	}

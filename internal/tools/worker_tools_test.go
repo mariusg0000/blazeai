@@ -22,7 +22,7 @@ func TestWorkerToolSingleTaskCallback(t *testing.T) {
 	if tool.Name() != "worker" {
 		t.Fatalf("Name() = %q, want %q", tool.Name(), "worker")
 	}
-	wantParams := `{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"}}}`
+	wantParams := `{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}}}}`
 	if gotParams := string(tool.Parameters()); gotParams != wantParams {
 		t.Fatalf("Parameters() = %q, want %q", gotParams, wantParams)
 	}
@@ -272,6 +272,24 @@ func TestWorkerToolTimeoutRange(t *testing.T) {
 	}
 	if result := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t"}`)); result != "ok" || got.Timeout != nil {
 		t.Fatalf("absent timeout: result = %q, got = %+v", result, got)
+	}
+}
+
+// TestWorkerArgsSkillsParses verifies skills: ["a","b"] parses into WorkerArgs.Skills and a non-array value is rejected.
+func TestWorkerArgsSkillsParses(t *testing.T) {
+	var got WorkerArgs
+	tool := NewWorkerTool(func(_ context.Context, args WorkerArgs) string {
+		got = args
+		return "ok"
+	})
+	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","skills":["a","b"]}`)); out != "ok" {
+		t.Fatalf("Execute() = %q, want ok", out)
+	}
+	if len(got.Skills) != 2 || got.Skills[0] != "a" || got.Skills[1] != "b" {
+		t.Fatalf("callback Skills = %v, want [a b]", got.Skills)
+	}
+	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","skills":"a"}`)); !strings.HasPrefix(out, "error: ") {
+		t.Fatalf("non-array skills result = %q, want error prefix", out)
 	}
 }
 

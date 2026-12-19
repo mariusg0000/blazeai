@@ -193,8 +193,8 @@ func isBackgroundCall(name string, args json.RawMessage) bool {
 
 // startBackgroundCall launches a shell or worker call as a background job and returns the tool result text.
 //
-// WHAT:  Refuses worker children, invalid worker calls, resumes of a running worker, and launches beyond the cap.
-// HOW:   The job context keeps the turn's values (sudo password, secret) but not its cancellation,
+// WHAT:  Refuses worker children, invalid worker calls, resumes of a running worker, and launches beyond the cap. Worker skill names are resolved synchronously before the job is registered, so an unknown skill creates no job and no session folder.
+// HOW:   Resolution reuses resolveWorkerSkills; its unknown-skill error becomes the exact "error: " tool result. The job context keeps the turn's values (sudo password, secret) but not its cancellation,
 //
 //	so a turn abort never stops a job. Worker parent state is captured here, on the turn goroutine.
 //
@@ -218,6 +218,9 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 		}
 		if msg := tools.ValidateWorkerArgs(parsed); msg != "" {
 			return msg
+		}
+		if _, err := resolveWorkerSkills(a.WorkDir, a.Builder.BuiltinSkillsFS, parsed.Skills); err != nil {
+			return "error: " + err.Error()
 		}
 		purpose = parsed.Purpose
 		sessionID = strings.TrimSpace(parsed.SessionID)

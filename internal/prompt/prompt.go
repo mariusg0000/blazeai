@@ -55,6 +55,7 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 //	Worker — renders the embedded worker prompt (prompts/worker.md) instead of the main prompt;
 //	Request — worker task text substituted for {REQUEST} in worker mode;
 //	Rules — profile rules substituted for {PROFILE_RULES} in worker mode (trimmed, verbatim, never rescanned);
+//	WorkerSkills — stored resolved skill ids for worker children, rendered in [SKILLS] in stored order (empty = no section);
 //	HelperSetup — user UX preferences for host helper installation prompts;
 //	HelperLookup — binary lookup function for helper detection (injectable for tests).
 //
@@ -69,6 +70,7 @@ type Builder struct {
 	Worker          bool
 	Request         string
 	Rules           string
+	WorkerSkills    []string
 	HelperSetup     config.HelperSetup
 	HelperLookup    helpers.LookupFunc
 }
@@ -243,6 +245,32 @@ func displaySkillName(id string) string {
 	return strings.TrimPrefix(strings.TrimPrefix(id, "builtin/"), "global/")
 }
 
+// buildWorkerSkillsSection renders stored worker skill ids as the [SKILLS] section value.
+// WHAT: Empty ids render "" so the placeholder and its section vanish byte-for-byte; otherwise heading, then each display-name line (displaySkillName, as in the main [SKILLS] list) plus body (RenderSkillBody, {SKILL_DIR} expanded), blank-line separated, trailing blank line. Stored ids stay canonical; only the rendered line is display form.
+// HOW: Discovers skills fresh on every call and looks up stored ids; an undiscoverable id is an error naming it. Inserted text is substituted verbatim via template values, never rescanned.
+func (b *Builder) buildWorkerSkillsSection() (string, error) {
+	if len(b.WorkerSkills) == 0 {
+		return "", nil
+	}
+	discovered, _, err := skills.DiscoverAll(b.WorkDir, b.BuiltinSkillsFS)
+	if err != nil {
+		return "", fmt.Errorf("skills discovery: %w", err)
+	}
+	entries := make([]string, 0, len(b.WorkerSkills))
+	for _, id := range b.WorkerSkills {
+		skill, ok := discovered[id]
+		if !ok {
+			return "", fmt.Errorf("skill %q of this worker no longer exists", id)
+		}
+		body, err := b.RenderSkillBody(skill)
+		if err != nil {
+			return "", err
+		}
+		entries = append(entries, displaySkillName(id)+"\n"+body)
+	}
+	return "[SKILLS]\n\n" + strings.Join(entries, "\n\n") + "\n\n", nil
+}
+
 // RenderSkillBody expands variables in a parsed skill body for tool loading.
 func (b *Builder) RenderSkillBody(skill *skills.Skill) (string, error) {
 	if skill == nil {
@@ -372,6 +400,15 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		}
 	}
 
+	// 4b. Worker skills section (optional): stored ids only, rebuilt from disk on every call.
+	workerSkills := ""
+	if worker {
+		workerSkills, err = b.buildWorkerSkillsSection()
+		if err != nil {
+			return "", err
+		}
+	}
+
 	// 5. Project directives from work folder (optional): AGENTS.md if it exists, else CLAUDE.md.
 	// Only the selected file is injected; a blank selected file injects nothing.
 	agents := ""
@@ -419,6 +456,7 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		"USER_RULES":             userRules,
 		"REQUEST":                strings.TrimSpace(b.Request),
 		"PROFILE_RULES":          strings.TrimSpace(b.Rules),
+		"WORKER_SKILLS":          workerSkills,
 	}
 	transportPrompt, err = b.injectTemplateVariables(transportPrompt, templateValues, "")
 	if err != nil {

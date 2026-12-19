@@ -16,3 +16,6 @@ Worker session id: resume it; omit for a new worker.
 
 ## background (boolean, optional)
 true: run as background job.
+
+## skills (array, optional)
+Skill names from [SKILLS] the worker needs; only those. Resume: adds new ones.
