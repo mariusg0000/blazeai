@@ -74,6 +74,18 @@ func (m *mockUpdateClient) SetCommands(_ context.Context, commands []botCommand)
 	return nil
 }
 
+func (m *mockUpdateClient) SendMessageWithKeyboard(_ context.Context, _ int64, _ string, _ [][]InlineKeyboardButton) (int, error) {
+	return 0, nil
+}
+
+func (m *mockUpdateClient) EditMessageRemoveKeyboard(_ context.Context, _ int64, _ int, _ string) error {
+	return nil
+}
+
+func (m *mockUpdateClient) AnswerCallbackQuery(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
 func (m *mockUpdateClient) SendChatAction(_ context.Context, _ int64, _ string) error {
 	return nil
 }
@@ -347,6 +359,18 @@ func (c *turnTestClient) SendMessage(_ context.Context, _ int64, text string) (i
 		c.stopped <- struct{}{}
 	}
 	return 1, nil
+}
+
+func (c *turnTestClient) SendMessageWithKeyboard(_ context.Context, _ int64, _ string, _ [][]InlineKeyboardButton) (int, error) {
+	return 99, nil
+}
+
+func (c *turnTestClient) EditMessageRemoveKeyboard(_ context.Context, _ int64, _ int, _ string) error {
+	return nil
+}
+
+func (c *turnTestClient) AnswerCallbackQuery(_ context.Context, _ string, _ string) error {
+	return nil
 }
 
 func (c *turnTestClient) EditMessage(_ context.Context, _ int64, _ int, _ string) error {

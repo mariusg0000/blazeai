@@ -5,6 +5,7 @@
 package telegram
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,7 +14,11 @@ import (
 
 	"github.com/mariusg0000/blazeai/internal/atomicfile"
 	"github.com/mariusg0000/blazeai/internal/platform"
+	"github.com/mariusg0000/blazeai/internal/tools"
 )
+
+// validateSudoPasswordFn validates sudo_password at load; tests replace it with a stub.
+var validateSudoPasswordFn = tools.ValidateSudoPassword
 
 const bridgeFileName = "bridge.json"
 
@@ -29,6 +34,7 @@ type BridgeConfig struct {
 	AllowedChatID    int64  `json:"allowed_chat_id"`
 	WorkDir          string `json:"workdir"`
 	MaxContextTokens int    `json:"max_context_tokens"`
+	SudoPassword     string `json:"sudo_password,omitempty"`
 }
 
 // InstanceDir resolves the Telegram instance folder under app home.
@@ -84,6 +90,18 @@ func LoadBridgeConfigFrom(path string) (*BridgeConfig, error) {
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid telegram bridge config %s: %w", path, err)
+	}
+	if cfg.SudoPassword != "" {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot stat telegram bridge config %s: %w", path, err)
+		}
+		if info.Mode().Perm()&0077 != 0 {
+			return nil, fmt.Errorf("telegram bridge config %s contains sudo_password and must have mode 0600", path)
+		}
+		if err := validateSudoPasswordFn(context.Background(), cfg.SudoPassword); err != nil {
+			return nil, fmt.Errorf("invalid telegram bridge config %s: sudo_password is invalid: %w", path, err)
+		}
 	}
 	return &cfg, nil
 }

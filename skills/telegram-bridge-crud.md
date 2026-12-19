@@ -11,9 +11,10 @@ Create: ask, never assume; stop on any missing answer; no defaults beyond those 
 4. `allowed_chat_id`: numeric, from user (positive = user chat, negative = group); via `@userinfobot` or from an update after messaging the bot; never guess.
 5. `selected_model`: `provider/model` id present in the validated catalog, provider configured; never invent.
 6. `max_context_tokens`: positive integer, prompt-token compaction threshold, sized to the model's context window; later `/ctx` bounded 10000-400000.
+7. `sudo_password` (optional): enables sudo approval buttons; never typed in chat. When present, `bridge.json` must be mode 0600; validated at startup.
 
 Files:
-- `bridge.json`: exactly `bot_token`, `allowed_chat_id`, `workdir`, `max_context_tokens`, all required; missing or invalid field stops startup naming it. Example: `{"bot_token": "123456:replace-me", "allowed_chat_id": 123456789, "workdir": "/absolute/path/to/workdir", "max_context_tokens": 100000}`
+- `bridge.json`: exactly `bot_token`, `allowed_chat_id`, `workdir`, `max_context_tokens`, all required; plus optional `sudo_password`. Missing or invalid field stops startup naming it. `sudo_password` present requires mode 0600 and startup validation. Example: `{"bot_token": "123456:replace-me", "allowed_chat_id": 123456789, "workdir": "/absolute/path/to/workdir", "max_context_tokens": 100000}`
 - `state.json`: `{"selected_model": "provider/model-name"}`; must exist before first start (missing = startup error); bridge maintains it afterward (`/model` persists there).
 - Both read at startup: never edit while the bridge runs; state edits get overwritten.
 
@@ -28,7 +29,7 @@ Behavior:
 - One turn at a time; input during a turn gets `Busy` and is dropped; `/stop` cancels the turn.
 - Bridge-local commands, never sent to model: `/help`, `/start`; `/model` (staged provider → model selection or direct id; persists state.json); `/ctx [n|nk]` (10000-400000; saves bridge.json before applying); `/new` resets conversation; `/exit` closes session, bridge stays online. `@botname` suffix accepted.
 - Photos: largest variant downloaded (20 MB cap) to session images folder; turn carries its path for read_file. Other media ignored.
-- Sudo never approved over Telegram.
+- Sudo: without `sudo_password`, sudo requests fail in bridge. With it (0600, validated at startup), sudo command shown with Yes/No/Always buttons; password from `bridge.json`, never chat. Always = session only; cleared by `/new`, `/exit`.
 - Startup model = state.json `selected_model` (overrides config default); change via `/model`, not config.
 
 Systemd user unit, one per instance; binary `%h/.local/bin/blazeai` (dev PC: wrapper script, works as-is):

@@ -28,7 +28,7 @@ Restyle console sudo approval: clearly visible, delimited by red lines, "Execute
 - Acceptance: tests for command splitting (quote/paren-aware, the `echo "...$([ -f x ] && echo YES || echo NO)"; sudo systemctl ...` case splits only at top-level `;`), sudo highlighting, key mapping, always cache (second call no prompt, returns password; cleared after /new and resume), wrong password not cached, masked echo output, UTF-8 backspace (`ăș` + BS → `ă`), paste markers stripped, secret result lines; existing tests pass.
 - Specs: `specs/console/console.md`, `specs/runtime/core.md` (Sudo pipeline, Secret input), `specs/tools/tools.md` (sudo).
 
-### [ ] 2. Telegram sudo via buttons (depends on 1)
+### [X] 2. Telegram sudo via buttons — bridge.json sudo_password, Yes/No/Always inline buttons
 - Scope: `internal/telegram/` (config.go, handler.go, telegram.go polling, commands.go /new /exit, BotClient: sendMessage with inline keyboard, answerCallbackQuery, edit message markup), `skills/telegram-bridge-crud.md`, tests. Out: console, runtime contract.
 - `bridge.json` optional `sudo_password`. Set: startup refuses when file mode has group/other bits, and validates with `tools.ValidateSudoPassword` (invalid → startup error naming the file). Absent/empty: `RequestSudoApproval` returns error `sudo is not configured for this Telegram bridge: set sudo_password in <path>`.
 - Approval message: `🔐 sudo` + command, inline buttons `✅ Yes` `❌ No` `♾ Always`. Waits for callback_query from allowed chat on that message id; answers callback; edits message: buttons removed, result `✅ approved` / `❌ declined` / `✅ approved · always for this session`. Yes/Always return config password.

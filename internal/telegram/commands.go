@@ -60,17 +60,26 @@ func HandleCommand(_ context.Context, input string, agent *runtime.Agent, cfg *c
 		if err := agent.ResetConversation(); err != nil {
 			return true, "", fmt.Errorf("cannot reset session: %w", err)
 		}
+		clearSudoAlways(agent)
 		return true, withKilledJobs("Session cleared.", killed), nil
 	case "/exit":
 		killed := agent.StopJobs()
 		if err := agent.CloseSession(); err != nil {
 			return true, "", fmt.Errorf("cannot close session: %w", err)
 		}
+		clearSudoAlways(agent)
 		return true, withKilledJobs("Session closed cleanly. Bridge stays online.", killed), nil
 	case "/stop":
 		return true, "No active turn.", nil
 	default:
 		return false, "", nil
+	}
+}
+
+// clearSudoAlways clears the handler's always-for-session sudo flag when the handler supports it.
+func clearSudoAlways(agent *runtime.Agent) {
+	if h, ok := agent.Handler.(interface{ ClearSudoAlways() }); ok {
+		h.ClearSudoAlways()
 	}
 }
 

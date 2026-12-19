@@ -33,7 +33,10 @@ const pollingRetryDelay = 2 * time.Second
 type telegramClient interface {
 	GetUpdates(ctx context.Context, offset int, timeoutSeconds int) ([]Update, error)
 	SendMessage(ctx context.Context, chatID int64, text string) (int, error)
+	SendMessageWithKeyboard(ctx context.Context, chatID int64, text string, keyboard [][]InlineKeyboardButton) (int, error)
 	EditMessage(ctx context.Context, chatID int64, messageID int, text string) error
+	EditMessageRemoveKeyboard(ctx context.Context, chatID int64, messageID int, text string) error
+	AnswerCallbackQuery(ctx context.Context, callbackQueryID string, text string) error
 	SetCommands(ctx context.Context, commands []botCommand) error
 	SendChatAction(ctx context.Context, chatID int64, action string) error
 	GetFile(ctx context.Context, fileID string) (*TelegramFile, error)
@@ -82,6 +85,7 @@ func Run(ctx context.Context, cfg *config.Config, osType platform.OS, promptsFS,
 		return err
 	}
 	handler := NewHandler(client, bridgeCfg.AllowedChatID)
+	handler.ConfigureSudo(bridgeCfg.SudoPassword, bridgePath)
 	agent.Handler = handler
 	return runPolling(ctx, client, bridgeCfg, bridgePath, state, statePath, agent, cfg, handler)
 }
@@ -234,6 +238,12 @@ func (l *turnLoop) settle() error {
 func (l *turnLoop) handleUpdate(update Update) error {
 	if err := l.settle(); err != nil {
 		return err
+	}
+	if update.CallbackQuery != nil {
+		if l.handler != nil {
+			l.handler.HandleCallbackQuery(l.ctx, update.CallbackQuery)
+		}
+		return nil
 	}
 	message := updateMessage(update)
 	if message == nil || message.Chat.ID != l.bridgeCfg.AllowedChatID {
@@ -450,9 +460,34 @@ func NewBotClient(token string) *BotClient {
 
 // Update is the subset of Telegram update fields used by the bridge.
 type Update struct {
-	UpdateID    int      `json:"update_id"`
-	Message     *Message `json:"message,omitempty"`
-	ChannelPost *Message `json:"channel_post,omitempty"`
+	UpdateID      int            `json:"update_id"`
+	Message       *Message       `json:"message,omitempty"`
+	ChannelPost   *Message       `json:"channel_post,omitempty"`
+	CallbackQuery *CallbackQuery `json:"callback_query,omitempty"`
+}
+
+// CallbackQuery is a Telegram inline-button tap.
+type CallbackQuery struct {
+	ID      string            `json:"id"`
+	From    CallbackQueryFrom `json:"from"`
+	Message *Message          `json:"message,omitempty"`
+	Data    string            `json:"data"`
+}
+
+// CallbackQueryFrom is the subset of the tapping user used by the bridge.
+type CallbackQueryFrom struct {
+	ID int64 `json:"id"`
+}
+
+// InlineKeyboardButton is one button in an inline keyboard.
+type InlineKeyboardButton struct {
+	Text         string `json:"text"`
+	CallbackData string `json:"callback_data"`
+}
+
+// InlineKeyboardMarkup is a Telegram reply_markup with an inline keyboard.
+type InlineKeyboardMarkup struct {
+	InlineKeyboard [][]InlineKeyboardButton `json:"inline_keyboard"`
 }
 
 // Message is the subset of Telegram message fields used by the bridge.
@@ -514,6 +549,7 @@ func (c *BotClient) GetUpdates(ctx context.Context, offset int, timeoutSeconds i
 	values := url.Values{}
 	values.Set("offset", fmt.Sprintf("%d", offset))
 	values.Set("timeout", fmt.Sprintf("%d", timeoutSeconds))
+	values.Set("allowed_updates", `["message","channel_post","callback_query"]`)
 	body, err := c.doJSONRequest(ctx, "getUpdates", values)
 	if err != nil {
 		return nil, err
@@ -545,6 +581,76 @@ func (c *BotClient) SendMessage(ctx context.Context, chatID int64, text string) 
 		return 0, fmt.Errorf("telegram sendMessage failed: %s", resp.Description)
 	}
 	return resp.Result.MessageID, nil
+}
+
+// SendMessageWithKeyboard sends a message with an inline keyboard reply_markup.
+func (c *BotClient) SendMessageWithKeyboard(ctx context.Context, chatID int64, text string, keyboard [][]InlineKeyboardButton) (int, error) {
+	markup, err := json.Marshal(InlineKeyboardMarkup{InlineKeyboard: keyboard})
+	if err != nil {
+		return 0, fmt.Errorf("cannot marshal inline keyboard: %w", err)
+	}
+	values := url.Values{}
+	values.Set("chat_id", fmt.Sprintf("%d", chatID))
+	values.Set("text", text)
+	values.Set("reply_markup", string(markup))
+	body, err := c.doJSONRequest(ctx, "sendMessage", values)
+	if err != nil {
+		return 0, err
+	}
+	var resp sendMessageResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return 0, fmt.Errorf("cannot parse sendMessage response: %w", err)
+	}
+	if !resp.OK {
+		return 0, fmt.Errorf("telegram sendMessage failed: %s", resp.Description)
+	}
+	return resp.Result.MessageID, nil
+}
+
+// EditMessageRemoveKeyboard edits a message and removes its inline keyboard.
+func (c *BotClient) EditMessageRemoveKeyboard(ctx context.Context, chatID int64, messageID int, text string) error {
+	markup, err := json.Marshal(InlineKeyboardMarkup{InlineKeyboard: [][]InlineKeyboardButton{}})
+	if err != nil {
+		return fmt.Errorf("cannot marshal inline keyboard: %w", err)
+	}
+	values := url.Values{}
+	values.Set("chat_id", fmt.Sprintf("%d", chatID))
+	values.Set("message_id", fmt.Sprintf("%d", messageID))
+	values.Set("text", text)
+	values.Set("reply_markup", string(markup))
+	body, err := c.doJSONRequest(ctx, "editMessageText", values)
+	if err != nil {
+		return err
+	}
+	var resp apiResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return fmt.Errorf("cannot parse editMessageText response: %w", err)
+	}
+	if !resp.OK {
+		return fmt.Errorf("telegram editMessageText failed: %s", resp.Description)
+	}
+	return nil
+}
+
+// AnswerCallbackQuery answers a callback query, optionally with short toast text.
+func (c *BotClient) AnswerCallbackQuery(ctx context.Context, callbackQueryID string, text string) error {
+	values := url.Values{}
+	values.Set("callback_query_id", callbackQueryID)
+	if text != "" {
+		values.Set("text", text)
+	}
+	body, err := c.doJSONRequest(ctx, "answerCallbackQuery", values)
+	if err != nil {
+		return err
+	}
+	var resp apiResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return fmt.Errorf("cannot parse answerCallbackQuery response: %w", err)
+	}
+	if !resp.OK {
+		return fmt.Errorf("telegram answerCallbackQuery failed: %s", resp.Description)
+	}
+	return nil
 }
 
 // EditMessage edits an existing plain-text Telegram message.

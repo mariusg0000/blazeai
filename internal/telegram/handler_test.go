@@ -6,20 +6,28 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mariusg0000/blazeai/internal/tools"
 )
 
 type mockMessenger struct {
-	nextID  int
-	sent    []string
-	edits   []string
-	ids     []int
-	actions []string
+	mu          sync.Mutex
+	nextID      int
+	sent        []string
+	edits       []string
+	ids         []int
+	actions     []string
+	kbSent      []string
+	kbKeyboards [][][]InlineKeyboardButton
+	editsNoKB   []string
+	answers     []string
 }
 
 func (m *mockMessenger) SendMessage(_ context.Context, _ int64, text string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.nextID++
 	m.sent = append(m.sent, text)
 	m.ids = append(m.ids, m.nextID)
@@ -27,11 +35,58 @@ func (m *mockMessenger) SendMessage(_ context.Context, _ int64, text string) (in
 }
 
 func (m *mockMessenger) EditMessage(_ context.Context, _ int64, messageID int, text string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.edits = append(m.edits, fmt.Sprintf("%d:%s", messageID, text))
 	return nil
 }
 
+func (m *mockMessenger) SendMessageWithKeyboard(_ context.Context, _ int64, text string, keyboard [][]InlineKeyboardButton) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextID++
+	m.sent = append(m.sent, text)
+	m.ids = append(m.ids, m.nextID)
+	m.kbSent = append(m.kbSent, text)
+	m.kbKeyboards = append(m.kbKeyboards, keyboard)
+	return m.nextID, nil
+}
+
+func (m *mockMessenger) EditMessageRemoveKeyboard(_ context.Context, _ int64, messageID int, text string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.editsNoKB = append(m.editsNoKB, fmt.Sprintf("%d:%s", messageID, text))
+	return nil
+}
+
+func (m *mockMessenger) AnswerCallbackQuery(_ context.Context, callbackQueryID string, text string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.answers = append(m.answers, callbackQueryID+":"+text)
+	return nil
+}
+
+func (m *mockMessenger) sudoKBCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.kbSent)
+}
+
+func (m *mockMessenger) sudoAnswers() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.answers...)
+}
+
+func (m *mockMessenger) sudoEditsNoKB() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.editsNoKB...)
+}
+
 func (m *mockMessenger) SendChatAction(_ context.Context, _ int64, action string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.actions = append(m.actions, action)
 	return nil
 }

@@ -25,8 +25,24 @@ var typingActionInterval = 4 * time.Second
 
 type messenger interface {
 	SendMessage(ctx context.Context, chatID int64, text string) (int, error)
+	SendMessageWithKeyboard(ctx context.Context, chatID int64, text string, keyboard [][]InlineKeyboardButton) (int, error)
 	EditMessage(ctx context.Context, chatID int64, messageID int, text string) error
+	EditMessageRemoveKeyboard(ctx context.Context, chatID int64, messageID int, text string) error
+	AnswerCallbackQuery(ctx context.Context, callbackQueryID string, text string) error
 	SendChatAction(ctx context.Context, chatID int64, action string) error
+}
+
+// sudoDecision is one matched callback delivered to a waiting RequestSudoApproval.
+type sudoDecision struct {
+	callbackID string
+	data       string
+}
+
+// pendingSudoApproval is the approval message RequestSudoApproval is waiting on.
+type pendingSudoApproval struct {
+	messageID int
+	text      string
+	ch        chan sudoDecision
 }
 
 // pendingActivity identifies an activity line still waiting for its tool result.
@@ -55,6 +71,10 @@ type Handler struct {
 	activityMessageID int
 	activityText      string
 	active            bool
+	sudoPassword      string
+	bridgePath        string
+	sudoAlways        bool
+	pendingSudo       *pendingSudoApproval
 	stopFlush         chan struct{}
 	flushDone         chan struct{}
 	lastTokens        int
@@ -64,6 +84,21 @@ type Handler struct {
 // NewHandler creates a Telegram output handler for one chat.
 func NewHandler(client messenger, chatID int64) *Handler {
 	return &Handler{client: client, chatID: chatID}
+}
+
+// ConfigureSudo sets the sudo password and bridge.json path used by RequestSudoApproval.
+func (h *Handler) ConfigureSudo(password string, bridgePath string) {
+	h.mu.Lock()
+	h.sudoPassword = password
+	h.bridgePath = bridgePath
+	h.mu.Unlock()
+}
+
+// ClearSudoAlways clears the always-for-session sudo approval flag.
+func (h *Handler) ClearSudoAlways() {
+	h.mu.Lock()
+	h.sudoAlways = false
+	h.mu.Unlock()
 }
 
 // BeginTurn resets the streaming state and starts periodic flushing.
@@ -167,10 +202,99 @@ func (h *Handler) OnMaintenanceResult(name string, result string) {
 	h.OnToolResult(name, result)
 }
 
-// RequestSudoApproval is not supported in the Telegram transport.
-// Sudo commands are not allowed via Telegram for security.
+// RequestSudoApproval asks the allowed chat to approve a sudo command via inline buttons.
+//
+// WHAT:  Sends Yes/No/Always buttons and blocks until a matching callback, ctx cancel, or error.
+// WHY:   Password comes from bridge.json and is never typed in chat; only the approval travels over Telegram.
+// HOW:   Polling routes callbacks here; HandleCallbackQuery delivers a match and expires stale callbacks.
 func (h *Handler) RequestSudoApproval(ctx context.Context, command string) (bool, string, error) {
-	return false, "", nil
+	h.mu.Lock()
+	password := h.sudoPassword
+	bridgePath := h.bridgePath
+	always := h.sudoAlways
+	h.mu.Unlock()
+	if password == "" {
+		return false, "", fmt.Errorf("sudo is not configured for this Telegram bridge: set sudo_password in %s", bridgePath)
+	}
+	if always {
+		if _, err := h.client.SendMessage(ctx, h.chatID, fmt.Sprintf("\U0001f510 sudo \u2713 auto: %s", command)); err != nil {
+			return false, "", err
+		}
+		return true, password, nil
+	}
+	text := "\U0001f510 sudo\n" + command
+	keyboard := [][]InlineKeyboardButton{{
+		{Text: "\u2705 Yes", CallbackData: "sudo:yes"},
+		{Text: "\u274c No", CallbackData: "sudo:no"},
+		{Text: "\u267e Always", CallbackData: "sudo:always"},
+	}}
+	messageID, err := h.client.SendMessageWithKeyboard(ctx, h.chatID, text, keyboard)
+	if err != nil {
+		return false, "", err
+	}
+	pending := &pendingSudoApproval{messageID: messageID, text: text, ch: make(chan sudoDecision, 1)}
+	h.mu.Lock()
+	h.pendingSudo = pending
+	h.mu.Unlock()
+	clearPending := func() {
+		h.mu.Lock()
+		if h.pendingSudo == pending {
+			h.pendingSudo = nil
+		}
+		h.mu.Unlock()
+	}
+	select {
+	case decision := <-pending.ch:
+		clearPending()
+		_ = h.client.AnswerCallbackQuery(ctx, decision.callbackID, "")
+		switch decision.data {
+		case "sudo:yes":
+			_ = h.client.EditMessageRemoveKeyboard(ctx, h.chatID, messageID, text+"\n\u2705 approved")
+			return true, password, nil
+		case "sudo:always":
+			h.mu.Lock()
+			h.sudoAlways = true
+			h.mu.Unlock()
+			_ = h.client.EditMessageRemoveKeyboard(ctx, h.chatID, messageID, text+"\n\u2705 approved \u00b7 always for this session")
+			return true, password, nil
+		default:
+			_ = h.client.EditMessageRemoveKeyboard(ctx, h.chatID, messageID, text+"\n\u274c declined")
+			return false, "", nil
+		}
+	case <-ctx.Done():
+		clearPending()
+		_ = h.client.EditMessageRemoveKeyboard(context.Background(), h.chatID, messageID, text+"\n\u23f9 stopped")
+		return false, "", context.Canceled
+	}
+}
+
+// HandleCallbackQuery routes one Telegram callback to the pending sudo approval, if any.
+//
+// WHAT:  A matching callback from the allowed chat is delivered to the waiter; anything else is answered expired.
+// WHY:   The polling goroutine owns callback updates while RequestSudoApproval blocks the turn goroutine.
+// HOW:   Match requires the pending message id and allowed chat; the waiter answers then edits the message.
+func (h *Handler) HandleCallbackQuery(ctx context.Context, cq *CallbackQuery) {
+	if cq == nil || h.client == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	h.mu.Lock()
+	pending := h.pendingSudo
+	chatID := h.chatID
+	h.mu.Unlock()
+	matched := pending != nil && cq.Message != nil && cq.Message.MessageID == pending.messageID && cq.Message.Chat.ID == chatID &&
+		(cq.Data == "sudo:yes" || cq.Data == "sudo:no" || cq.Data == "sudo:always")
+	if !matched {
+		_ = h.client.AnswerCallbackQuery(ctx, cq.ID, "expired")
+		return
+	}
+	select {
+	case pending.ch <- sudoDecision{callbackID: cq.ID, data: cq.Data}:
+	default:
+		_ = h.client.AnswerCallbackQuery(ctx, cq.ID, "expired")
+	}
 }
 
 // RequestSecret is not supported in the Telegram transport; the call is declined.
