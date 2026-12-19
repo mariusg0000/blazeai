@@ -304,7 +304,7 @@ func Default() *Config {
 			Declined:  []string{},
 		},
 		WorkerMaxTurns:   60,
-		MaxImageLongSize: 1024,
+		MaxImageLongSize: 1200,
 		TerminalWidth:    100,
 		Search:           Search{Backend: "duckduckgo"},
 	}

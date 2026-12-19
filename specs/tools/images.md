@@ -9,7 +9,7 @@ Image resizing, delivery to the model through `read_file`, provider lowering of 
 ## Requirements
 
 ### [X] Resize bound
-Config `max_image_long_size` (default 1024; a value below 1 fails validation with `max_image_long_size must be at least 1`). `ResizeToJPEG` scales the longest side down to the bound proportionally, never upscales, and always outputs JPEG (quality 80). JPEG, PNG, and GIF decode via stdlib; anything else is an explicit error, never a pass-through.
+Config `max_image_long_size` (default 1200; a value below 1 fails validation with `max_image_long_size must be at least 1`). `ResizeToJPEG` scales the longest side down to the bound proportionally, never upscales, and always outputs JPEG (quality 80). JPEG, PNG, and GIF decode via stdlib; anything else is an explicit error, never a pass-through.
 Rationale: image token cost scales with pixel dimensions, and the base64 rides in `session.json` and is re-sent on every LLM iteration until compaction.
 Sources: `internal/images/images.go`, `internal/config/config.go`
 

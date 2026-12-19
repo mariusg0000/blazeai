@@ -1071,8 +1071,8 @@ func TestWorkerMaxTurns(t *testing.T) {
 
 // TestMaxImageLongSize verifies default, absent-key, explicit, and invalid max_image_long_size values.
 func TestMaxImageLongSize(t *testing.T) {
-	if got := Default().MaxImageLongSize; got != 1024 {
-		t.Fatalf("Default().MaxImageLongSize = %d, want 1024", got)
+	if got := Default().MaxImageLongSize; got != 1200 {
+		t.Fatalf("Default().MaxImageLongSize = %d, want 1200", got)
 	}
 
 	writeWithSize := func(t *testing.T, size *int) string {
@@ -1121,8 +1121,8 @@ func TestMaxImageLongSize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom(absent max_image_long_size) error: %v", err)
 	}
-	if loaded.MaxImageLongSize != 1024 {
-		t.Fatalf("absent max_image_long_size = %d, want 1024", loaded.MaxImageLongSize)
+	if loaded.MaxImageLongSize != 1200 {
+		t.Fatalf("absent max_image_long_size = %d, want 1200", loaded.MaxImageLongSize)
 	}
 
 	twoThousandFortyEight := 2048
