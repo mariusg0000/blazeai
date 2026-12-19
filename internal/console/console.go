@@ -153,6 +153,15 @@ type Console struct {
 	terminalWidthFn          func() int // test seam; nil reads the terminal
 	// readApproval overrides the approval input for kill confirmations; nil uses Reader.
 	readApproval func(context.Context) (string, error)
+	// readApprovalKeyFn overrides the single-key sudo approval read; nil uses Reader.ReadApprovalKey.
+	readApprovalKeyFn func(context.Context) (approvalDecision, error)
+	// readHiddenFn overrides masked sudo/secret input; nil uses Reader.readHiddenInputTTY.
+	readHiddenFn func(context.Context) (string, error)
+	// validateSudoPasswordFn overrides sudo password validation; nil uses tools.ValidateSudoPassword.
+	validateSudoPasswordFn func(context.Context, string) error
+	// cachedSudoPassword is the always-for-session password, kept in memory only and
+	// cleared on /new, on session resume, and on /exit.
+	cachedSudoPassword string
 
 	// contextMax is the local server's context window for contextMaxModel; 0 means unknown.
 	contextMax      int
@@ -935,6 +944,7 @@ func (c *Console) tryResume(input string) (bool, error) {
 	if err := c.Agent.ResumeSession(sess); err != nil {
 		return true, err
 	}
+	c.cachedSudoPassword = ""
 	c.resumable = nil
 	fmt.Fprintf(c.Out, "Resuming session: %s\n", sess.Folder)
 	c.replaySession()
@@ -1687,69 +1697,468 @@ func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens i
 	}
 }
 
-// RequestSudoApproval prompts the user for confirmation before executing a sudo command.
-// On approval, reads a hidden password. The password is never stored or echoed.
+// RequestSudoApproval prompts for sudo approval as a delimited block with single-key input.
 //
-// WHAT:  Collects user approval and sudo password for a shell command.
-// HOW:   Shows the command, asks Y/N, then reads hidden input.
+// WHAT:  Renders rule/command/separator/prompt, reads one key (y/n/a), then masked password
+// input for yes/always. The prompt and password lines are replaced by one result line and a
+// bottom rule. "always" validates via validateSudoPasswordFn (default tools.ValidateSudoPassword)
+// and caches the password in memory for this session only; a cached password skips the block
+// entirely and prints one dim auto-approved line.
+// HOW:   Output holds lockOutput for the whole block so spinner/output cannot interleave.
+// Ctrl+C (context.Canceled) during the key or password read shows `✗ cancelled` (other
+// declines show `✗ declined`) and returns the same error as before.
 // PARAMS: command — the shell command that contains sudo.
 // RETURNS: approved — true if user confirmed; password — the sudo password, empty if declined.
 func (c *Console) RequestSudoApproval(ctx context.Context, command string) (approved bool, password string, err error) {
 	c.lockOutput()
 	defer c.unlockOutput()
 	c.ensureLineBreakBeforeBlock()
-	label := c.color(colorOrange, "sudo")
-	fmt.Fprintf(c.Out, "\n%s: %s\n", label, command)
-	fmt.Fprintf(c.Out, "%s [y/N] ", c.color(colorBrightGreen, "Execute with sudo?"))
-
-	// Use a dedicated raw reader after the main readline call has returned.
-	// Starting a second readline shell here causes duplicate prompts and cursor
-	// capability errors in terminal emulators.
-	line, err := c.Reader.ReadApproval(ctx)
-	if err != nil {
-		return false, "", err
+	width := c.proseWidth()
+	if c.cachedSudoPassword != "" {
+		fmt.Fprintln(c.Out, c.sudoAutoLine(command, width))
+		return true, c.cachedSudoPassword, nil
 	}
-	line = strings.TrimSpace(line)
-	if line != "y" && line != "Y" {
-		fmt.Fprintln(c.Out)
+	fmt.Fprintln(c.Out, c.color(colorRed, "sudo ")+c.color(colorFgRed, strings.Repeat("─", max(width-5, 0))))
+	c.renderBlockCommand(command, "sudo")
+	fmt.Fprintln(c.Out, "  "+c.color(colorDim, strings.Repeat("┄", max(width-2, 0))))
+	fmt.Fprint(c.Out, c.sudoPromptLine())
+
+	decision, keyErr := c.readApprovalKey(ctx)
+	if keyErr != nil {
+		result := "✗ declined"
+		if errors.Is(keyErr, context.Canceled) {
+			result = "✗ cancelled"
+		}
+		c.finishSudoBlock(width, 0, c.color(colorFgRed, result))
+		return false, "", keyErr
+	}
+	if decision == approvalNo {
+		c.finishSudoBlock(width, 0, c.color(colorFgRed, "✗ declined"))
 		return false, "", nil
 	}
-
-	pass, err := c.Reader.ReadHiddenInput(ctx, "Sudo password: ")
+	fmt.Fprint(c.Out, "\n  Password: ")
+	pass, err := c.readHidden(ctx)
+	// WHAT: Row count uses terminalWidth, not proseWidth: the terminal wraps at its true
+	// width (proseWidth may be capped smaller by Config.TerminalWidth), and cursor-up must
+	// match the rows actually displayed or block lines above get erased.
+	rows := wrappedRows(12, runeCount(pass), c.terminalWidth())
 	if err != nil {
-		fmt.Fprintln(c.Out)
+		result := "✗ declined"
+		if errors.Is(err, context.Canceled) {
+			result = "✗ cancelled"
+		}
+		c.finishSudoBlock(width, rows, c.color(colorFgRed, result))
 		return false, "", err
 	}
 	if pass == "" {
-		fmt.Fprintln(c.Out)
+		c.finishSudoBlock(width, rows, c.color(colorFgRed, "✗ declined"))
 		return false, "", nil
 	}
+	if decision == approvalAlways {
+		validate := c.validateSudoPasswordFn
+		if validate == nil {
+			validate = tools.ValidateSudoPassword
+		}
+		if verr := validate(ctx, pass); verr != nil {
+			c.finishSudoBlock(width, rows, c.color(colorFgRed, "✗ wrong password"))
+			return false, "", nil
+		}
+		c.cachedSudoPassword = pass
+		c.finishSudoBlock(width, rows, c.color(colorFgGreen, "✓ approved · always for this session"))
+		return true, pass, nil
+	}
+	c.finishSudoBlock(width, rows, c.color(colorFgGreen, "✓ approved"))
 	return true, pass, nil
 }
 
-// RequestSecret prompts the user for a hidden secret used by a shell command that references BLAZEAI_SECRET.
-// The value is never stored or echoed.
+// finishSudoBlock replaces the prompt/password lines with one result line plus the bottom rule.
 //
-// WHAT:  Collects a secret value for one shell command.
-// HOW:   Shows the command, then reads hidden input; no confirmation step.
+// WHAT:  Cursor is on the prompt line when passwordRows is 0, else on the last row of the
+// password line (prompt line above it). Moves up to the prompt line, clears each replaced
+// line, writes the indented result on the first, then the fg-red bottom rule.
+func (c *Console) finishSudoBlock(width, passwordRows int, result string) {
+	up := passwordRows
+	if up > 0 {
+		fmt.Fprintf(c.Out, "\033[%dA", up)
+	}
+	lines := 1 + passwordRows
+	for i := 0; i < lines; i++ {
+		if i == 0 {
+			fmt.Fprintf(c.Out, "\r\033[2K  %s", result)
+		} else {
+			fmt.Fprint(c.Out, "\r\033[2K")
+		}
+		if i < lines-1 {
+			fmt.Fprint(c.Out, "\n")
+		}
+	}
+	fmt.Fprintln(c.Out)
+	fmt.Fprintln(c.Out, c.color(colorFgRed, strings.Repeat("─", width)))
+}
+
+// sudoPromptLine builds the single-key prompt: bold question, colored keys, dim labels.
+func (c *Console) sudoPromptLine() string {
+	return "  " + c.color(colorBold, "Execute with sudo?") + "  " +
+		c.color(colorFgGreen, "y") + " " + c.color(colorDim, "yes") +
+		c.color(colorDim, " · ") +
+		c.color(colorFgRed, "n") + " " + c.color(colorDim, "no") +
+		c.color(colorDim, " · ") +
+		c.color(colorFgYellow, "a") + " " + c.color(colorDim, "always (this session)")
+}
+
+// sudoAutoLine builds the cached-password line, truncated to width with an ellipsis.
+//
+// WHAT:  Uses the whole command (not only the first split segment, which would hide a
+// later sudo part, e.g. `cd /x && sudo rm y`) with newlines and runs of whitespace
+// collapsed to single spaces, then truncated to width.
+func (c *Console) sudoAutoLine(command string, width int) string {
+	collapsed := strings.Join(strings.Fields(command), " ")
+	plain := truncateDisplayWidth("sudo ✓ auto  $ "+collapsed, width)
+	// Recolor by known plain prefix pieces; truncation can only cut inside the command part.
+	rest := plain
+	var out string
+	take := func(prefix string, colored string) {
+		if strings.HasPrefix(rest, prefix) {
+			out += colored
+			rest = rest[len(prefix):]
+		}
+	}
+	take("sudo", c.color(colorRed, "sudo"))
+	take(" ", " ")
+	take("✓ auto", c.color(colorFgGreen, "✓ auto"))
+	if rest != "" {
+		out += c.color(colorDim, rest)
+	}
+	return out
+}
+
+// RequestSecret prompts for a hidden secret as a delimited block.
+//
+// WHAT:  Same layout as sudo approval with a yellow label/rules, BLAZEAI_SECRET highlighting,
+// a separator ending in the confirm/cancel hint, and masked input. The secret line is
+// replaced by the result line and a fg-yellow bottom rule.
 // PARAMS: command — the shell command that references BLAZEAI_SECRET.
-// RETURNS: value — the secret as typed, empty if declined.
+// RETURNS: value — the secret as typed; empty with nil error when cancelled by empty input,
+// context.Canceled on Esc/Ctrl+C (semantics unchanged).
 func (c *Console) RequestSecret(ctx context.Context, command string) (value string, err error) {
 	c.lockOutput()
 	defer c.unlockOutput()
 	c.ensureLineBreakBeforeBlock()
-	label := c.color(colorOrange, "secret")
-	fmt.Fprintf(c.Out, "\n%s: %s\n", label, command)
-
-	value, err = c.Reader.ReadHiddenInput(ctx, "Secret (empty to cancel): ")
+	width := c.proseWidth()
+	fmt.Fprintln(c.Out, c.color(colorOrange, "secret ")+c.color(colorFgYellow, strings.Repeat("─", max(width-7, 0))))
+	c.renderBlockCommand(command, "secret")
+	hint := "Enter confirm · Esc cancel"
+	fill := width - 2 - 1 - proseTextWidth(hint)
+	if fill < 0 {
+		fill = 0
+	}
+	fmt.Fprintln(c.Out, "  "+c.color(colorDim, strings.Repeat("┄", fill)+" "+hint))
+	fmt.Fprint(c.Out, "  Secret: ")
+	value, err = c.readHidden(ctx)
+	// WHAT: Row count uses terminalWidth, not proseWidth (see RequestSudoApproval).
+	rows := wrappedRows(10, runeCount(value), c.terminalWidth())
+	up := rows - 1
+	if up > 0 {
+		fmt.Fprintf(c.Out, "\033[%dA", up)
+	}
+	result := c.color(colorFgGreen, "✓ secret provided")
+	if err != nil || value == "" {
+		result = c.color(colorFgRed, "✗ cancelled")
+	}
+	for i := 0; i < rows; i++ {
+		if i == 0 {
+			fmt.Fprintf(c.Out, "\r\033[2K  %s", result)
+		} else {
+			fmt.Fprint(c.Out, "\r\033[2K")
+		}
+		if i < rows-1 {
+			fmt.Fprint(c.Out, "\n")
+		}
+	}
+	fmt.Fprintln(c.Out)
+	fmt.Fprintln(c.Out, c.color(colorFgYellow, strings.Repeat("─", width)))
 	if err != nil {
-		fmt.Fprintln(c.Out)
 		return "", err
 	}
-	if value == "" {
-		fmt.Fprintln(c.Out)
-	}
 	return value, nil
+}
+
+// readApprovalKey reads the single-key sudo decision via the test seam or the Reader.
+func (c *Console) readApprovalKey(ctx context.Context) (approvalDecision, error) {
+	if c.readApprovalKeyFn != nil {
+		return c.readApprovalKeyFn(ctx)
+	}
+	if c.Reader == nil {
+		return approvalNo, fmt.Errorf("no reader configured for sudo approval")
+	}
+	c.Reader.out = c.Out
+	return c.Reader.ReadApprovalKey(ctx)
+}
+
+// readHidden reads masked input via the test seam or the Reader (no prompt, no trailing newline).
+func (c *Console) readHidden(ctx context.Context) (string, error) {
+	if c.readHiddenFn != nil {
+		return c.readHiddenFn(ctx)
+	}
+	if c.Reader == nil {
+		return "", fmt.Errorf("no reader configured for hidden input")
+	}
+	c.Reader.out = c.Out
+	return c.Reader.readHiddenInputTTY(ctx)
+}
+
+// renderBlockCommand renders the split command lines of a sudo/secret block.
+//
+// WHAT:  First segment gets indent 2 + "$ "; later segments (operator-led) and wrapped
+// continuations get indent 4. mode "sudo" highlights standalone sudo bold red; mode
+// "secret" highlights BLAZEAI_SECRET forms bold yellow. Wrapping is display-width aware.
+// HOW:   Each physical line of a segment (split on '\n', '\r' stripped) renders on its own
+// indented row, so embedded newlines (scripts, heredocs) never print raw and reset to
+// column 0 or break proseRow layout; continuation physical lines use indent 4.
+func (c *Console) renderBlockCommand(command, mode string) {
+	width := c.proseWidth()
+	for i, seg := range splitShellCommand(command) {
+		for j, phys := range strings.Split(seg, "\n") {
+			phys = strings.TrimSuffix(phys, "\r")
+			text := phys
+			if mode == "secret" {
+				text = highlightSecretToken(text)
+			} else {
+				text = highlightWord(text, "sudo", colorRed)
+			}
+			prefix := "    "
+			if i == 0 && j == 0 {
+				prefix = "  $ "
+			}
+			r := proseRow{widthOf: c.proseWidth, w: width, hang: "    ", col: 4, start: 4}
+			fmt.Fprint(c.Out, prefix)
+			r.layout(text)
+			fmt.Fprint(c.Out, r.out.String())
+			fmt.Fprintln(c.Out)
+		}
+	}
+}
+
+// splitShellCommand splits a command before top-level &&, ||, ; and | operators.
+//
+// WHAT:  Operators inside single/double quotes, $(...), (...), {...} and backticks never
+// split. Each later segment begins with its operator (e.g. "&& sudo cp ...").
+// HOW:   A mode stack tracks quotes/substitutions; splitting happens only with an empty stack.
+func splitShellCommand(command string) []string {
+	var segments []string
+	var stack []byte
+	escaped := false
+	start := 0
+	push := func(b byte) { stack = append(stack, b) }
+	pop := func(b byte) {
+		if len(stack) > 0 && stack[len(stack)-1] == b {
+			stack = stack[:len(stack)-1]
+		}
+	}
+	top := func() byte {
+		if len(stack) == 0 {
+			return 0
+		}
+		return stack[len(stack)-1]
+	}
+	segHasContent := func(i int) bool {
+		t := strings.TrimSpace(command[start:i])
+		t = strings.TrimLeft(t, "&|; ")
+		return strings.TrimSpace(t) != ""
+	}
+	splitAt := func(i int) {
+		if seg := strings.TrimSpace(command[start:i]); seg != "" {
+			segments = append(segments, seg)
+		}
+		start = i
+	}
+	for i := 0; i < len(command); i++ {
+		ch := command[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		t := top()
+		if t == '\'' {
+			if ch == '\'' {
+				pop('\'')
+			}
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		switch t {
+		case '"':
+			switch ch {
+			case '"':
+				pop('"')
+			case '`':
+				push('`')
+			case '(':
+				if i > 0 && command[i-1] == '$' {
+					push('(')
+				}
+			}
+			continue
+		case '`':
+			switch ch {
+			case '`':
+				pop('`')
+			case '\'':
+				push('\'')
+			case '"':
+				push('"')
+			case '(':
+				push('(')
+			case '{':
+				push('{')
+			}
+			continue
+		case '(', '{':
+			switch ch {
+			case '\'':
+				push('\'')
+			case '"':
+				push('"')
+			case '`':
+				push('`')
+			case '(':
+				push('(')
+			case '{':
+				push('{')
+			case ')':
+				if t == '(' {
+					pop('(')
+				}
+			case '}':
+				if t == '{' {
+					pop('{')
+				}
+			}
+			continue
+		}
+		// Top level (empty stack).
+		switch ch {
+		case '\'':
+			push('\'')
+		case '"':
+			push('"')
+		case '`':
+			push('`')
+		case '(':
+			push('(')
+		case '{':
+			push('{')
+		case '&':
+			if i+1 < len(command) && command[i+1] == '&' && segHasContent(i) {
+				splitAt(i)
+			}
+		case '|':
+			if i+1 < len(command) && command[i+1] == '|' {
+				if segHasContent(i) {
+					splitAt(i)
+				}
+			} else if segHasContent(i) {
+				splitAt(i)
+			}
+		case ';':
+			if segHasContent(i) {
+				splitAt(i)
+			}
+		}
+	}
+	if seg := strings.TrimSpace(command[start:]); seg != "" {
+		segments = append(segments, seg)
+	}
+	if len(segments) == 0 {
+		return []string{strings.TrimSpace(command)}
+	}
+	return segments
+}
+
+// highlightWord wraps standalone occurrences of word (non-word-char boundaries) in code+reset.
+func highlightWord(text, word, code string) string {
+	var b strings.Builder
+	isWord := func(c byte) bool {
+		return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	}
+	for i := 0; i < len(text); {
+		if strings.HasPrefix(text[i:], word) {
+			beforeOK := i == 0 || !isWord(text[i-1])
+			end := i + len(word)
+			afterOK := end == len(text) || !isWord(text[end])
+			if beforeOK && afterOK {
+				b.WriteString(code + word + colorReset)
+				i = end
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+// highlightSecretToken wraps ${BLAZEAI_SECRET}, $BLAZEAI_SECRET and bare BLAZEAI_SECRET in bold yellow.
+func highlightSecretToken(text string) string {
+	forms := []string{"${BLAZEAI_SECRET}", "$BLAZEAI_SECRET", "BLAZEAI_SECRET"}
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		matched := ""
+		for _, f := range forms {
+			end := i + len(f)
+			if strings.HasPrefix(text[i:], f) && (end == len(text) || !(text[end] == '_' || (text[end] >= '0' && text[end] <= '9') || (text[end] >= 'A' && text[end] <= 'Z') || (text[end] >= 'a' && text[end] <= 'z'))) {
+				matched = f
+				break
+			}
+		}
+		if matched != "" {
+			b.WriteString(colorOrange + matched + colorReset)
+			i += len(matched)
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+// wrappedRows returns how many terminal rows a prompt of prefixCols plus n runes occupies.
+func wrappedRows(prefixCols, n, width int) int {
+	if width <= 0 {
+		return 1
+	}
+	rows := (prefixCols + n + width - 1) / width
+	if rows < 1 {
+		return 1
+	}
+	return rows
+}
+
+// runeCount counts runes in s.
+func runeCount(s string) int { return len([]rune(s)) }
+
+// truncateDisplayWidth truncates s to at most width columns, ending with an ellipsis when cut.
+func truncateDisplayWidth(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if proseTextWidth(s) <= width {
+		return s
+	}
+	var b strings.Builder
+	cols := 0
+	for _, r := range s {
+		rw := runeWidth(r)
+		if cols+rw > width-1 {
+			break
+		}
+		b.WriteRune(r)
+		cols += rw
+	}
+	return b.String() + "…"
 }
 
 // parseToolResult extracts a display badge, useful content, and color from raw tool output.
@@ -2161,6 +2570,7 @@ func (c *Console) runTTY() error {
 			if !c.confirmExit("and exit") {
 				continue
 			}
+			c.cachedSudoPassword = ""
 			fmt.Fprintln(c.Out)
 			return nil
 		}
@@ -2499,6 +2909,7 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 		if !c.confirmExit("and exit") {
 			return true, false, nil
 		}
+		c.cachedSudoPassword = ""
 		if err := c.Agent.CloseSession(); err != nil {
 			return true, true, fmt.Errorf("cannot close session: %w", err)
 		}
@@ -2551,6 +2962,7 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 		if err := c.Agent.DetachSession(); err != nil {
 			return true, false, fmt.Errorf("cannot start new session: %w", err)
 		}
+		c.cachedSudoPassword = ""
 		c.lastPromptTokens = 0
 		c.lastCachedTokens = 0
 		c.lastUncachedInputTokens = 0

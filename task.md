@@ -12,7 +12,7 @@ Restyle console sudo approval: clearly visible, delimited by red lines, "Execute
 - Telegram: password in `bridge.json` `sudo_password` (file 0600), never typed in chat; inline buttons Yes / No / Always. Absent: sudo approval returns error (no fallback). Secrets stay denied on Telegram (would be typed in chat).
 
 ## Tasks
-### [ ] 1. Console sudo/secret blocks and masked input
+### [X] 1. Console sudo/secret blocks and masked input — delimited blocks, single-key y/n/a, masked input, always cache, ValidateSudoPassword
 - Scope: `internal/console/` (console.go `RequestSudoApproval`, `RequestSecret`, /new, resume, /exit; reader.go hidden input and approval key read), `internal/tools/` (`ValidateSudoPassword`), their tests. Out: runtime, Telegram.
 - Layout sudo (width = prose width):
   - top rule: `sudo ` bold red + `─` fill fg red; bottom rule `─` fg red.
