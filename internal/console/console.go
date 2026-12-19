@@ -1643,7 +1643,7 @@ func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens i
 	if ctxTokens > 0 && (badge == "DONE" || badge == "LARGE") {
 		ctx = "  " + c.color(colorDim, "ctx "+formatCompactInt(ctxTokens))
 	}
-	var line, extra string
+	var line string
 	switch badge {
 	case "DONE":
 		detail := ""
@@ -1661,17 +1661,7 @@ func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens i
 		}
 	case "TIMEOUT":
 		content = strings.ReplaceAll(content, "\n", " ")
-		switch {
-		case open && !showDetail:
-			line = " " + c.color(colorFgYellow, "!")
-			if content != "" {
-				extra = "    " + c.color(colorFgYellow, content)
-			}
-		case content == "":
-			line = " " + c.color(colorFgYellow, "!")
-		default:
-			line = " " + c.color(colorFgYellow, "! "+content)
-		}
+		line = " " + c.color(colorFgYellow, strings.TrimSpace("! "+content))
 	default:
 		c.resetToolRow()
 		return
@@ -1688,13 +1678,6 @@ func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens i
 	c.writeToolRow(line)
 	fmt.Fprintln(c.Out)
 	c.resetToolRow()
-	if extra != "" {
-		fmt.Fprint(c.Out, "    ")
-		c.startToolRow(4, "    ")
-		c.writeToolRow(strings.TrimPrefix(extra, "    "))
-		fmt.Fprintln(c.Out)
-		c.resetToolRow()
-	}
 }
 
 // RequestSudoApproval prompts for sudo approval as a delimited block with a typed answer.

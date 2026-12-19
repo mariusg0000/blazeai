@@ -171,3 +171,34 @@ func TestProseWidthCap(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkerToolTimeoutStaysOnToolLine verifies a worker timeout detail continues the open
+// tool line, wraps under the gutter, and never exceeds the prose width.
+func TestWorkerToolTimeoutStaysOnToolLine(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.Agent.Config.TerminalWidth = 60
+	c.terminalWidthFn = func() int { return 200 }
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_call", Tool: "shell", Status: "running", Text: "start app with DOTNET_ROOT wait port"})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_result", Tool: "shell", Status: "timeout", Text: "timeout 60s exceeded"})
+	rows := toolWrapRows(out.String())
+	if len(rows) != 1 || !strings.Contains(rows[0], "start app with DOTNET_ROOT wait port … ! 60s exceeded") {
+		t.Fatalf("timeout not on the tool line: %q", rows)
+	}
+
+	out.Reset()
+	long := "start app with a very long purpose text that nearly fills the row"
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_call", Tool: "shell", Status: "running", Text: long})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_result", Tool: "shell", Status: "timeout", Text: "timeout 600s exceeded"})
+	rows = toolWrapRows(out.String())
+	for i, row := range rows {
+		if w := proseTextWidth(row); w > 60 {
+			t.Errorf("row %d has %d columns: %q", i, w, row)
+		}
+		if !strings.HasPrefix(row, "  │ ") {
+			t.Errorf("row %d lacks gutter: %q", i, row)
+		}
+	}
+	if !strings.Contains(strings.Join(rows, " "), "! 600s exceeded") {
+		t.Errorf("timeout detail missing: %q", rows)
+	}
+}

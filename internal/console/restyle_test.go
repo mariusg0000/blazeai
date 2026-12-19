@@ -55,7 +55,7 @@ func TestToolLineStatusSuffixes(t *testing.T) {
 	if !strings.Contains(plain, "  ▸ bad … ✗\n") {
 		t.Errorf("error line wrong: %q", plain)
 	}
-	if !strings.Contains(plain, "  ▸ slow … !\n    1s exceeded\n") {
+	if !strings.Contains(plain, "  ▸ slow … ! 1s exceeded\n") {
 		t.Errorf("timeout line wrong: %q", plain)
 	}
 }
