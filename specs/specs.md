@@ -60,7 +60,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: background, jobs, notifications, wake, kill, shell, worker, lanes, concurrency, statusbar
 - [X] [runtime/core.md](runtime/core.md) — Main agent turn loop, sudo pipeline, secret input, model switching, handler contract.
   Keywords: runtime, turn, agent, loop, sudo, secrets, dispatch, handler, abort, models
-- [~] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: profiles, profile rules, skills, resume, stdout result block, progress, exit codes.
+- [X] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: profiles, profile rules, skills, resume, stdout result block, progress, exit codes.
   Keywords: exec, cli, headless, profiles, rules, worker, resume, stdout, progress, orchestrator
 - [X] [runtime/worker.md](runtime/worker.md) — Worker delegation tool, skills, sub-sessions, turn budget, completion protocol, memory files.
   Keywords: worker, delegation, subsession, resume, budget, memory, report, followup, timeout, child
