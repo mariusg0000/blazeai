@@ -21,6 +21,7 @@ Sources: `internal/skills/skills.go`, `internal/tools/skill_tools.go`
 
 ### [X] Skills for worker children
 Worker children receive skills only as named by the delegator (`worker` tool `skills`), rendered in their system prompt; see [worker delegation](../runtime/worker.md). They keep no `load_skill` tool and no `[SKILLS]` name list.
+Specialized sub-agent = `worker` `skills` set only: no agent types, registry, or per-agent config; a skill's text may declare related skills + per-domain delegation rule (composition in skill text, runtime one generic child); set persisted per sub-session, survives resume ([skill-based specialized sub-agents](../runtime/worker.md#x-skill-based-specialized-sub-agents)).
 Sources: `internal/runtime/agent_orchestration.go` (`resolveWorkerSkills`), `internal/prompt/prompt.go` (`buildWorkerSkillsSection`)
 
 ### [X] Builtin skills (embedded, immutable)
