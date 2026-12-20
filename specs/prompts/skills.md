@@ -1,7 +1,7 @@
 # Skills
 
 WHAT: Plain-text instruction files the model loads on demand through `load_skill`.
-HOW: The skill name is the only description in the prompt; the model loads a skill when its name clearly matches the request, otherwise it loads none.
+HOW: The skill name is the only description in the prompt; before each new task the model checks the skill list and loads useful skills, otherwise it loads none.
 
 ## Scope
 Skill file format and naming, scopes, discovery, loading, and the builtin skills.
@@ -9,7 +9,7 @@ Skill file format and naming, scopes, discovery, loading, and the builtin skills
 ## Requirements
 
 ### [X] Format and naming
-The entire trimmed file content is the body; no sections or markers; empty content is invalid (`ErrMissingBody`); legacy marker-format files parse as plain text. New names are at most 4 lowercase hyphen-separated domain keywords (rule in the `skill-crud` builtin). Disk skill folders may hold `scripts/` for reusable scripts run via shell (Python via the app venv), referenced as `{SKILL_DIR}/scripts/<file>`.
+The entire trimmed file content is the body; no sections or markers; empty content is invalid (`ErrMissingBody`); legacy marker-format files parse as plain text. New names are at most 5 lowercase hyphen-separated domain keywords (rule in the `skill-crud` builtin). Disk skill folders may hold `scripts/` for reusable scripts run via shell (Python via the app venv), referenced as `{SKILL_DIR}/scripts/<file>`.
 Rationale: names made of domain keywords describe a skill well enough at about 1/20th of the prompt cost of descriptions, and plain-text files need no format layer.
 Sources: `internal/skills/skills.go`, `skills/skill-crud.md`
 

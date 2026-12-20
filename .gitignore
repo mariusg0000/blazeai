@@ -44,6 +44,7 @@ app_home/
 .agents/
 .claude/
 /need_compaction.md
+/todo.md
 
 # Local scripts (not versioned)
 /deploy_nas.sh

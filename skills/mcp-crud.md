@@ -1,5 +1,8 @@
 # MCP CRUD
 
+## Related skills — load before use
+- `skill-crud`
+
 Mandatory first: `load_skill skill-crud`; its format, name, location, and content rules apply and are not repeated here.
 
 Turns one MCP server into one disk skill that calls it through the Python client below. Create, change, or remove only on explicit user request.
