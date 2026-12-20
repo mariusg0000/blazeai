@@ -18,6 +18,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/tools"
 )
@@ -891,6 +892,64 @@ func TestRunWorkerInheritsParentModel(t *testing.T) {
 	mu.Unlock()
 	if got != "other-model" {
 		t.Fatalf("child model after parent switch = %q, want test/other-model (wire name other-model)", got)
+	}
+}
+
+// TestRunWorkerUsesWorkerModelConfig verifies worker_model/worker_reasoning override the
+// parent, and unset fields inherit the parent model and reasoning level at launch.
+func TestRunWorkerUsesWorkerModelConfig(t *testing.T) {
+	var mu sync.Mutex
+	var model, effort string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Model           string `json:"model"`
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		mu.Lock()
+		model, effort = payload.Model, payload.ReasoningEffort
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"done"}}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	})
+	agent, _, server := setupAgent(t, handler)
+	defer server.Close()
+	agent.Builder.PromptsFS = workerPromptsFS()
+	agent.Config.AdapterCatalog.Adapters["test/other-model"] = config.ModelDefinition{
+		Protocol:        config.ProtocolOpenAIChat,
+		Capabilities:    config.ModelCapabilities{Tools: true, Reasoning: true},
+		ReasoningLevels: []string{"low", "high"},
+		OpenAIChat:      &config.OpenAIChatVariant{IncludeStreamUsage: false, IncludeReasoningContent: true},
+	}
+
+	run := func(task string) (string, string) {
+		t.Helper()
+		if _, err := agent.runOneChild(context.Background(), task, "", "", defaultChildOverallTimeout); err != nil {
+			t.Fatalf("runOneChild(%q) error: %v", task, err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return model, effort
+	}
+
+	// Configured: worker_model/worker_reasoning win over the parent state.
+	agent.Config.WorkerModel = "test/other-model"
+	agent.Config.WorkerReasoning = "high"
+	if gotModel, gotEffort := run("configured task"); gotModel != "other-model" || gotEffort != "high" {
+		t.Fatalf("configured child = model %q effort %q, want other-model/high", gotModel, gotEffort)
+	}
+
+	// Unset: inherit parent model and reasoning level at launch.
+	agent.Config.WorkerModel = ""
+	agent.Config.WorkerReasoning = ""
+	agent.ModelID = "test/other-model"
+	agent.ReasoningLevel = "low"
+	if gotModel, gotEffort := run("inherited task"); gotModel != "other-model" || gotEffort != "low" {
+		t.Fatalf("inherited child = model %q effort %q, want other-model/low", gotModel, gotEffort)
 	}
 }
 

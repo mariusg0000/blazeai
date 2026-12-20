@@ -78,7 +78,7 @@ files with their tail and clear guidance, never flooding the window.
 ### Workers that truly save context
 
 One `worker` tool launches an isolated child agent per plan step, on the
-parent's current model. Reports go to disk; the main agent holds only outcomes
+configured worker model (`worker_model` in config), or the parent's current model when unset. Reports go to disk; the main agent holds only outcomes
 and paths. Workers ask instead of guessing and keep compaction-proof notes.
 → [specs/runtime/worker.md](specs/runtime/worker.md)
 

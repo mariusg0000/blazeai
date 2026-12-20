@@ -185,6 +185,33 @@ func TestLoadSettingsProfileRules(t *testing.T) {
 	})
 }
 
+func TestLoadSettingsWorkerConfigBaseAndProfileOverrides(t *testing.T) {
+	workerCfg := func(t *testing.T) *config.Config {
+		t.Helper()
+		cfg := testConfig(t)
+		cfg.WorkerModel = "opencode01/shared-model"
+		cfg.WorkerReasoning = "low"
+		return cfg
+	}
+
+	got, err := LoadSettings(workerCfg(t), t.TempDir(), "", false)
+	if err != nil {
+		t.Fatalf("LoadSettings() error = %v", err)
+	}
+	if got.Model != "opencode01/shared-model" || got.Reasoning != "low" {
+		t.Fatalf("worker base = %q/%q, want opencode01/shared-model/low", got.Model, got.Reasoning)
+	}
+
+	appHome := writeProfile(t, "override", `{"model":"opencode01/shared-model","reasoning":"high"}`)
+	got, err = LoadSettings(workerCfg(t), appHome, "override", true)
+	if err != nil {
+		t.Fatalf("LoadSettings() override error = %v", err)
+	}
+	if got.Model != "opencode01/shared-model" || got.Reasoning != "high" {
+		t.Fatalf("profile override = %q/%q, want opencode01/shared-model/high", got.Model, got.Reasoning)
+	}
+}
+
 func TestLoadSettingsMissingFileAndInvalidName(t *testing.T) {
 	if _, err := LoadSettings(testConfig(t), t.TempDir(), "absent", true); err == nil || !strings.Contains(err.Error(), "absent.json") {
 		t.Fatalf("missing profile error = %v, want error naming file", err)

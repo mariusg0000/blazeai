@@ -226,6 +226,7 @@ const DefaultSkillCatalogURL = "https://raw.githubusercontent.com/mariusg0000/bl
 // WHY:   All runtime behavior depends on these values; no fallbacks are applied silently.
 // PARAMS: Providers — endpoint definitions; FavoriteModels — model list; DefaultModel — required start model;
 //
+//	WorkerModel/WorkerReasoning — optional worker child model and reasoning level, unset inherits parent state;
 //	Compaction — thresholds.
 type Config struct {
 	Providers        []Provider          `json:"providers"`
@@ -236,6 +237,8 @@ type Config struct {
 	RemoteCatalog    *RemoteModelCatalog `json:"-"`
 	FavoriteModels   []string            `json:"favorite_models"`
 	DefaultModel     string              `json:"default_model"`
+	WorkerModel      string              `json:"worker_model,omitempty"`
+	WorkerReasoning  string              `json:"worker_reasoning,omitempty"`
 	Compaction       Compaction          `json:"compaction"`
 	DebugPrompt      bool                `json:"debugPrompt,omitempty"`
 	WorkerMaxTurns   int                 `json:"worker_max_turns"`
@@ -474,7 +477,7 @@ func loadRawFrom(path string) (*Config, error) {
 			return nil, fmt.Errorf("cannot parse config file: %w", err)
 		}
 		if strings.TrimSpace(legacy.Worker) != "" {
-			return nil, errors.New("legacy roles.worker is unsupported: remove it; workers inherit the parent model")
+			return nil, errors.New("legacy roles.worker is unsupported: remove it; workers use worker_model when set, otherwise inherit the parent model")
 		}
 		cfg.DefaultModel = legacy.Default
 	}
@@ -586,6 +589,27 @@ func (c *Config) Validate() error {
 	}
 	if err := validateModelReference(c.DefaultModel, "default model", providerNames, c); err != nil {
 		return err
+	}
+	if c.WorkerModel != "" {
+		if err := validateModelReference(c.WorkerModel, "worker model", providerNames, c); err != nil {
+			return err
+		}
+		if c.WorkerReasoning != "" {
+			definition, err := c.ResolveModelAdapter(c.WorkerModel)
+			if err != nil {
+				return fmt.Errorf("worker model %q: %w", c.WorkerModel, err)
+			}
+			valid := false
+			for _, level := range definition.ReasoningLevels {
+				if level == c.WorkerReasoning {
+					valid = true
+					break
+				}
+			}
+			if !valid {
+				return fmt.Errorf("worker_reasoning %q is not declared by worker model %q", c.WorkerReasoning, c.WorkerModel)
+			}
+		}
 	}
 	for _, model := range c.FavoriteModels {
 		if err := validateModelReference(model, "favorite model", providerNames, c); err != nil {

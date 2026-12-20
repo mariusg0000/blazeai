@@ -106,6 +106,13 @@ type childParent struct {
 // childParent snapshots the parent state a worker child needs. Call on the turn goroutine only.
 func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) childParent {
 	model := a.ModelID
+	if a.Config.WorkerModel != "" {
+		model = a.Config.WorkerModel
+	}
+	reasoning := a.ReasoningLevel
+	if a.Config.WorkerReasoning != "" {
+		reasoning = a.Config.WorkerReasoning
+	}
 	return childParent{
 		sessionFolder:  a.Session.Folder,
 		cfg:            a.Config,
@@ -117,6 +124,7 @@ func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) child
 		transport:      a.Builder.TransportName,
 		maxContext:     a.MaxContextTokens(),
 		workerMaxTurns: a.Config.WorkerMaxTurns,
+		reasoning:      reasoning,
 		emit:           emit,
 		onText:         onText,
 	}

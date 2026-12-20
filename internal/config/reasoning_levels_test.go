@@ -162,6 +162,58 @@ func TestConfigValidateReasoningLevels(t *testing.T) {
 	})
 }
 
+// TestConfigValidateWorkerModel verifies worker_model/worker_reasoning validation.
+func TestConfigValidateWorkerModel(t *testing.T) {
+	workerCfg := func() *Config {
+		cfg := validConfig()
+		cfg.AdapterCatalog.Adapters["openrouter/gpt-4o"] = ModelDefinition{
+			Protocol:        ProtocolOpenAIChat,
+			Capabilities:    ModelCapabilities{Tools: true, Reasoning: true},
+			ReasoningLevels: []string{"low", "high"},
+			OpenAIChat:      &OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+		}
+		return cfg
+	}
+
+	t.Run("valid pair passes", func(t *testing.T) {
+		cfg := workerCfg()
+		cfg.WorkerModel = "openrouter/gpt-4o"
+		cfg.WorkerReasoning = "high"
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() error for valid worker pair: %v", err)
+		}
+	})
+
+	t.Run("unknown worker model", func(t *testing.T) {
+		cfg := workerCfg()
+		cfg.WorkerModel = "openrouter/unknown-model"
+		err := cfg.Validate()
+		if err == nil {
+			t.Fatal("Validate() accepted unknown worker_model")
+		}
+		expectSubstring(t, err.Error(), "worker model")
+	})
+
+	t.Run("worker reasoning not declared by worker model", func(t *testing.T) {
+		cfg := workerCfg()
+		cfg.WorkerModel = "openrouter/gpt-4o"
+		cfg.WorkerReasoning = "minimal"
+		err := cfg.Validate()
+		if err == nil {
+			t.Fatal("Validate() accepted worker_reasoning not declared by worker model")
+		}
+		expectSubstring(t, err.Error(), "worker_reasoning")
+	})
+
+	t.Run("worker reasoning without worker model allowed", func(t *testing.T) {
+		cfg := workerCfg()
+		cfg.WorkerReasoning = "minimal"
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() error for worker_reasoning without worker_model: %v", err)
+		}
+	})
+}
+
 // TestModelCatalogCacheRejectsInvalidReasoningLevels verifies the on-disk cache
 // is re-validated through ParseModelCatalog on load.
 func TestModelCatalogCacheRejectsInvalidReasoningLevels(t *testing.T) {

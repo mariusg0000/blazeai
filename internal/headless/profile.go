@@ -30,7 +30,7 @@ var profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // Settings are the resolved run parameters of one exec run.
 //
 // WHAT: Every field is final: profile values override config defaults. Rules carries the trimmed profiles/<name>.md content, empty when no profile is set or the file is absent.
-// HOW: Reasoning is empty when the model default applies.
+// HOW: Reasoning is worker_reasoning when set, else empty (the model default applies); a profile reasoning overrides it.
 type Settings struct {
 	Model            string
 	Reasoning        string
@@ -52,7 +52,7 @@ type profileFile struct {
 // LoadSettings resolves exec settings from an optional profile and the config defaults.
 //
 // WHAT: Returns settings for an exec run; a set profile name must exist and be valid, otherwise an error naming the file or key. With a profile, an optional profiles/<name>.md is read once into Rules (trimmed); without a profile it is never read.
-// HOW: Model defaults to default_model; a profile `model` overrides it; reasoning level checked against the model's declared levels. A missing .md leaves Rules empty; a whitespace-only .md is an error.
+// HOW: Model defaults to worker_model when set, else default_model; a profile `model` overrides it. Reasoning defaults to worker_reasoning when set, else empty; a profile `reasoning` overrides it and is checked against the model's declared levels. A missing .md leaves Rules empty; a whitespace-only .md is an error.
 func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Settings, error) {
 	var p profileFile
 	path := ""
@@ -82,6 +82,9 @@ func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Se
 	}
 
 	model := cfg.DefaultModel
+	if cfg.WorkerModel != "" {
+		model = cfg.WorkerModel
+	}
 	if p.Model != nil {
 		model = *p.Model
 	}
@@ -92,6 +95,7 @@ func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Se
 
 	settings := Settings{
 		Model:            model,
+		Reasoning:        cfg.WorkerReasoning,
 		MaxContextTokens: cfg.Compaction.MaxContextTokens,
 		Timeout:          defaultTimeout,
 		MaxTurns:         cfg.WorkerMaxTurns,

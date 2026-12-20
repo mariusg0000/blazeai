@@ -45,8 +45,8 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: anthropic, messages, replay, thinking, signatures, tooluse, streaming, usage, cache, maxtokens
 - [X] [providers/connect.md](providers/connect.md) — `/connect` flow for catalog, custom, and local model servers, with probing and verification.
   Keywords: connect, local, server, ollama, llamacpp, onboarding, firstrun, capabilities, context, verification
-- [X] [providers/model-roles.md](providers/model-roles.md) — Single default model for main, compaction, workers; exec profile override.
-  Keywords: default_model, models, default, worker, compaction, client, inheritance, reasoning, config, simplification
+- [X] [providers/model-roles.md](providers/model-roles.md) — Single default_model for main+compaction; optional worker_model/worker_reasoning for all workers (unset inherits parent); exec profile override.
+  Keywords: default_model, worker_model, worker_reasoning, models, default, worker, compaction, client, inheritance, reasoning, config, simplification
 - [X] [providers/reasoning-levels.md](providers/reasoning-levels.md) — Declared per-model reasoning levels, in-memory selection, wire mapping, console cycling.
   Keywords: reasoning, levels, effort, cycling, models, declaration, console, wire, dialects, reset
 - [X] [providers/timeouts.md](providers/timeouts.md) — Per-adapter idle timeout for slow self-hosted models.
