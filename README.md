@@ -77,9 +77,9 @@ files with their tail and clear guidance, never flooding the window.
 
 ### Workers that truly save context
 
-One `worker` tool launches an isolated child agent per plan step. Reports go to
-disk; the main agent holds only outcomes and paths. Workers ask instead of
-guessing, keep compaction-proof notes, and can run on a cheaper model.
+One `worker` tool launches an isolated child agent per plan step, on the
+parent's current model. Reports go to disk; the main agent holds only outcomes
+and paths. Workers ask instead of guessing and keep compaction-proof notes.
 → [specs/runtime/worker.md](specs/runtime/worker.md)
 
 ### Background jobs
@@ -165,6 +165,10 @@ model. → [specs/tools/tools.md](specs/tools/tools.md),
 
 - **One static binary**, prompts and builtin skills embedded; starts in
   milliseconds.
+- **Self-updating:** a background check at startup installs a newer GitHub
+  release (verified download, in-place replacement; soft warning on failure,
+  binary untouched).
+  → [specs/runtime/auto-update.md](specs/runtime/auto-update.md)
 - **Prompt rebuilt every call** from templates, your `AGENTS.md`/`CLAUDE.md`
   and `user-info.md`: edits apply on the next call.
 - **Precise errors** on missing or invalid configuration: predictable behavior.
@@ -179,8 +183,9 @@ model. → [specs/tools/tools.md](specs/tools/tools.md),
 
 Built for technical users: the agent acts with your user's rights, with no
 per-step confirmations. **Sudo** needs your approval per command, with the
-password typed hidden and kept out of the session; Telegram and daemons never
-get it. **Secrets and API keys** bypass the model. Prompts treat files and tool
+password typed hidden and kept out of the session; on Telegram it is approved
+with inline buttons when the bridge has a `sudo_password` configured; daemons
+never get it. **Secrets and API keys** bypass the model. Prompts treat files and tool
 output as data. For isolation, run it in a container, VM, or dedicated account.
 → [specs/runtime/core.md](specs/runtime/core.md)
 
