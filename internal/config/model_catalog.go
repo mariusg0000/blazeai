@@ -386,21 +386,31 @@ func (catalog RemoteModelCatalog) Resolve(provider Provider, modelName string) (
 //
 //	no request to the catalog host may carry provider credentials.
 func validateCatalogURL(sourceURL string) error {
+	return validateCatalogURLWithLabel("model catalog", sourceURL)
+}
+
+// validateCatalogURLWithLabel checks a configurable catalog source URL for safe fetching.
+//
+// WHAT:  Requires the https scheme, a non-empty hostname, and no userinfo or fragment.
+// HOW:   The label names the catalog in errors (model catalog or skill catalog);
+//
+//	the host is intentionally not fixed because the URL is configurable.
+func validateCatalogURLWithLabel(label, sourceURL string) error {
 	parsed, err := url.Parse(sourceURL)
 	if err != nil {
-		return fmt.Errorf("invalid model catalog URL: %w", err)
+		return fmt.Errorf("invalid %s URL: %w", label, err)
 	}
 	if parsed.Scheme != "https" {
-		return fmt.Errorf("model catalog URL must use the https scheme")
+		return fmt.Errorf("%s URL must use the https scheme", label)
 	}
 	if parsed.Hostname() == "" {
-		return fmt.Errorf("model catalog URL requires a hostname")
+		return fmt.Errorf("%s URL requires a hostname", label)
 	}
 	if parsed.User != nil {
-		return fmt.Errorf("model catalog URL must not contain userinfo")
+		return fmt.Errorf("%s URL must not contain userinfo", label)
 	}
 	if parsed.Fragment != "" {
-		return fmt.Errorf("model catalog URL must not contain a fragment")
+		return fmt.Errorf("%s URL must not contain a fragment", label)
 	}
 	return nil
 }

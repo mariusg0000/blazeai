@@ -184,6 +184,85 @@ func TestLoadRawFromCatalogURL(t *testing.T) {
 	})
 }
 
+// TestLoadRawFromSkillCatalogURL verifies skill_catalog_url defaulting, acceptance,
+// and rejection in loadRawFrom, mirroring TestLoadRawFromCatalogURL.
+func TestLoadRawFromSkillCatalogURL(t *testing.T) {
+	if !strings.Contains(DefaultSkillCatalogURL, "/blazeai-skill-depot/main/catalog.md") {
+		t.Errorf("DefaultSkillCatalogURL %q does not point at the blazeai-skill-depot catalog path", DefaultSkillCatalogURL)
+	}
+	tests := []struct {
+		name       string
+		configJSON string
+		wantURL    string
+		wantErr    string
+	}{
+		{name: "absent uses default", configJSON: `{}`, wantURL: DefaultSkillCatalogURL},
+		{
+			name:       "explicit https preserved",
+			configJSON: `{"skill_catalog_url":"https://example.com/catalog.md"}`,
+			wantURL:    "https://example.com/catalog.md",
+		},
+		{name: "empty rejects", configJSON: `{"skill_catalog_url":""}`, wantErr: "skill_catalog_url must not be empty"},
+		{name: "whitespace rejects", configJSON: `{"skill_catalog_url":"   "}`, wantErr: "skill_catalog_url must not be empty"},
+		{name: "null rejects", configJSON: `{"skill_catalog_url":null}`, wantErr: "skill_catalog_url must not be empty"},
+		{name: "http rejects", configJSON: `{"skill_catalog_url":"http://example.com/catalog.md"}`, wantErr: "skill catalog URL must use the https scheme"},
+		{name: "numeric rejects", configJSON: `{"skill_catalog_url":42}`, wantErr: "cannot parse config"},
+		{name: "object rejects", configJSON: `{"skill_catalog_url":{"url":"x"}}`, wantErr: "cannot parse config"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(test.configJSON), 0600); err != nil {
+				t.Fatalf("cannot write config: %v", err)
+			}
+			cfg, err := loadRawFrom(path)
+			if test.wantErr != "" {
+				if err == nil {
+					t.Fatalf("loadRawFrom() expected error containing %q, got nil", test.wantErr)
+				}
+				if !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("loadRawFrom() error = %v, want containing %q", err, test.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadRawFrom() unexpected error: %v", err)
+			}
+			if cfg.SkillCatalogURL != test.wantURL {
+				t.Fatalf("SkillCatalogURL = %q, want %q", cfg.SkillCatalogURL, test.wantURL)
+			}
+		})
+	}
+}
+
+// TestValidateSkillCatalogURL verifies Validate rejects invalid skill catalog URLs.
+func TestValidateSkillCatalogURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		url     string
+		wantErr string
+	}{
+		{name: "http scheme", url: "http://example.com/catalog.md", wantErr: "skill catalog URL must use the https scheme"},
+		{name: "no host", url: "https:///path/catalog.md", wantErr: "skill catalog URL requires a hostname"},
+		{name: "userinfo", url: "https://user:pass@example.com/catalog.md", wantErr: "skill catalog URL must not contain userinfo"},
+		{name: "fragment", url: "https://example.com/catalog.md#latest", wantErr: "skill catalog URL must not contain a fragment"},
+		{name: "parse error", url: "https://example.com/%zz", wantErr: "invalid skill catalog URL"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.SkillCatalogURL = test.url
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatalf("Validate() expected error containing %q, got nil", test.wantErr)
+			}
+			if !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("Validate() error = %v, want containing %q", err, test.wantErr)
+			}
+		})
+	}
+}
+
 // TestValidateValid verifies that a complete valid config passes validation.
 func TestValidateValid(t *testing.T) {
 	cfg := validConfig()

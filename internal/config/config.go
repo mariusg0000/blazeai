@@ -238,6 +238,10 @@ type HelperSetup struct {
 	Declined  []string `json:"declined,omitempty"`
 }
 
+// DefaultSkillCatalogURL is the canonical location of the published skill depot catalog
+// on the repository's main branch.
+const DefaultSkillCatalogURL = "https://raw.githubusercontent.com/mariusg0000/blazeai-skill-depot/main/catalog.md"
+
 // Config is the root configuration structure loaded from config.json.
 //
 // WHAT:  The single source of truth for BlazeAI runtime configuration.
@@ -250,6 +254,7 @@ type Config struct {
 	Providers        []Provider          `json:"providers"`
 	AdapterCatalog   ModelAdapterCatalog `json:"-"`
 	CatalogURL       string              `json:"catalog_url,omitempty"`
+	SkillCatalogURL  string              `json:"skill_catalog_url,omitempty"`
 	RemoteCatalog    *RemoteModelCatalog `json:"-"`
 	FavoriteModels   []string            `json:"favorite_models"`
 	Roles            Roles               `json:"roles"`
@@ -293,12 +298,13 @@ func DefaultCompaction() Compaction {
 // RETURNS: Config — defaults populated, providers/models/roles empty.
 func Default() *Config {
 	return &Config{
-		Providers:      []Provider{},
-		AdapterCatalog: ModelAdapterCatalog{Adapters: map[string]ModelDefinition{}},
-		CatalogURL:     DefaultCatalogURL,
-		FavoriteModels: []string{},
-		Roles:          Roles{},
-		Compaction:     DefaultCompaction(),
+		Providers:       []Provider{},
+		AdapterCatalog:  ModelAdapterCatalog{Adapters: map[string]ModelDefinition{}},
+		CatalogURL:      DefaultCatalogURL,
+		SkillCatalogURL: DefaultSkillCatalogURL,
+		FavoriteModels:  []string{},
+		Roles:           Roles{},
+		Compaction:      DefaultCompaction(),
 		HelperSetup: HelperSetup{
 			Dismissed: false,
 			Declined:  []string{},
@@ -460,6 +466,18 @@ func loadRawFrom(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	if value, ok := raw["skill_catalog_url"]; ok {
+		var explicit *string
+		if err := json.Unmarshal(value, &explicit); err != nil {
+			return nil, fmt.Errorf("cannot parse config file: %w", err)
+		}
+		if explicit == nil || strings.TrimSpace(*explicit) == "" {
+			return nil, errors.New("skill_catalog_url must not be empty")
+		}
+		if err := validateCatalogURLWithLabel("skill catalog", *explicit); err != nil {
+			return nil, err
+		}
+	}
 	return cfg, nil
 }
 
@@ -541,6 +559,11 @@ func (c *Config) Validate() error {
 	}
 	if c.CatalogURL != "" {
 		if err := validateCatalogURL(c.CatalogURL); err != nil {
+			return err
+		}
+	}
+	if c.SkillCatalogURL != "" {
+		if err := validateCatalogURLWithLabel("skill catalog", c.SkillCatalogURL); err != nil {
 			return err
 		}
 	}
