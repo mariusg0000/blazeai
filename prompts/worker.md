@@ -41,4 +41,3 @@ app_home: `{APP_HOME}`
 [AVAILABLE CAPABILITIES]
 
 installed: {HOST_HELPERS_AVAILABLE}
-not installed: {HOST_HELPERS_OPTIONAL}

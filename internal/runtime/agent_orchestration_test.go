@@ -562,7 +562,7 @@ func workerTestServer(capturedModel *string, capturedMessages *[]map[string]inte
 
 func workerPromptsFS() fstest.MapFS {
 	fsys := fstest.MapFS{
-		"worker.md": &fstest.MapFile{Data: []byte("[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n{OS}\n{OS_INFO}\n{WORK_DIR}\n{APP_HOME}\n{HOST_HELPERS_AVAILABLE}\n{HOST_HELPERS_OPTIONAL}\n{SKILLS_AVAILABLE}")},
+		"worker.md": &fstest.MapFile{Data: []byte("[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n{OS}\n{OS_INFO}\n{WORK_DIR}\n{APP_HOME}\n{HOST_HELPERS_AVAILABLE}\n{SKILLS_AVAILABLE}")},
 	}
 	for _, name := range compactionPromptNames {
 		data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))

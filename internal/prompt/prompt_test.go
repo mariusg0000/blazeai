@@ -11,7 +11,6 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/helpers"
 	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/session"
@@ -73,7 +72,7 @@ func writeFile(t *testing.T, path, content string) {
 // writePromptFixtures creates the prompt templates required by runtime prompt assembly.
 func writePromptFixtures(t *testing.T, promptsDir string) {
 	t.Helper()
-	writeFile(t, filepath.Join(promptsDir, "sysprompt.md"), "[CORE POLICY]\nUniversal System Prompt\n[RUNTIME CONTEXT]\n[TRANSPORT POLICY]\n{TRANSPORT_PROMPT}\ninstalled: {HOST_HELPERS_AVAILABLE}\nnot installed: {HOST_HELPERS_OPTIONAL}\n[SKILLS — use load_skill to load]\n{SKILLS_AVAILABLE}\n[USER INFORMATION]\n{USER_INFO}\n[USER RULES]\n{USER_RULES}\n[PROJECT DIRECTIVES]\n{AGENTS_CONTENT}\nUnknown var: {UNKNOWN_VAR}.\n")
+	writeFile(t, filepath.Join(promptsDir, "sysprompt.md"), "[CORE POLICY]\nUniversal System Prompt\n[RUNTIME CONTEXT]\n[TRANSPORT POLICY]\n{TRANSPORT_PROMPT}\ninstalled: {HOST_HELPERS_AVAILABLE}\n[SKILLS — use load_skill to load]\n{SKILLS_AVAILABLE}\n[USER INFORMATION]\n{USER_INFO}\n[USER RULES]\n{USER_RULES}\n[PROJECT DIRECTIVES]\n{AGENTS_CONTENT}\nUnknown var: {UNKNOWN_VAR}.\n")
 	writeFile(t, filepath.Join(promptsDir, "transport.console.md"), "Console transport profile.")
 	writeFile(t, filepath.Join(promptsDir, "transport.telegram.md"), "Telegram transport profile.")
 }
@@ -206,7 +205,7 @@ func TestBuildRuntimePartExcludesChildTask(t *testing.T) {
 
 	// Use a separate prompt directory because setupTestDirs intentionally creates only main-runtime fixtures.
 	agentRoot := t.TempDir()
-	writeFile(t, filepath.Join(agentRoot, "worker.md"), "[CORE POLICY]\n[INSTRUCTION PRECEDENCE]\n[CHILD AGENT POLICY]\n[REQUEST]\n{REQUEST}\n[RUNTIME CONTEXT]\n[AVAILABLE CAPABILITIES]\n{SKILLS_AVAILABLE}\n{HOST_HELPERS_AVAILABLE}\n{HOST_HELPERS_OPTIONAL}")
+	writeFile(t, filepath.Join(agentRoot, "worker.md"), "[CORE POLICY]\n[INSTRUCTION PRECEDENCE]\n[CHILD AGENT POLICY]\n[REQUEST]\n{REQUEST}\n[RUNTIME CONTEXT]\n[AVAILABLE CAPABILITIES]\n{SKILLS_AVAILABLE}\n{HOST_HELPERS_AVAILABLE}")
 	b := &Builder{PromptsFS: os.DirFS(agentRoot), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "Execute the task."}
 
 	first, err := b.BuildRuntimePart()
@@ -411,7 +410,7 @@ func TestBuildRuntimePartWorkerMode(t *testing.T) {
 	writeUserInfoSource(t, "[USER INFO]\nworker user info secret\n[USER RULES]\nworker user rules secret")
 
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "worker.md"), "[CORE POLICY]\nWorker fixture.\n[REQUEST]\n{REQUEST}\n[RUNTIME CONTEXT]\nos: `{OS}`\n[AVAILABLE CAPABILITIES]\ninstalled: {HOST_HELPERS_AVAILABLE}\nnot installed: {HOST_HELPERS_OPTIONAL}\n[SKILLS]\n{SKILLS_AVAILABLE}")
+	writeFile(t, filepath.Join(root, "worker.md"), "[CORE POLICY]\nWorker fixture.\n[REQUEST]\n{REQUEST}\n[RUNTIME CONTEXT]\nos: `{OS}`\n[AVAILABLE CAPABILITIES]\ninstalled: {HOST_HELPERS_AVAILABLE}\n[SKILLS]\n{SKILLS_AVAILABLE}")
 	writeFile(t, filepath.Join(root, "transport.console.md"), "Console transport profile secret.")
 	b := &Builder{
 		PromptsFS:       os.DirFS(root),
@@ -439,7 +438,7 @@ func TestBuildRuntimePartWorkerMode(t *testing.T) {
 		t.Fatalf("template {OS} not replaced:\n%s", result)
 	}
 	// Helpers and skills placeholders are replaced.
-	for _, text := range []string{"{HOST_HELPERS_AVAILABLE}", "{HOST_HELPERS_OPTIONAL}", "{SKILLS_AVAILABLE}", "{REQUEST}"} {
+	for _, text := range []string{"{HOST_HELPERS_AVAILABLE}", "{SKILLS_AVAILABLE}", "{REQUEST}"} {
 		if strings.Contains(result, text) && text != "{OS}" {
 			// {OS}/{APP_HOME} may legitimately appear inside the request text itself;
 			// the template placeholders for helpers/skills/request must not remain.
@@ -847,7 +846,6 @@ func TestBuildRuntimePartHelperAvailable(t *testing.T) {
 		OS:              platform.Linux,
 		OSInfo:          "Linux",
 		TransportName:   "console",
-		HelperSetup:     config.HelperSetup{},
 		HelperLookup:    fakeHelperLookup([]string{"rg", "jq", "curl"}),
 	}
 	result, err := b.BuildRuntimePart()
@@ -873,8 +871,8 @@ func TestBuildRuntimePartHelperAvailable(t *testing.T) {
 	}
 }
 
-// TestBuildRuntimePartHelperMissingNotDismissed verifies missing core helpers appear when not dismissed.
-func TestBuildRuntimePartHelperMissingNotDismissed(t *testing.T) {
+// TestBuildRuntimePartHelperMissingNotShown verifies missing helpers are not shown.
+func TestBuildRuntimePartHelperMissingNotShown(t *testing.T) {
 	promptsFS, workDir := setupTestDirs(t)
 
 	b := &Builder{
@@ -884,76 +882,33 @@ func TestBuildRuntimePartHelperMissingNotDismissed(t *testing.T) {
 		OS:              platform.Linux,
 		OSInfo:          "Linux",
 		TransportName:   "console",
-		HelperSetup:     config.HelperSetup{},
 		HelperLookup:    fakeHelperLookup([]string{"git"}),
 	}
 	result, err := b.BuildRuntimePart()
 	if err != nil {
 		t.Fatalf("BuildRuntimePart() error: %v", err)
 	}
-	if !strings.Contains(result, "not installed:") || strings.Contains(result, "source: host-helpers-optional") || strings.Contains(result, "--- BEGIN") || strings.Contains(result, "authority:") {
-		t.Error("runtime part missing raw not-installed helpers line or contains generated labels")
+	if !strings.Contains(result, "installed: git") {
+		t.Errorf("runtime part missing installed git: %s", result)
 	}
-	if !strings.Contains(result, "rg") {
-		t.Error("runtime part missing missing rg in optional section")
+	if strings.Contains(result, "not installed:") {
+		t.Error("runtime part contains not-installed helpers")
 	}
-}
-
-// TestBuildRuntimePartHelperMissingDismissed verifies optional value is empty when dismissed.
-func TestBuildRuntimePartHelperMissingDismissed(t *testing.T) {
-	promptsFS, workDir := setupTestDirs(t)
-
-	b := &Builder{
-		PromptsFS:       promptsFS,
-		BuiltinSkillsFS: fstest.MapFS{},
-		WorkDir:         workDir,
-		OS:              platform.Linux,
-		OSInfo:          "Linux",
-		TransportName:   "console",
-		HelperSetup:     config.HelperSetup{Dismissed: true},
-		HelperLookup:    fakeHelperLookup([]string{"git"}),
+	helpersIdx := strings.Index(result, "installed:")
+	skillsIdx := strings.Index(result, "[SKILLS")
+	if helpersIdx < 0 || skillsIdx < 0 || skillsIdx < helpersIdx {
+		t.Fatalf("missing helpers/skills sections: %s", result)
 	}
-	result, err := b.BuildRuntimePart()
-	if err != nil {
-		t.Fatalf("BuildRuntimePart() error: %v", err)
+	helpersOutput := result[helpersIdx:skillsIdx]
+	for _, name := range []string{"rg", "fd", "jq", "pandoc", "sqlite3", "xh"} {
+		if strings.Contains(helpersOutput, name) {
+			t.Errorf("helpers output contains missing helper %q: %s", name, helpersOutput)
+		}
 	}
-	if !strings.Contains(result, "not installed: \n") || strings.Contains(result, "source: host-helpers-optional") {
-		t.Error("runtime part should render empty not-installed value when dismissed")
-	}
-}
-
-// TestBuildRuntimePartHelperDeclined verifies declined helpers don't appear in optional.
-func TestBuildRuntimePartHelperDeclined(t *testing.T) {
-	promptsFS, workDir := setupTestDirs(t)
-
-	b := &Builder{
-		PromptsFS:       promptsFS,
-		BuiltinSkillsFS: fstest.MapFS{},
-		WorkDir:         workDir,
-		OS:              platform.Linux,
-		OSInfo:          "Linux",
-		TransportName:   "console",
-		HelperSetup:     config.HelperSetup{Declined: []string{"rg", "fd"}},
-		HelperLookup:    fakeHelperLookup([]string{"git"}),
-	}
-	result, err := b.BuildRuntimePart()
-	if err != nil {
-		t.Fatalf("BuildRuntimePart() error: %v", err)
-	}
-	optIdx := strings.Index(result, "not installed:")
-	if optIdx < 0 {
-		t.Fatal("expected not-installed helpers line")
-	}
-	nextSectionIdx := strings.Index(result[optIdx+1:], "\n[SKILLS — use load_skill to load]")
-	if nextSectionIdx < 0 {
-		nextSectionIdx = len(result) - optIdx - 1
-	}
-	optSection := result[optIdx+1 : optIdx+1+nextSectionIdx]
-	if strings.Contains(optSection, "rg") {
-		t.Error("optional section should not contain declined helper rg")
-	}
-	if !strings.Contains(optSection, "jq") {
-		t.Error("optional section should contain non-declined missing jq")
+	for _, text := range []string{"helper would materially help", "install guidance"} {
+		if strings.Contains(result, text) {
+			t.Errorf("runtime part contains %q", text)
+		}
 	}
 }
 
@@ -968,7 +923,6 @@ func TestBuildRuntimePartHelperOrder(t *testing.T) {
 		OS:              platform.Linux,
 		OSInfo:          "Linux",
 		TransportName:   "console",
-		HelperSetup:     config.HelperSetup{},
 		HelperLookup:    fakeHelperLookup([]string{"rg", "fd", "jq", "git", "curl"}),
 	}
 	result, err := b.BuildRuntimePart()
@@ -991,7 +945,7 @@ func TestBuildRuntimePartHelperOrder(t *testing.T) {
 	}
 }
 
-// TestBuildRuntimePartHelperNoHelpers verifies missing helpers render empty raw values.
+// TestBuildRuntimePartHelperNoHelpers verifies no helpers render empty installed value.
 func TestBuildRuntimePartHelperNoHelpers(t *testing.T) {
 	promptsFS, workDir := setupTestDirs(t)
 
@@ -1002,15 +956,28 @@ func TestBuildRuntimePartHelperNoHelpers(t *testing.T) {
 		OS:              platform.Linux,
 		OSInfo:          "Linux",
 		TransportName:   "console",
-		HelperSetup:     config.HelperSetup{Dismissed: true},
 		HelperLookup:    fakeHelperLookup(nil),
 	}
 	result, err := b.BuildRuntimePart()
 	if err != nil {
 		t.Fatalf("BuildRuntimePart() error: %v", err)
 	}
-	if !strings.Contains(result, "installed: \n") || !strings.Contains(result, "not installed: \n") || strings.Contains(result, "source: host-helpers") {
-		t.Error("runtime part should render empty installed/not-installed values for missing helpers")
+	if !strings.Contains(result, "installed: \n") {
+		t.Errorf("runtime part should render empty installed value: %s", result)
+	}
+	if strings.Contains(result, "not installed:") {
+		t.Error("runtime part contains not-installed helpers")
+	}
+	helpersIdx := strings.Index(result, "installed:")
+	skillsIdx := strings.Index(result, "[SKILLS")
+	if helpersIdx < 0 || skillsIdx < 0 || skillsIdx < helpersIdx {
+		t.Fatalf("missing helpers/skills sections: %s", result)
+	}
+	helpersOutput := result[helpersIdx:skillsIdx]
+	for _, name := range []string{"rg", "fd", "jq", "git", "pandoc", "sqlite3", "xh"} {
+		if strings.Contains(helpersOutput, name) {
+			t.Errorf("helpers output contains missing helper %q: %s", name, helpersOutput)
+		}
 	}
 }
 

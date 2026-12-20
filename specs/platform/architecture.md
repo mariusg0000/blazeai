@@ -22,7 +22,7 @@ Sources: `main.go`, `embed.go`
 - `internal/tools/` native tools and registry. `internal/prompt/` per-call prompt assembly. `internal/skills/` skill parsing and discovery.
 - `internal/config/` configuration, providers, catalog parse/sync/cache. `internal/session/` persistence, usage, raw capture. `internal/compaction/` rolling `summary.md`.
 - `internal/provider/` native OpenAI/Anthropic/Google clients, SSE, retry, OAuth, immutable Anthropic replay. `internal/usage/` provider-neutral usage normalization.
-- `internal/daemons/` definitions, cron matching, scheduler, headless runs. `internal/atomicfile/` atomic write helper. `internal/buildinfo/` build version. `internal/platform/` OS detection, shell chain, app home. `internal/helpers/` advisory host helper detection.
+- `internal/daemons/` definitions, cron matching, scheduler, headless runs. `internal/atomicfile/` atomic write helper. `internal/buildinfo/` build version. `internal/platform/` OS detection, shell chain, app home. `internal/helpers/` host helper detection.
 - Rules: acyclic; `main` → all; runtime → config, session, platform, prompt, tools, compaction, provider, skills, atomicfile; prompt → skills, helpers, platform, session; provider → config, session, tools, usage; compaction → session, provider, config; tools → skills, platform; `platform` has no internal dependencies.
 Sources: `internal/runtime/`, `internal/console/`, `internal/telegram/`, `internal/images/`, `internal/tools/`, `internal/prompt/`, `internal/skills/`, `internal/config/`, `internal/session/`, `internal/compaction/`, `internal/provider/`, `internal/usage/`, `internal/daemons/`, `internal/atomicfile/`, `internal/buildinfo/`, `internal/platform/`, `internal/helpers/`
 

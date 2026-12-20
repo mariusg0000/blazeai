@@ -167,7 +167,7 @@ func TestProgressLine(t *testing.T) {
 func execPromptsFS(t *testing.T) fstest.MapFS {
 	t.Helper()
 	fsys := fstest.MapFS{
-		"worker.md": &fstest.MapFile{Data: []byte("[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n{OS}\n{OS_INFO}\n{WORK_DIR}\n{APP_HOME}\n{HOST_HELPERS_AVAILABLE}\n{HOST_HELPERS_OPTIONAL}\n{SKILLS_AVAILABLE}")},
+		"worker.md": &fstest.MapFile{Data: []byte("[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n{OS}\n{OS_INFO}\n{WORK_DIR}\n{APP_HOME}\n{HOST_HELPERS_AVAILABLE}\n{SKILLS_AVAILABLE}")},
 	}
 	for _, name := range []string{"compaction.main.md", "compaction.worker.md", "compaction.oversized.md"} {
 		data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))

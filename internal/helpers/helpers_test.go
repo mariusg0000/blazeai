@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-
-	"github.com/mariusg0000/blazeai/internal/config"
 )
 
 // fakeLookup returns a function that reports helpers by name as available or not.
@@ -58,50 +56,5 @@ func TestAvailableCoreHelpers(t *testing.T) {
 	}
 	if available[0].Name != "fd" || available[6].Name != "xh" {
 		t.Fatalf("Available() not sorted by name: first=%q last=%q", available[0].Name, available[6].Name)
-	}
-}
-
-// TestMissingCoreHelpers verifies missing core helpers are returned when unavailable.
-func TestMissingCoreHelpers(t *testing.T) {
-	statuses := Detect(fakeLookup([]string{"git", "xh"}))
-	missing := MissingCore(statuses, config.HelperSetup{})
-	if len(missing) == 0 {
-		t.Fatal("MissingCore() returned no helpers, want missing core helpers")
-	}
-	if missing[0].Name != "fd" || missing[len(missing)-1].Name != "sqlite3" {
-		t.Fatalf("MissingCore() not sorted or incomplete: first=%q last=%q", missing[0].Name, missing[len(missing)-1].Name)
-	}
-}
-
-// TestMissingCoreHelpersDeclined verifies declined helpers are excluded.
-func TestMissingCoreHelpersDeclined(t *testing.T) {
-	statuses := Detect(fakeLookup([]string{"xh"}))
-	missing := MissingCore(statuses, config.HelperSetup{Declined: []string{"rg", "fd"}})
-	for _, s := range missing {
-		if s.Name == "rg" || s.Name == "fd" {
-			t.Fatalf("MissingCore() included declined helper %q", s.Name)
-		}
-	}
-}
-
-// TestMissingCoreHelpersNoMissing verifies empty result when nothing is missing.
-func TestMissingCoreHelpersNoMissing(t *testing.T) {
-	statuses := Detect(fakeLookup([]string{"rg", "fd", "jq", "git", "pandoc", "sqlite3", "xh"}))
-	missing := MissingCore(statuses, config.HelperSetup{})
-	if len(missing) != 0 {
-		t.Fatalf("MissingCore() returned %d helpers, want 0", len(missing))
-	}
-}
-
-// TestIsDeclined verifies declined name lookup.
-func TestIsDeclined(t *testing.T) {
-	if !IsDeclined("rg", []string{"rg", "fd"}) {
-		t.Error("expected rg to be declined")
-	}
-	if IsDeclined("jq", []string{"rg", "fd"}) {
-		t.Error("expected jq not to be declined")
-	}
-	if IsDeclined("rg", nil) {
-		t.Error("expected no-op on nil declined list")
 	}
 }

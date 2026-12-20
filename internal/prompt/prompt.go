@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/helpers"
 	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/session"
@@ -56,7 +55,6 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 //	Request — worker task text substituted for {REQUEST} in worker mode;
 //	Rules — profile rules substituted for {PROFILE_RULES} in worker mode (trimmed, verbatim, never rescanned);
 //	WorkerSkills — stored resolved skill ids for worker children, rendered in [SKILLS] in stored order (empty = no section);
-//	HelperSetup — user UX preferences for host helper installation prompts;
 //	HelperLookup — binary lookup function for helper detection (injectable for tests);
 //	Session — current session for {SESSION_DIR}, read live at render time (its Folder changes on AutoName); nil or empty Folder renders NULL;
 //	SkillCatalogURL — configured skill catalog URL injected as {SKILL_CATALOG_URL}; empty renders NULL.
@@ -73,7 +71,6 @@ type Builder struct {
 	Request         string
 	Rules           string
 	WorkerSkills    []string
-	HelperSetup     config.HelperSetup
 	HelperLookup    helpers.LookupFunc
 	Session         *session.Session
 	SkillCatalogURL string
@@ -300,39 +297,15 @@ func (b *Builder) RenderSkillBody(skill *skills.Skill) (string, error) {
 }
 
 // buildHostHelpersSection assembles the host helpers data from live detection.
-// Returns raw comma-joined helper names for injection into the prompt template;
-// templates own the installed/not-installed labels.
-func (b *Builder) buildHostHelpersSection(statuses []helpers.Status) (string, string, error) {
+// Returns raw comma-joined installed helper names for injection into the prompt template;
+// templates own the installed label.
+func (b *Builder) buildHostHelpersSection(statuses []helpers.Status) string {
 	available := helpers.Available(statuses, b.WorkDir)
-	missingCore := helpers.MissingCore(statuses, b.HelperSetup)
-
-	if len(available) == 0 && len(missingCore) == 0 {
-		return "", "", nil
-	}
-	if len(available) == 0 && b.HelperSetup.Dismissed {
-		return "", "", nil
-	}
-
-	optionalSection := ""
-	if len(missingCore) > 0 && !b.HelperSetup.Dismissed {
-		names := make([]string, len(missingCore))
-		for i, s := range missingCore {
-			names[i] = s.Name
-		}
-		optionalSection = strings.Join(names, ", ") + "\nhelper would materially help → explain benefit + ask user before install\ninstall guidance → load_skill blazeai-help-config"
-	}
-	if len(available) == 0 {
-		if optionalSection == "" {
-			return "", "", nil
-		}
-		return "", optionalSection, nil
-	}
-
 	names := make([]string, len(available))
 	for i, s := range available {
 		names[i] = s.Name
 	}
-	return strings.Join(names, ", "), optionalSection, nil
+	return strings.Join(names, ", ")
 }
 
 // splitUserInfoSections splits user-info.md content at exact [USER INFO] /
@@ -402,10 +375,7 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		lookup = helpers.DefaultLookup
 	}
 	helperStatuses := helpers.Detect(lookup)
-	helperAvailable, helperOptional, err := b.buildHostHelpersSection(helperStatuses)
-	if err != nil {
-		return "", err
-	}
+	helperAvailable := b.buildHostHelpersSection(helperStatuses)
 
 	// 4. Skills section (optional, includes project-scoped).
 	skillsAvailable := ""
@@ -463,7 +433,6 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 
 	templateValues := map[string]string{
 		"HOST_HELPERS_AVAILABLE": helperAvailable,
-		"HOST_HELPERS_OPTIONAL":  helperOptional,
 		"SKILLS_AVAILABLE":       skillsAvailable,
 		"OS":                     string(b.OS),
 		"TRANSPORT_NAME":         strings.TrimSpace(b.TransportName),

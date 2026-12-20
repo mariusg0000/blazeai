@@ -76,7 +76,6 @@ limits, and splits the file at the markers into raw `{USER_INFO}` and
 | `{TRANSPORT_PROMPT}` | Required main-runtime transport prompt | Missing transport name or source fails the build; omitted for child prompts |
 | `{TRANSPORT_NAME}` | Configured transport name | Direct value |
 | `{HOST_HELPERS_AVAILABLE}` | Optional comma-separated helper names (raw); template line is `installed: {HOST_HELPERS_AVAILABLE}` | Empty value renders the `installed:` label with empty content |
-| `{HOST_HELPERS_OPTIONAL}` | Optional comma-separated missing helper names plus install guidance (raw); template line is `not installed: {HOST_HELPERS_OPTIONAL}` | Empty value renders the `not installed:` label with empty content |
 | `{SKILLS_AVAILABLE}` | Optional discovered skill names: diagnostics block when present, then bare `- name` lines (raw) | Empty value renders the template `[SKILLS — …]` heading with empty content |
 | `{REQUEST}` | Worker task text (raw trimmed value) in worker mode | Direct value |
 | `{USER_INFO}` | Optional main-only `{APP_HOME}/user/user-info.md` `[USER INFO]` section content (raw trimmed value) under the template `[USER INFORMATION]` heading | Missing or trimmed-empty resolves empty; template heading still renders; existing-file read errors fail the build |

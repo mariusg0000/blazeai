@@ -184,7 +184,7 @@ func TestRunWorkerRulesInSystemPromptOnly(t *testing.T) {
 	defer server.Close()
 	root := t.TempDir()
 	fsys := workerPromptsFS()
-	fsys["worker.md"] = &fstest.MapFile{Data: []byte("[PROFILE RULES]\n\n{PROFILE_RULES}\n\n[REQUEST]\n{REQUEST}\n{OS}\n{OS_INFO}\n{WORK_DIR}\n{APP_HOME}\n{HOST_HELPERS_AVAILABLE}\n{HOST_HELPERS_OPTIONAL}\n{SKILLS_AVAILABLE}")}
+	fsys["worker.md"] = &fstest.MapFile{Data: []byte("[PROFILE RULES]\n\n{PROFILE_RULES}\n\n[REQUEST]\n{REQUEST}\n{OS}\n{OS_INFO}\n{WORK_DIR}\n{APP_HOME}\n{HOST_HELPERS_AVAILABLE}\n{SKILLS_AVAILABLE}")}
 
 	newReq := func(task, rules string) WorkerRequest {
 		req := runWorkerRequest(agent, root, task)

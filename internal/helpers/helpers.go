@@ -3,8 +3,6 @@ package helpers
 import (
 	"os/exec"
 	"sort"
-
-	"github.com/mariusg0000/blazeai/internal/config"
 )
 
 // LookupFunc is the signature for binary lookup, injectable for tests.
@@ -100,19 +98,6 @@ func DetectDefault() []Status {
 // DefaultLookup is the real OS binary resolution, overridable for tests.
 var DefaultLookup LookupFunc = exec.LookPath
 
-// IsDeclined reports whether a helper name appears in the declined list.
-//
-// PARAMS: name — helper name; declined — list of declined helpers.
-// RETURNS: bool — true if the helper was declined.
-func IsDeclined(name string, declined []string) bool {
-	for _, d := range declined {
-		if d == name {
-			return true
-		}
-	}
-	return false
-}
-
 // Available returns the relevant helpers that are currently installed.
 //
 // WHAT:  Filters helper statuses down to available helpers relevant to the current project.
@@ -123,25 +108,6 @@ func Available(statuses []Status, _ string) []Status {
 	result := make([]Status, 0, len(statuses))
 	for _, s := range statuses {
 		if s.Available {
-			result = append(result, s)
-		}
-	}
-	sort.Slice(result, func(i, j int) bool {
-		return result[i].Name < result[j].Name
-	})
-	return result
-}
-
-// MissingCore returns the core helpers that are not installed and were not declined.
-//
-// WHAT:  Filters helper statuses down to missing core helpers that should still be shown.
-// WHY:   Prompt rendering needs to know which helper names to display in the optional block.
-// PARAMS: statuses — live helper detection results; setup — user helper preferences.
-// RETURNS: []Status — sorted missing core helper statuses.
-func MissingCore(statuses []Status, setup config.HelperSetup) []Status {
-	result := make([]Status, 0, len(statuses))
-	for _, s := range statuses {
-		if !s.Available && !IsDeclined(s.Name, setup.Declined) {
 			result = append(result, s)
 		}
 	}

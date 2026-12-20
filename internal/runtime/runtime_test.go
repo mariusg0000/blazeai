@@ -169,7 +169,7 @@ func loadFixtureCatalog(t *testing.T, cfg *config.Config) {
 // writePromptFixtures creates the prompt templates required by runtime prompt assembly.
 func writePromptFixtures(t *testing.T, promptsDir string) {
 	t.Helper()
-	content := "# Universal System Prompt\n\nApp home is at {APP_HOME}.\nUnknown var: {UNKNOWN_VAR}.\n\nEach app-home folder has a `README.md` that documents its structure, use, and rules. When a task involves any of these folders, you MUST read its `README.md` first before inspecting or modifying any other file in that folder.\n\n## Transport\n{TRANSPORT_PROMPT}\n\n## Host Environment Helpers\n\nAvailable helpers:\n{HOST_HELPERS_AVAILABLE}\n\nOptional helpers:\n{HOST_HELPERS_OPTIONAL}\n\n## Skills\nLoad a skill when the user's request clearly matches its name or domain; if it does not clearly match, do not load any skill.\n\nAvailable skills:\n{SKILLS_AVAILABLE}\n\n## Project Rules (AGENTS.md)\n{AGENTS_CONTENT}\n"
+	content := "# Universal System Prompt\n\nApp home is at {APP_HOME}.\nUnknown var: {UNKNOWN_VAR}.\n\nEach app-home folder has a `README.md` that documents its structure, use, and rules. When a task involves any of these folders, you MUST read its `README.md` first before inspecting or modifying any other file in that folder.\n\n## Transport\n{TRANSPORT_PROMPT}\n\n## Host Environment Helpers\n\nAvailable helpers:\n{HOST_HELPERS_AVAILABLE}\n\n\n## Skills\nLoad a skill when the user's request clearly matches its name or domain; if it does not clearly match, do not load any skill.\n\nAvailable skills:\n{SKILLS_AVAILABLE}\n\n## Project Rules (AGENTS.md)\n{AGENTS_CONTENT}\n"
 	os.WriteFile(filepath.Join(promptsDir, "sysprompt.md"), []byte(content), 0644)
 	os.WriteFile(filepath.Join(promptsDir, "transport.console.md"), []byte("console transport"), 0644)
 	os.WriteFile(filepath.Join(promptsDir, "transport.telegram.md"), []byte("telegram transport"), 0644)
@@ -1304,9 +1304,9 @@ func TestContainsSudo(t *testing.T) {
 	}
 }
 
-// TestRunTurnSudoApprovalWithoutPasswordIsDeclined verifies an approval carrying no password
+// TestRunTurnSudoApprovalWithoutPasswordRejected verifies an approval carrying no password
 // never runs the command and is recorded as a decline.
-func TestRunTurnSudoApprovalWithoutPasswordIsDeclined(t *testing.T) {
+func TestRunTurnSudoApprovalWithoutPasswordRejected(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
 	args, _ := json.Marshal(map[string]string{"command": "sudo true; touch " + marker})
 	argsJSON, _ := json.Marshal(string(args))

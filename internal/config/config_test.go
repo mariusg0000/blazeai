@@ -1018,7 +1018,6 @@ func TestReloadModelAdaptersPreservesNonModelConfig(t *testing.T) {
 	}
 	cfg.Roles = Roles{Default: "openrouter/deepseek-v4-flash"}
 	cfg.FavoriteModels = []string{"openrouter/deepseek-v4-flash"}
-	cfg.HelperSetup = HelperSetup{Dismissed: true, Declined: []string{"rg"}}
 	cfg.DebugPrompt = true
 	if err := cfg.Save(); err != nil {
 		t.Fatalf("Save() unexpected error: %v", err)
@@ -1028,7 +1027,6 @@ func TestReloadModelAdaptersPreservesNonModelConfig(t *testing.T) {
 	wantRoles := cfg.Roles
 	wantFavorites := append([]string(nil), cfg.FavoriteModels...)
 	wantCompaction := cfg.Compaction
-	wantHelperSetup := cfg.HelperSetup
 	wantDebugPrompt := cfg.DebugPrompt
 	wantAdapters := cfg.AdapterCatalog.Adapters
 	cfg.AdapterCatalog.Adapters = map[string]ModelDefinition{
@@ -1055,9 +1053,6 @@ func TestReloadModelAdaptersPreservesNonModelConfig(t *testing.T) {
 	}
 	if cfg.Compaction != wantCompaction {
 		t.Errorf("Compaction changed during reload: %#v", cfg.Compaction)
-	}
-	if !reflect.DeepEqual(cfg.HelperSetup, wantHelperSetup) {
-		t.Errorf("HelperSetup changed during reload: %#v", cfg.HelperSetup)
 	}
 	if cfg.DebugPrompt != wantDebugPrompt {
 		t.Errorf("DebugPrompt changed during reload: %t", cfg.DebugPrompt)
@@ -1497,81 +1492,6 @@ func TestSplitModelIDNoSlash(t *testing.T) {
 	}
 	if model != "" {
 		t.Errorf("model = %q, want empty", model)
-	}
-}
-
-// TestDefaultHelperSetup verifies default HelperSetup values.
-func TestDefaultHelperSetup(t *testing.T) {
-	cfg := Default()
-	if cfg.HelperSetup.Dismissed {
-		t.Error("Default() HelperSetup.Dismissed = true, want false")
-	}
-	if cfg.HelperSetup.Declined == nil {
-		t.Error("Default() HelperSetup.Declined = nil, want empty slice")
-	}
-}
-
-// TestLoadFromWithoutHelperSetup verifies backward-compatibility:
-// configs without helperSetup field load successfully with zero-value.
-func TestLoadFromWithoutHelperSetup(t *testing.T) {
-	raw := struct {
-		Providers      []Provider `json:"providers"`
-		FavoriteModels []string   `json:"favorite_models"`
-		Roles          Roles      `json:"roles"`
-		Compaction     Compaction `json:"compaction"`
-	}{
-		Providers: []Provider{
-			{Name: "test", Endpoint: "https://example.com/v1", APIKey: "sk-test"},
-		},
-		FavoriteModels: []string{"test/model"},
-		Roles: Roles{
-			Default: "test/model",
-		},
-		Compaction: DefaultCompaction(),
-	}
-	path := writeConfigToTemp(t, raw)
-	catalog := ModelAdapterCatalog{Adapters: map[string]ModelDefinition{
-		"test/model": {
-			Protocol:     ProtocolOpenAIChat,
-			Capabilities: ModelCapabilities{Tools: true},
-			OpenAIChat:   &OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
-		},
-	}}
-	catalogData, err := json.MarshalIndent(catalog, "", "  ")
-	if err != nil {
-		t.Fatalf("cannot marshal model adapter catalog: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "model_adapters.json"), catalogData, 0600); err != nil {
-		t.Fatalf("cannot write model adapter catalog: %v", err)
-	}
-	loaded, err := LoadFrom(path)
-	if err != nil {
-		t.Fatalf("LoadFrom() without helperSetup failed: %v", err)
-	}
-	if loaded.HelperSetup.Dismissed {
-		t.Error("HelperSetup.Dismissed = true for old config, want false (zero-value)")
-	}
-}
-
-// TestSaveLoadHelperSetup verifies round-trip preservation of helper setup preferences.
-func TestSaveLoadHelperSetup(t *testing.T) {
-	cfg := validConfig()
-	cfg.HelperSetup.Dismissed = true
-	cfg.HelperSetup.Declined = []string{"rg", "fd"}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config", "config.json")
-	if err := cfg.SaveTo(path); err != nil {
-		t.Fatalf("SaveTo() failed: %v", err)
-	}
-	loaded, err := LoadFrom(path)
-	if err != nil {
-		t.Fatalf("LoadFrom() after SaveTo() failed: %v", err)
-	}
-	if !loaded.HelperSetup.Dismissed {
-		t.Error("HelperSetup.Dismissed = false, want true")
-	}
-	if len(loaded.HelperSetup.Declined) != 2 {
-		t.Errorf("HelperSetup.Declined = %v, want [rg fd]", loaded.HelperSetup.Declined)
 	}
 }
 

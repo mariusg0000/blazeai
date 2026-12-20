@@ -29,7 +29,6 @@
 [HELPERS POLICY]
 - Installed on this system: {HOST_HELPERS_AVAILABLE}
 - Use the installed helpers to ease your work whenever possible.
-- Not installed: {HOST_HELPERS_OPTIONAL}
 
 [RUNTIME CONTEXT]
 os: `{OS}`

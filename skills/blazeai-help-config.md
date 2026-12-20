@@ -36,7 +36,7 @@ Usage:
 - Daemons: `{APP_HOME}/daemons/<name>.md` (frontmatter `model`, `schedule` cron subset, `timeout`, `dir`, `max_context_tokens`, optional `persistent`, `retain` + task body); `blazeai -daemons` runs due ones as headless one-turn children; logs `daemons/<name>/run-*.log`. Details: `daemons-crud`.
 
 Files (`{APP_HOME}` = `~/blazeai`):
-- `config/config.json`: providers, catalog URLs (model + skill depot), favorites, roles, compaction, helpers, search, worker turns, image size, prompt debugging; restart after edit.
+- `config/config.json`: providers, catalog URLs (model + skill depot), favorites, roles, compaction, search, worker turns, image size, prompt debugging; restart after edit.
 - `config/model_adapters.json`: user adapters `{"adapters": {...}}`; re-select the model after edit.
 - `telegram/<instance>/bridge.json`: bot token, allowed chat, workdir, threshold; restart bridge. Details: `telegram-bridge-crud`.
 - `profiles/<name>.json`: exec profile, strict JSON, all keys optional: `model` (must resolve; default `roles.worker`, else `roles.default`), `reasoning` (one of the model's levels), `max_context_tokens` (compaction threshold), `timeout` (minutes 5–120, default 20), `max_turns` (default `worker_max_turns`). Unknown key, wrong type, out-of-range: error. Missing profile file: error.
@@ -56,7 +56,6 @@ config.json (atomic, 0600); every accepted key:
  "favorite_models": ["display-prefix/model-name"],
  "roles": {"default": "display-prefix/model-name", "worker": "display-prefix/model-name"},
  "compaction": {"maxContextTokens": 100000},
- "helperSetup": {"dismissed": false, "declined": ["rg"]},
  "worker_max_turns": 60, "max_image_long_size": 1200, "terminal_width": 100, "search": {"backend": "duckduckgo", "keys": {"brave": "", "serper": ""}}, "debugPrompt": false}
 ```
 - `providers`: endpoint and credentials. `name` unique; model-ID prefix unless `alias` set. `alias`: display only; no whitespace, `/`, `|`, `*`; no collision with a name or alias. `upstream`: canonical adapter identity shared by sibling accounts of one service (multi-account); adapters and catalog keyed on effective upstream (`upstream`, else `name`), never on alias. `auth_type: "oauth"` replaces `api_key` with an `oauth` object (written only by `/connect` or `-auth-openai`; ChatGPT accounts upstream `openai-chatgpt-oauth`, default alias `openai-gpt`). `auth_type: "none"`: keyless local server, empty `api_key`, no Authorization header. No fallback between providers or endpoints.
@@ -66,7 +65,6 @@ config.json (atomic, 0600); every accepted key:
 - `favorite_models`: `Ctrl+\` rotation, display-prefix form, must resolve.
 - `roles.default`: required; interactive turns and compaction. `roles.worker`: worker model; omitted = inherit main model at launch.
 - `compaction.maxContextTokens`: console threshold (Telegram `bridge.json` and daemon frontmatter have their own; workers inherit parent's). `/ctx` and `Ctrl+Up/Down` change it live and save it. Must not exceed the model server's real context.
-- `helperSetup`: UX state for optional helpers (`rg`, `fd`, `jq`, `git`, `xh`, `pandoc`, `sqlite3`): `dismissed` suppresses all suggestions, `declined` listed ones. Installation detected live. Helper missing and useful: explain benefit, ask user, install with the system package manager only after approval.
 - `search.backend`: `duckduckgo` (default, no key, may get blocked), `brave`, `serper`; keyed backend requires `keys.<backend>`. Set via `/search`.
 - `worker_max_turns` (default 60, min 1). `max_image_long_size` (default 1200, min 1). `debugPrompt` (default false): `prompt.json` per call in session folder.
 - `terminal_width` (default 100, min 40): max wrap width of console text and tool lines; effective width is min(terminal columns - 1, terminal_width); raise it on wide terminals, lower it for narrow reading width.

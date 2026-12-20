@@ -227,17 +227,6 @@ func contextThresholdRangeError(s string) error {
 	return fmt.Errorf("context threshold %q out of range: must be between %d and %d tokens", s, MinContextTokensControl, MaxContextTokensControl)
 }
 
-// HelperSetup holds user preferences for optional host helper utility setup prompts.
-// It does NOT store whether a helper is actually installed — that is detected live.
-//
-// WHAT:  UX preferences for helper installation suggestions.
-// WHY:   Avoids annoying the user with repeated install prompts for utilities they declined.
-// PARAMS: Dismissed — suppress all optional helper install suggestions; Declined — helpers explicitly declined.
-type HelperSetup struct {
-	Dismissed bool     `json:"dismissed"`
-	Declined  []string `json:"declined,omitempty"`
-}
-
 // DefaultSkillCatalogURL is the canonical location of the published skill depot catalog
 // on the repository's main branch.
 const DefaultSkillCatalogURL = "https://raw.githubusercontent.com/mariusg0000/blazeai-skill-depot/main/catalog.md"
@@ -248,8 +237,7 @@ const DefaultSkillCatalogURL = "https://raw.githubusercontent.com/mariusg0000/bl
 // WHY:   All runtime behavior depends on these values; no fallbacks are applied silently.
 // PARAMS: Providers — endpoint definitions; FavoriteModels — model list; Roles — role assignments;
 //
-//	Compaction — thresholds;
-//	HelperSetup — UX preferences for optional host helper installation prompts.
+//	Compaction — thresholds.
 type Config struct {
 	Providers        []Provider          `json:"providers"`
 	AdapterCatalog   ModelAdapterCatalog `json:"-"`
@@ -260,7 +248,6 @@ type Config struct {
 	FavoriteModels   []string            `json:"favorite_models"`
 	Roles            Roles               `json:"roles"`
 	Compaction       Compaction          `json:"compaction"`
-	HelperSetup      HelperSetup         `json:"helperSetup,omitempty"`
 	DebugPrompt      bool                `json:"debugPrompt,omitempty"`
 	WorkerMaxTurns   int                 `json:"worker_max_turns"`
 	MaxImageLongSize int                 `json:"max_image_long_size"`
@@ -299,17 +286,13 @@ func DefaultCompaction() Compaction {
 // RETURNS: Config — defaults populated, providers/models/roles empty.
 func Default() *Config {
 	return &Config{
-		Providers:       []Provider{},
-		AdapterCatalog:  ModelAdapterCatalog{Adapters: map[string]ModelDefinition{}},
-		CatalogURL:      DefaultCatalogURL,
-		SkillCatalogURL: DefaultSkillCatalogURL,
-		FavoriteModels:  []string{},
-		Roles:           Roles{},
-		Compaction:      DefaultCompaction(),
-		HelperSetup: HelperSetup{
-			Dismissed: false,
-			Declined:  []string{},
-		},
+		Providers:        []Provider{},
+		AdapterCatalog:   ModelAdapterCatalog{Adapters: map[string]ModelDefinition{}},
+		CatalogURL:       DefaultCatalogURL,
+		SkillCatalogURL:  DefaultSkillCatalogURL,
+		FavoriteModels:   []string{},
+		Roles:            Roles{},
+		Compaction:       DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1200,
 		TerminalWidth:    100,
