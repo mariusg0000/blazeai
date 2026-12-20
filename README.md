@@ -201,7 +201,9 @@ Console commands: `/connect`, `/model`, `/search`, `/ctx`, `/cd`, `/new`,
 
 Configuration, daemons, Telegram bridges, MCP servers, and skills are managed
 from inside a conversation by builtin skills — just ask: *"add the GitHub MCP
-server"*, *"schedule a daily inbox summary at 9:30"*.
+server"*, *"schedule a daily inbox summary at 9:30"*. Extra skills live in the
+[skill depot](https://github.com/mariusg0000/blazeai-skill-depot): search its
+catalog first, install on request.
 → [specs/platform/config.md](specs/platform/config.md)
 
 ## Development
