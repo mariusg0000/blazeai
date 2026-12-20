@@ -23,7 +23,7 @@ Create:
 3. `cp {APP_HOME}/scripts/mcp_client.py <skill-dir>/scripts/client.py`; write `server.json` with credential fields empty; `chmod 600` server.json.
 4. Each credential: one shell call that reads `$BLAZEAI_SECRET` (user types it hidden; it reaches only that process; output shows `[secret]`) and sets the field, e.g. `{APP_HOME}/scripts/venv/bin/python -c 'import json,os,sys;p=sys.argv[1];d=json.load(open(p));d["env"]["API_KEY"]=os.environ["BLAZEAI_SECRET"];json.dump(d,open(p,"w"),indent=2)' <skill-dir>/scripts/server.json`. Never ask for a credential in chat, never print it. Declined: ask the user.
 5. `client.py tools`: read the tool list once.
-6. Write `skill.md`: trigger (service, user's words); call `\{APP_HOME\}/scripts/venv/bin/python \{SKILL_DIR\}/scripts/client.py call <tool> '<json-object>'`; only the tools the user needs, one line each: name, purpose, args with types, optional marked; other tools: `client.py tools`; pitfalls below that apply.
+6. Write `skill.md`: call `\{APP_HOME\}/scripts/venv/bin/python \{SKILL_DIR\}/scripts/client.py call <tool> '<json-object>'`; only the tools the user needs, one line each: name, purpose, args with types, optional marked; other tools: `client.py tools`; pitfalls below that apply.
 7. Verify: one read-only call. Failure: fix or report; never leave a broken skill.
 
 Change: read skill.md first; rerun `tools` when the server changed; credential rotation per step 4; client update: repeat the step 3 `cp`.

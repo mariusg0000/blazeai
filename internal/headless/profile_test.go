@@ -28,7 +28,7 @@ func testConfig(t *testing.T) *config.Config {
 			OpenAIChat:   &config.OpenAIChatVariant{},
 		},
 	}
-	cfg.Roles = config.Roles{Default: "opencode01/plain-model"}
+	cfg.DefaultModel = "opencode01/plain-model"
 	cfg.Compaction.MaxContextTokens = 100000
 	cfg.WorkerMaxTurns = 60
 	return cfg
@@ -79,18 +79,6 @@ func TestLoadSettingsWithoutProfileUsesDefaults(t *testing.T) {
 	}
 	if got.Timeout != 20*time.Minute || got.MaxTurns != 60 || got.Model != "opencode01/plain-model" {
 		t.Fatalf("LoadSettings() = %+v, want config defaults", got)
-	}
-}
-
-func TestLoadSettingsWorkerRoleOverridesDefault(t *testing.T) {
-	cfg := testConfig(t)
-	cfg.Roles.Worker = "opencode01/shared-model"
-	got, err := LoadSettings(cfg, t.TempDir(), "", false)
-	if err != nil {
-		t.Fatalf("LoadSettings() error = %v", err)
-	}
-	if got.Model != "opencode01/shared-model" {
-		t.Fatalf("Model = %q, want roles.worker", got.Model)
 	}
 }
 

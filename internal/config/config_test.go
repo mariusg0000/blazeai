@@ -36,9 +36,7 @@ func validConfig() *Config {
 				OpenAIChat:   &OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
 			},
 		}},
-		Roles: Roles{
-			Default: "openrouter/deepseek-v4-flash",
-		},
+		DefaultModel:     "openrouter/deepseek-v4-flash",
 		Compaction:       DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
@@ -83,8 +81,8 @@ func TestLoadFromValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom() unexpected error: %v", err)
 	}
-	if loaded.Roles.Default != cfg.Roles.Default {
-		t.Errorf("LoadFrom() default = %q, want %q", loaded.Roles.Default, cfg.Roles.Default)
+	if loaded.DefaultModel != cfg.DefaultModel {
+		t.Errorf("LoadFrom() default = %q, want %q", loaded.DefaultModel, cfg.DefaultModel)
 	}
 	if len(loaded.Providers) != 1 {
 		t.Errorf("LoadFrom() providers = %d, want 1", len(loaded.Providers))
@@ -381,61 +379,30 @@ func TestValidateRejectsNonPositiveCompactionThreshold(t *testing.T) {
 	}
 }
 
-// TestValidateMissingDefault verifies that an empty default role fails.
+// TestValidateMissingDefault verifies that an empty default model fails.
 func TestValidateMissingDefault(t *testing.T) {
 	cfg := validConfig()
-	cfg.Roles.Default = ""
+	cfg.DefaultModel = ""
 	err := cfg.Validate()
-	if err != ErrDefaultRoleUnassigned {
-		t.Errorf("Validate() err = %v, want ErrDefaultRoleUnassigned", err)
+	if err != ErrDefaultModelUnassigned {
+		t.Errorf("Validate() err = %v, want ErrDefaultModelUnassigned", err)
 	}
 }
 
 // TestValidateInvalidModelFormat verifies that a malformed model ID fails.
 func TestValidateInvalidModelFormat(t *testing.T) {
 	cfg := validConfig()
-	cfg.Roles.Default = "no-slash"
+	cfg.DefaultModel = "no-slash"
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("Validate() expected error for invalid model format, got nil")
 	}
 }
 
-// TestValidateWorkerRoleAbsent verifies that an absent worker role is valid (inheritance).
-func TestValidateWorkerRoleAbsent(t *testing.T) {
-	cfg := validConfig()
-	if cfg.Roles.Worker != "" {
-		t.Fatalf("validConfig() Roles.Worker = %q, want empty", cfg.Roles.Worker)
-	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("Validate() unexpected error for absent worker role: %v", err)
-	}
-}
-
-// TestValidateWorkerRoleValidFormat verifies a well-formed worker role is accepted.
-func TestValidateWorkerRoleValidFormat(t *testing.T) {
-	cfg := validConfig()
-	cfg.Roles.Worker = "openrouter/gpt-4o"
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("Validate() unexpected error for valid worker role format: %v", err)
-	}
-}
-
-// TestValidateWorkerRoleInvalidFormat verifies a malformed worker role is rejected.
-func TestValidateWorkerRoleInvalidFormat(t *testing.T) {
-	cfg := validConfig()
-	cfg.Roles.Worker = "no-slash"
-	err := cfg.Validate()
-	want := "worker role: model identifier must be in provider/model_name format"
-	if err == nil || err.Error() != want {
-		t.Fatalf("Validate() err = %v, want %q", err, want)
-	}
-}
-
 // TestValidateInvalidModelTrailingSlash verifies that "provider/" fails.
 func TestValidateInvalidModelTrailingSlash(t *testing.T) {
 	cfg := validConfig()
-	cfg.Roles.Default = "openrouter/"
+	cfg.DefaultModel = "openrouter/"
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("Validate() expected error for trailing slash model, got nil")
@@ -445,7 +412,7 @@ func TestValidateInvalidModelTrailingSlash(t *testing.T) {
 // TestValidateProviderNotFound verifies that a model referencing a missing provider fails.
 func TestValidateProviderNotFound(t *testing.T) {
 	cfg := validConfig()
-	cfg.Roles.Default = "nonexistent/model-x"
+	cfg.DefaultModel = "nonexistent/model-x"
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("Validate() expected error for missing provider, got nil")
@@ -576,8 +543,8 @@ func TestValidateMissingCatalogReferences(t *testing.T) {
 			cfg.FavoriteModels = append(cfg.FavoriteModels, "custom/missing-favorite")
 			cfg.Providers = append(cfg.Providers, Provider{Name: "custom", Endpoint: "https://custom.example.com", APIKey: "sk-test"})
 		}},
-		{name: "default role", mutate: func(cfg *Config) {
-			cfg.Roles.Default = "custom/missing-default"
+		{name: "default model", mutate: func(cfg *Config) {
+			cfg.DefaultModel = "custom/missing-default"
 			cfg.Providers = append(cfg.Providers, Provider{Name: "custom", Endpoint: "https://custom.example.com", APIKey: "sk-test"})
 		}},
 	}
@@ -675,8 +642,8 @@ func TestSaveToAndLoadFrom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom() after SaveTo() unexpected error: %v", err)
 	}
-	if loaded.Roles.Default != cfg.Roles.Default {
-		t.Errorf("round-trip default = %q, want %q", loaded.Roles.Default, cfg.Roles.Default)
+	if loaded.DefaultModel != cfg.DefaultModel {
+		t.Errorf("round-trip default = %q, want %q", loaded.DefaultModel, cfg.DefaultModel)
 	}
 	if loaded.Compaction.MaxContextTokens != cfg.Compaction.MaxContextTokens {
 		t.Errorf("round-trip maxContextTokens = %d, want %d",
@@ -937,7 +904,7 @@ func TestLoadFromMissingAdapterCatalog(t *testing.T) {
 	cfg.AdapterCatalog = ModelAdapterCatalog{}
 	cfg.Providers = []Provider{{Name: "opencode-go", Endpoint: "https://example.com", APIKey: "key"}}
 	cfg.FavoriteModels = []string{"opencode-go/glm-5.3"}
-	cfg.Roles = Roles{Default: "opencode-go/glm-5.3"}
+	cfg.DefaultModel = "opencode-go/glm-5.3"
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatalf("cannot marshal config: %v", err)
@@ -1016,7 +983,7 @@ func TestReloadModelAdaptersPreservesNonModelConfig(t *testing.T) {
 	cfg.AdapterCatalog.Adapters = map[string]ModelDefinition{
 		"openrouter/deepseek-v4-flash": cfg.AdapterCatalog.Adapters["openrouter/deepseek-v4-flash"],
 	}
-	cfg.Roles = Roles{Default: "openrouter/deepseek-v4-flash"}
+	cfg.DefaultModel = "openrouter/deepseek-v4-flash"
 	cfg.FavoriteModels = []string{"openrouter/deepseek-v4-flash"}
 	cfg.DebugPrompt = true
 	if err := cfg.Save(); err != nil {
@@ -1024,7 +991,7 @@ func TestReloadModelAdaptersPreservesNonModelConfig(t *testing.T) {
 	}
 
 	wantProviders := append([]Provider(nil), cfg.Providers...)
-	wantRoles := cfg.Roles
+	wantDefaultModel := cfg.DefaultModel
 	wantFavorites := append([]string(nil), cfg.FavoriteModels...)
 	wantCompaction := cfg.Compaction
 	wantDebugPrompt := cfg.DebugPrompt
@@ -1045,8 +1012,8 @@ func TestReloadModelAdaptersPreservesNonModelConfig(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Providers, wantProviders) {
 		t.Errorf("Providers changed during reload: %#v", cfg.Providers)
 	}
-	if cfg.Roles != wantRoles {
-		t.Errorf("Roles changed during reload: %#v", cfg.Roles)
+	if cfg.DefaultModel != wantDefaultModel {
+		t.Errorf("DefaultModel changed during reload: %#v", cfg.DefaultModel)
 	}
 	if !reflect.DeepEqual(cfg.FavoriteModels, wantFavorites) {
 		t.Errorf("FavoriteModels changed during reload: %#v", cfg.FavoriteModels)
@@ -1112,7 +1079,7 @@ func TestNeedsFirstRunAtMissing(t *testing.T) {
 	}
 }
 
-// TestNeedsFirstRunAtNoDefault verifies that an empty default role triggers first-run.
+// TestNeedsFirstRunAtNoDefault verifies that an empty default model triggers first-run.
 func TestNeedsFirstRunAtNoDefault(t *testing.T) {
 	cfg := Default()
 	cfg.Providers = []Provider{
@@ -1124,11 +1091,11 @@ func TestNeedsFirstRunAtNoDefault(t *testing.T) {
 		t.Fatalf("NeedsFirstRunAt() unexpected error: %v", err)
 	}
 	if !needed {
-		t.Error("NeedsFirstRunAt() = false for empty default role, want true")
+		t.Error("NeedsFirstRunAt() = false for empty default model, want true")
 	}
 }
 
-// TestNeedsFirstRunAtConfigured verifies that a valid config with default role does not trigger.
+// TestNeedsFirstRunAtConfigured verifies that a valid config with default model does not trigger.
 func TestNeedsFirstRunAtConfigured(t *testing.T) {
 	cfg := validConfig()
 	path := writeConfigToTemp(t, cfg)
@@ -1152,14 +1119,14 @@ func TestDefaultCompaction(t *testing.T) {
 	}
 }
 
-// TestDefault verifies that Default returns a config with populated defaults and empty roles.
+// TestDefault verifies that Default returns a config with populated defaults and empty default model.
 func TestDefault(t *testing.T) {
 	cfg := Default()
 	if cfg.DebugPrompt {
 		t.Error("Default() DebugPrompt = true, want false")
 	}
-	if cfg.Roles.Default != "" {
-		t.Errorf("Default() Roles.Default = %q, want empty", cfg.Roles.Default)
+	if cfg.DefaultModel != "" {
+		t.Errorf("Default() DefaultModel = %q, want empty", cfg.DefaultModel)
 	}
 	if len(cfg.Providers) != 0 {
 		t.Errorf("Default() Providers = %d, want 0", len(cfg.Providers))
@@ -1495,6 +1462,90 @@ func TestSplitModelIDNoSlash(t *testing.T) {
 	}
 }
 
+// writeRawConfigForMigration writes raw config JSON and a sibling model adapter catalog for legacy migration tests.
+func writeRawConfigForMigration(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config", "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatalf("cannot create temp config dir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatalf("cannot write temp config: %v", err)
+	}
+	catalog := ModelAdapterCatalog{Adapters: map[string]ModelDefinition{
+		"test/model": {
+			Protocol:     ProtocolOpenAIChat,
+			Capabilities: ModelCapabilities{Tools: true},
+			OpenAIChat:   &OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+		},
+	}}
+	catalogData, err := json.MarshalIndent(catalog, "", "  ")
+	if err != nil {
+		t.Fatalf("cannot marshal model adapter catalog: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "model_adapters.json"), catalogData, 0600); err != nil {
+		t.Fatalf("cannot write temp model adapter catalog: %v", err)
+	}
+	return path
+}
+
+func TestLoadFromMigratesLegacyDefault(t *testing.T) {
+	path := writeRawConfigForMigration(t, `{
+		"providers": [{"name": "test", "endpoint": "https://example.com/v1", "api_key": "sk-test"}],
+		"favorite_models": ["test/model"],
+		"roles": {"default": "test/model"},
+		"compaction": {"maxContextTokens": 100000}
+	}`)
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom() legacy roles error: %v", err)
+	}
+	if loaded.DefaultModel != "test/model" {
+		t.Fatalf("LoadFrom() DefaultModel = %q, want test/model", loaded.DefaultModel)
+	}
+	if err := loaded.SaveTo(path); err != nil {
+		t.Fatalf("SaveTo() error: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("cannot read saved config: %v", err)
+	}
+	if !strings.Contains(string(data), `"default_model"`) {
+		t.Errorf("saved config missing default_model: %s", data)
+	}
+	if strings.Contains(string(data), `"roles"`) {
+		t.Errorf("saved config still contains roles: %s", data)
+	}
+}
+
+func TestLoadFromLegacyWorkerUnsupported(t *testing.T) {
+	path := writeRawConfigForMigration(t, `{
+		"providers": [{"name": "test", "endpoint": "https://example.com/v1", "api_key": "sk-test"}],
+		"favorite_models": ["test/model"],
+		"roles": {"default": "test/model", "worker": "test/other"},
+		"compaction": {"maxContextTokens": 100000}
+	}`)
+	_, err := LoadFrom(path)
+	if err == nil || !strings.Contains(err.Error(), "roles.worker") {
+		t.Fatalf("LoadFrom() error = %v, want error containing roles.worker", err)
+	}
+}
+
+func TestLoadFromBothLegacyAndDefaultModel(t *testing.T) {
+	path := writeRawConfigForMigration(t, `{
+		"providers": [{"name": "test", "endpoint": "https://example.com/v1", "api_key": "sk-test"}],
+		"favorite_models": ["test/model"],
+		"roles": {"default": "test/model"},
+		"default_model": "test/model",
+		"compaction": {"maxContextTokens": 100000}
+	}`)
+	_, err := LoadFrom(path)
+	if err == nil || !strings.Contains(err.Error(), "must not set both") {
+		t.Fatalf("LoadFrom() error = %v, want error containing must not set both", err)
+	}
+}
+
 // TestAddFavorite verifies adding a valid model to favorites.
 func TestAddFavorite(t *testing.T) {
 	cfg := validConfig()
@@ -1639,8 +1690,8 @@ func TestSaveToRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom() failed: %v", err)
 	}
-	if loaded.Roles.Default != cfg.Roles.Default {
-		t.Errorf("Roles.Default = %q, want %q", loaded.Roles.Default, cfg.Roles.Default)
+	if loaded.DefaultModel != cfg.DefaultModel {
+		t.Errorf("DefaultModel = %q, want %q", loaded.DefaultModel, cfg.DefaultModel)
 	}
 	if _, ok := loaded.AdapterCatalog.Adapters["openrouter/gpt-4o"]; !ok {
 		t.Error("AdapterCatalog missing openrouter/gpt-4o after round-trip")

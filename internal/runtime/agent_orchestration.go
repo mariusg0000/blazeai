@@ -105,13 +105,7 @@ type childParent struct {
 
 // childParent snapshots the parent state a worker child needs. Call on the turn goroutine only.
 func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) childParent {
-	model := ""
-	if a.Config != nil {
-		model = strings.TrimSpace(a.Config.Roles.Worker)
-	}
-	if model == "" {
-		model = a.ModelID
-	}
+	model := a.ModelID
 	return childParent{
 		sessionFolder:  a.Session.Folder,
 		cfg:            a.Config,

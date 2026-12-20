@@ -16,11 +16,11 @@ Rationale: generated classification labels cost ~25–30 tokens per block on eve
 Sources: `internal/prompt/prompt.go`, `prompts/sysprompt.md`, `prompts/transport.console.md`, `prompts/transport.telegram.md`, `prompts/transport.daemon.md`, `prompts/worker.md`, `prompts/readme.md`
 
 ### [X] Variables
-Pattern `{NAME}`; escapes `\{ \} \[ \]`; unknown placeholders stay unchanged; single-pass substitution (injected content is never rescanned). Built-ins: APP_HOME, GLOBAL_SKILLS_DIR, PROJECT_SKILLS_DIR, PROJECT_STORAGE_DIR, WORK_DIR, SESSION_DIR, OS_INFO, OS, SKILL_DIR, TRANSPORT_PROMPT, SKILL_CATALOG_URL. `SKILL_CATALOG_URL` = config `skill_catalog_url` (omitted = default depot catalog URL); empty Builder value renders `NULL`. Template values: HOST_HELPERS_AVAILABLE/OPTIONAL, SKILLS_AVAILABLE, TRANSPORT_NAME, AGENTS_CONTENT, USER_INFO, USER_RULES, REQUEST (worker prompt only).
+Pattern `{NAME}`; escapes `\{ \} \[ \]`; unknown placeholders stay unchanged; single-pass substitution (injected content is never rescanned). Built-ins: APP_HOME, GLOBAL_SKILLS_DIR, PROJECT_SKILLS_DIR, PROJECT_STORAGE_DIR, WORK_DIR, SESSION_DIR, OS_INFO, OS, SKILL_DIR, TRANSPORT_PROMPT, SKILL_CATALOG_URL. `SKILL_CATALOG_URL` = config `skill_catalog_url` (omitted = default depot catalog URL); empty Builder value renders `NULL`. Template values: HOST_HELPERS_AVAILABLE, SKILLS_AVAILABLE, TRANSPORT_NAME, AGENTS_CONTENT, USER_INFO, USER_RULES, REQUEST (worker prompt only).
 Sources: `internal/prompt/prompt.go`
 
 ### [X] Host helpers
-Bare name lists only: `installed: <names>` and `not installed: <names>` (plus install-guidance lines when core helpers are missing, unless dismissed via `helperSetup`); no descriptions or advisory block. Config-driven project file injection (`inject_files`) does not exist; `AGENTS.md`/`CLAUDE.md` (`[PROJECT DIRECTIVES]`) covers project directives.
+Bare list of installed helpers only: `installed: <names>`; no missing helper names, no install guidance; no descriptions or advisory block. Config-driven project file injection (`inject_files`) does not exist; `AGENTS.md`/`CLAUDE.md` (`[PROJECT DIRECTIVES]`) covers project directives.
 Rationale: helper descriptions cost ~65 words per call for facts every model knows; name lists keep the actionable signal at near-zero cost.
 Sources: `internal/helpers/helpers.go`, `internal/prompt/prompt.go`
 

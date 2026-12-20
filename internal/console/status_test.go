@@ -134,8 +134,8 @@ func TestShortcutSwitchesUpdateLane(t *testing.T) {
 		if !strings.Contains(out.String(), "CTX ") {
 			t.Fatalf("lane missing after Ctrl+\\: %q", out.String())
 		}
-		if c.Agent.Config.Roles.Default != "test/other-model" {
-			t.Errorf("Roles.Default = %q, want test/other-model", c.Agent.Config.Roles.Default)
+		if c.Agent.Config.DefaultModel != "test/other-model" {
+			t.Errorf("DefaultModel = %q, want test/other-model", c.Agent.Config.DefaultModel)
 		}
 		appHome, err := platform.AppHome()
 		if err != nil {
@@ -145,7 +145,7 @@ func TestShortcutSwitchesUpdateLane(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read saved config: %v", err)
 		}
-		if !strings.Contains(string(saved), `"default": "test/other-model"`) {
+		if !strings.Contains(string(saved), `"default_model": "test/other-model"`) {
 			t.Errorf("saved config missing default test/other-model: %s", saved)
 		}
 	})

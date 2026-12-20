@@ -29,7 +29,7 @@ func testRuntimeConfig() *config.Config {
 	return &config.Config{
 		Providers:      []config.Provider{{Name: "test", Endpoint: "https://example.com", APIKey: "sk-test"}},
 		FavoriteModels: []string{"test/main", "test/other"},
-		Roles:          config.Roles{Default: "test/main"},
+		DefaultModel:   "test/main",
 		Compaction:     config.DefaultCompaction(),
 	}
 }

@@ -218,7 +218,7 @@ func executeEnv(t *testing.T) (Env, string, *bytes.Buffer, *bytes.Buffer) {
 	cfg := &config.Config{
 		Providers:        []config.Provider{{Name: "test", Endpoint: server.URL, APIKey: "sk-test"}},
 		AdapterCatalog:   config.ModelAdapterCatalog{Adapters: map[string]config.ModelDefinition{"test/test-model": {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: false, IncludeReasoningContent: true}}}},
-		Roles:            config.Roles{Default: "test/test-model"},
+		DefaultModel:     "test/test-model",
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,

@@ -861,8 +861,7 @@ func TestWorkerDoneMemoryPathBlockedReturnsError(t *testing.T) {
 	}
 }
 
-// TestRunWorkerInheritsParentModel verifies a worker child runs on the parent
-// agent's current model when roles.worker is unset, including after a switch.
+// TestRunWorkerInheritsParentModel verifies a worker child runs on parent agent's current model, including after a switch.
 func TestRunWorkerInheritsParentModel(t *testing.T) {
 	var mu sync.Mutex
 	var model string
@@ -870,7 +869,6 @@ func TestRunWorkerInheritsParentModel(t *testing.T) {
 	agent, _, server := setupAgent(t, workerTestServer(&model, &messages, &mu))
 	defer server.Close()
 	agent.Builder.PromptsFS = workerPromptsFS()
-	agent.Config.Roles.Worker = ""
 
 	if _, err := agent.runOneChild(context.Background(), "inherit task", "", "", defaultChildOverallTimeout); err != nil {
 		t.Fatalf("runOneChild() error: %v", err)
@@ -1004,26 +1002,6 @@ func TestRunOneChildCompactToolCompactsOwnSession(t *testing.T) {
 	}
 	if agent.compactionRequested {
 		t.Error("parent compactionRequested set by worker compact call")
-	}
-}
-
-// TestRunWorkerUsesConfiguredModel verifies roles.worker overrides inheritance.
-func TestRunWorkerUsesConfiguredModel(t *testing.T) {
-	var mu sync.Mutex
-	var model string
-	var messages []map[string]interface{}
-	agent, _, server := setupAgent(t, workerTestServer(&model, &messages, &mu))
-	defer server.Close()
-	agent.Builder.PromptsFS = workerPromptsFS()
-	agent.Config.Roles.Worker = "test/model-b"
-
-	if _, err := agent.runOneChild(context.Background(), "override task", "", "", defaultChildOverallTimeout); err != nil {
-		t.Fatalf("runOneChild() error: %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if model != "model-b" {
-		t.Fatalf("override child model = %q, want test/model-b (wire name model-b)", model)
 	}
 }
 

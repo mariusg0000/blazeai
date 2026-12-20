@@ -30,7 +30,7 @@ func newTelegramAgent(t *testing.T) (*runtime.Agent, *config.Config, *State, str
 			"test/other": {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true}},
 		}},
 		FavoriteModels: []string{"test/main", "test/other"},
-		Roles:          config.Roles{Default: "test/main"},
+		DefaultModel:   "test/main",
 		Compaction:     config.DefaultCompaction(),
 	}
 	workDir := t.TempDir()

@@ -40,7 +40,7 @@ func mockProvider(t *testing.T, server *httptest.Server) *config.Config {
 				OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: false, IncludeReasoningContent: true},
 			},
 		}},
-		Roles: config.Roles{Default: "test/test-model"},
+		DefaultModel: "test/test-model",
 	}
 }
 
@@ -181,7 +181,7 @@ func TestNewClientResolvesWildcardCatalogAdapter(t *testing.T) {
 				OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
 			},
 		}},
-		Roles: config.Roles{Default: "test/model-a"},
+		DefaultModel: "test/model-a",
 	}
 
 	client, err := NewClient(cfg, "test/model-a")
@@ -294,7 +294,7 @@ func TestNewClientProviderNotFound(t *testing.T) {
 		Providers: []config.Provider{
 			{Name: "other", Endpoint: "https://example.com", APIKey: "sk-x"},
 		},
-		Roles: config.Roles{Default: "test/test-model"},
+		DefaultModel: "test/test-model",
 	}
 	_, err := NewClient(cfg, "test/test-model")
 	if err == nil {

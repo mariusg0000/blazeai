@@ -33,7 +33,7 @@ Status bar order is `model | reasoning | workDir | CTX ...`; the reasoning segme
 Sources: `internal/console/console.go`
 
 ### [X] Compaction on the main client
-One `default` model role and one provider client per agent; the compactor uses the same client, so summarization runs on the current model with the interactive level. `applyModel` rebuilds the client for both `Agent.Provider` and `Compactor.Provider` ([model roles](model-roles.md)).
+One default model (`default_model`) and one provider client per agent; the compactor uses the same client, so summarization runs on the current model with the interactive level. `applyModel` rebuilds the client for both `Agent.Provider` and `Compactor.Provider` ([default model](model-roles.md)).
 Sources: `internal/runtime/runtime.go`, `internal/compaction/compaction.go`
 
 ## Constraints

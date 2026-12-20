@@ -52,7 +52,7 @@ type profileFile struct {
 // LoadSettings resolves exec settings from an optional profile and the config defaults.
 //
 // WHAT: Returns settings for an exec run; a set profile name must exist and be valid, otherwise an error naming the file or key. With a profile, an optional profiles/<name>.md is read once into Rules (trimmed); without a profile it is never read.
-// HOW: Model defaults to roles.worker, then roles.default; the reasoning level is checked against the model's declared levels. A missing .md leaves Rules empty; a whitespace-only .md is an error.
+// HOW: Model defaults to default_model; a profile `model` overrides it; reasoning level checked against the model's declared levels. A missing .md leaves Rules empty; a whitespace-only .md is an error.
 func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Settings, error) {
 	var p profileFile
 	path := ""
@@ -81,10 +81,7 @@ func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Se
 		}
 	}
 
-	model := cfg.Roles.Worker
-	if model == "" {
-		model = cfg.Roles.Default
-	}
+	model := cfg.DefaultModel
 	if p.Model != nil {
 		model = *p.Model
 	}

@@ -11,7 +11,7 @@ How it works:
 - Output bound per tool result: passes when ≤ 4000 bytes or ≤ 90% of free context (cap 200 KB); otherwise saved to `<session>/outputs/NNN-<tool>.txt` with size, path, last 20 lines, guidance (compact then read, or extract part). Oversized `read_file` refused, no copy. Console shows `LARGE` warning.
 - Compaction: before a call when estimate reaches threshold, or model calls `compact`. Same model and reasoning level; exact last payload + summarization prompt (prompt cache reused). Output = `summary.md` with headings Goal, Constraints, Plan (checklist), Findings, Current, Next step; replaces history; pending response re-appended. Runtime appends: orientation line, skills loaded before compaction (reload only those needed), memory files list, worker notes index. Summary limit max(threshold/5, 8000) bytes; oversized stored, next compaction told to halve it. Up to 2 in-band corrections (tool calls, missing headings); failure leaves session unchanged.
 - Auto-tasking: for multi-step work the agent gathers scope, states the split, calls `compact`; the Plan checklist in the summary is the task list. Progress statements (`1.2 done: …`, `split`, `drop`, `add`) are applied by the next compaction. After compaction agent continues with Next step.
-- Workers (`worker` tool): one generalist child per response, empty context, own sub-session `<session>/workers/<id>/`, own compaction, prompt `prompts/worker.md` only (no skills, AGENTS.md/CLAUDE.md, user info, sudo). Model `roles.worker` or the main model at launch. Budget `worker_max_turns` iterations per run (warnings in last 5, then only `worker_done`); timeout 5–120 min (default 20). Finish with `worker_done`: `done` → report saved to `<session>/memory/NNN-<slug>.md`, parent gets status + one-line outcome + path (cited `M<n>`); `followup` → inline questions or partial state, parent resumes same `session_id`. Children save findings with `append_note` to `notes.md` (index after compaction).
+- Workers (`worker` tool): one generalist child per response, empty context, own sub-session `<session>/workers/<id>/`, own compaction, prompt `prompts/worker.md` only (no skills, AGENTS.md/CLAUDE.md, user info, sudo). Model: parent main model at launch. Budget `worker_max_turns` iterations per run (warnings in last 5, then only `worker_done`); timeout 5–120 min (default 20). Finish with `worker_done`: `done` → report saved to `<session>/memory/NNN-<slug>.md`, parent gets status + one-line outcome + path (cited `M<n>`); `followup` → inline questions or partial state, parent resumes same `session_id`. Children save findings with `append_note` to `notes.md` (index after compaction).
 - Tools (main): `shell` (bash, own process group, timeout 30–600 s default 60, 10 MiB cap), `read_file` (whole ≤ 300 KB or line range; images resized to `max_image_long_size`, JPEG), `write_file`, `replace_block` (exact multi-block edit; any missing/ambiguous/overlapping block writes nothing), `load_skill`, `worker`, `compact`, `fetch` (one URL → text, 5 MiB, 30 s), `search` (configured backend, 1–10 results). Every acting tool shows its `purpose`.
 - Sudo: each command with `sudo` needs user approval with password (console hidden input); password only in that call's context, never stored. Telegram, workers, daemons: sudo always denied.
 - Secrets: shell command referencing `$BLAZEAI_SECRET` → console asks value hidden; reaches only that process env; output shows `[secret]`. Elsewhere denied. Use to write keys into 0600 files.
@@ -36,10 +36,10 @@ Usage:
 - Daemons: `{APP_HOME}/daemons/<name>.md` (frontmatter `model`, `schedule` cron subset, `timeout`, `dir`, `max_context_tokens`, optional `persistent`, `retain` + task body); `blazeai -daemons` runs due ones as headless one-turn children; logs `daemons/<name>/run-*.log`. Details: `daemons-crud`.
 
 Files (`{APP_HOME}` = `~/blazeai`):
-- `config/config.json`: providers, catalog URLs (model + skill depot), favorites, roles, compaction, search, worker turns, image size, prompt debugging; restart after edit.
+- `config/config.json`: providers, catalog URLs (model + skill depot), favorites, default model, compaction, search, worker turns, image size, prompt debugging; restart after edit.
 - `config/model_adapters.json`: user adapters `{"adapters": {...}}`; re-select the model after edit.
 - `telegram/<instance>/bridge.json`: bot token, allowed chat, workdir, threshold; restart bridge. Details: `telegram-bridge-crud`.
-- `profiles/<name>.json`: exec profile, strict JSON, all keys optional: `model` (must resolve; default `roles.worker`, else `roles.default`), `reasoning` (one of the model's levels), `max_context_tokens` (compaction threshold), `timeout` (minutes 5–120, default 20), `max_turns` (default `worker_max_turns`). Unknown key, wrong type, out-of-range: error. Missing profile file: error.
+- `profiles/<name>.json`: exec profile, strict JSON, all keys optional: `model` (must resolve; default `default_model`), `reasoning` (one of the model's levels), `max_context_tokens` (compaction threshold), `timeout` (minutes 5–120, default 20), `max_turns` (default `worker_max_turns`). Unknown key, wrong type, out-of-range: error. Missing profile file: error.
 - `profiles/<name>.md`: optional exec profile rules (standing conventions for that profile's workers); trimmed text rendered in the worker system prompt (`[PROFILE RULES]`) on every call, never stored in the session or compacted. Empty or unreadable: error. Only with `-p`.
 - `daemons/<name>.md`: picked up within a minute. Details: `daemons-crud`.
 - `user/user-info.md`: `[USER INFO]` facts, `[USER RULES]` rules; next prompt build. Details: `user-info-crud`.
@@ -54,7 +54,7 @@ config.json (atomic, 0600); every accepted key:
  "catalog_url": "https://example.invalid/model_adapters.json",
  "skill_catalog_url": "https://example.invalid/catalog.md",
  "favorite_models": ["display-prefix/model-name"],
- "roles": {"default": "display-prefix/model-name", "worker": "display-prefix/model-name"},
+ "default_model": "display-prefix/model-name",
  "compaction": {"maxContextTokens": 100000},
  "worker_max_turns": 60, "max_image_long_size": 1200, "terminal_width": 100, "search": {"backend": "duckduckgo", "keys": {"brave": "", "serper": ""}}, "debugPrompt": false}
 ```
@@ -63,7 +63,7 @@ config.json (atomic, 0600); every accepted key:
 - `skill_catalog_url`: overrides skill depot catalog source; omitted = default depot catalog. When present: non-empty valid https URL, no userinfo, no fragment. Edit via targeted key only, never read/print whole config; restart required.
 - `update_repo_url`: second update location, tried only when the default release location does not resolve; omitted = not configured (no default). When present: non-empty, https, host exactly `github.com`, no userinfo, query, or fragment, path `/<owner>/<repo>` (one trailing slash tolerated); present-but-empty/null/invalid = config load error. Edit via targeted key only, never read/print whole config; restart required.
 - `favorite_models`: `Ctrl+\` rotation, display-prefix form, must resolve.
-- `roles.default`: required; interactive turns and compaction. `roles.worker`: worker model; omitted = inherit main model at launch.
+- `default_model`: required; interactive turns and compaction; workers use the parent's current model at launch; no worker model setting.
 - `compaction.maxContextTokens`: console threshold (Telegram `bridge.json` and daemon frontmatter have their own; workers inherit parent's). `/ctx` and `Ctrl+Up/Down` change it live and save it. Must not exceed the model server's real context.
 - `search.backend`: `duckduckgo` (default, no key, may get blocked), `brave`, `serper`; keyed backend requires `keys.<backend>`. Set via `/search`.
 - `worker_max_turns` (default 60, min 1). `max_image_long_size` (default 1200, min 1). `debugPrompt` (default false): `prompt.json` per call in session folder.

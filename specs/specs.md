@@ -24,7 +24,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 - [X] [platform/atomic-writes.md](platform/atomic-writes.md) — Atomic temp-file write helper and the state files that use it.
   Keywords: atomic, write, rename, fsync, persistence, tempfile, permissions, durability, state, crash
 - [X] [platform/config.md](platform/config.md) — App home bootstrap, config files, validation, first-run setup, OAuth authorization command.
-  Keywords: config, bootstrap, apphome, validation, firstrun, providers, adapters, roles, oauth, project
+  Keywords: config, bootstrap, apphome, validation, firstrun, providers, adapters, default_model, oauth, project
 - [X] [platform/linux-only.md](platform/linux-only.md) — Linux-only runtime, shell chain, build and release targets.
   Keywords: linux, platform, shell, detection, release, targets, bash, osinfo, unsupported, archives
 
@@ -45,8 +45,8 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: anthropic, messages, replay, thinking, signatures, tooluse, streaming, usage, cache, maxtokens
 - [X] [providers/connect.md](providers/connect.md) — `/connect` flow for catalog, custom, and local model servers, with probing and verification.
   Keywords: connect, local, server, ollama, llamacpp, onboarding, firstrun, capabilities, context, verification
-- [X] [providers/model-roles.md](providers/model-roles.md) — Default and worker model roles; compaction on the main client.
-  Keywords: roles, models, default, worker, compaction, client, inheritance, reasoning, config, simplification
+- [X] [providers/model-roles.md](providers/model-roles.md) — Single default model for main, compaction, workers; exec profile override.
+  Keywords: default_model, models, default, worker, compaction, client, inheritance, reasoning, config, simplification
 - [X] [providers/reasoning-levels.md](providers/reasoning-levels.md) — Declared per-model reasoning levels, in-memory selection, wire mapping, console cycling.
   Keywords: reasoning, levels, effort, cycling, models, declaration, console, wire, dialects, reset
 - [X] [providers/timeouts.md](providers/timeouts.md) — Per-adapter idle timeout for slow self-hosted models.

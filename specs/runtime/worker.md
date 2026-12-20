@@ -1,7 +1,7 @@
 # Worker delegation
 
 WHAT: Delegation is one tool, `worker`, which launches a generalist one-shot child; the child's final report is saved as a numbered memory file and only status, outcome, and path return to the main agent.
-HOW: The child runs through the same agent construction as main (own compaction) from the embedded, non-editable `prompts/worker.md`; its model is `roles.worker` or the main agent's current model. Multi-agent definitions do not exist.
+HOW: The child runs through the same agent construction as main (own compaction) from the embedded, non-editable `prompts/worker.md`; its model is the parent agent's current model at launch, including after main model switches. Multi-agent definitions do not exist.
 
 ## Scope
 The `worker` tool, child sessions and resume, turn budget, completion protocol, memory files.
@@ -11,7 +11,7 @@ The `worker` tool, child sessions and resume, turn budget, completion protocol, 
 ### [X] One agent, one worker tool
 - The main agent always has `worker`. Children get the base tools minus `worker` and `load_skill`, plus `worker_done` (and `append_note`). The prompt is built from `prompts/worker.md` alone: no skill name list, transport prompt, `AGENTS.md`/`CLAUDE.md`, or user-info is injected.
 - `worker` parameters: `purpose`, `task`, optional `session_id`, optional `skills` ([worker skills](#x-worker-skills)), optional `timeout` (minutes, default 20, allowed 5–120; outside it `error: timeout must be between 5 and 120 minutes; the worker was not started`). An empty task is `error: task is required`; nothing launches. The task text is self-contained; no `context` and no parallel `tasks[]` exist.
-- Model: `roles.worker` when set, else the parent's current model at launch (including after main model switches); an unresolvable model fails the launch explicitly.
+- Model: the parent's current model at launch, including after main model switches; an unresolvable model fails the launch explicitly.
 - One worker per response: tool calls of a response run sequentially and only the first `worker` call executes; later ones get `error: one worker per response; launch it after this worker's result`. The count resets each response.
 Rationale: the multi-definition agent system was unused complexity; specialization survives in skills, task text, and the generalist child prompt, while resumable child sessions stay.
 Sources: `internal/runtime/agent_orchestration.go`, `internal/tools/worker_tools.go`, `prompts/worker.md`

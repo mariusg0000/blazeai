@@ -47,7 +47,7 @@ func mockAgentAt(t *testing.T, endpoint string) *runtime.Agent {
 			"test/test-model":  {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true}},
 			"test/other-model": {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true}},
 		}},
-		Roles:            config.Roles{Default: "test/test-model"},
+		DefaultModel:     "test/test-model",
 		FavoriteModels:   []string{"test/test-model", "test/other-model"},
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
@@ -901,7 +901,7 @@ func TestHandleCommandModelInteractiveMissingCatalogRepairContext(t *testing.T) 
 			OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
 		},
 	}
-	c.Agent.Config.Roles.Default = "opencode-test/available"
+	c.Agent.Config.DefaultModel = "opencode-test/available"
 	c.Agent.Config.FavoriteModels = []string{"opencode-test/available"}
 
 	// A loaded catalog lacking the model makes it a missing entry.
@@ -1001,8 +1001,8 @@ func TestInteractiveSelectModelUsesProviderAlias(t *testing.T) {
 	if strings.Contains(out.String(), "\x1b[48;5;236m") {
 		t.Error("interactive switch printed a status bar line")
 	}
-	if c.Agent.Config.Roles.Default != "canonical/new-model" {
-		t.Errorf("Roles.Default = %q, want canonical/new-model", c.Agent.Config.Roles.Default)
+	if c.Agent.Config.DefaultModel != "canonical/new-model" {
+		t.Errorf("DefaultModel = %q, want canonical/new-model", c.Agent.Config.DefaultModel)
 	}
 	appHome, err := platform.AppHome()
 	if err != nil {
@@ -1012,7 +1012,7 @@ func TestInteractiveSelectModelUsesProviderAlias(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read saved config: %v", err)
 	}
-	if !strings.Contains(string(saved), `"default": "canonical/new-model"`) {
+	if !strings.Contains(string(saved), `"default_model": "canonical/new-model"`) {
 		t.Errorf("saved config missing default canonical/new-model: %s", saved)
 	}
 }

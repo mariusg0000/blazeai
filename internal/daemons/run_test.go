@@ -331,7 +331,7 @@ func TestRunOnceTransientTurnRemovesSession(t *testing.T) {
 	defer server.Close()
 
 	cfg := daemonTestConfig()
-	cfg.Roles.Default = "prov/model-x"
+	cfg.DefaultModel = "prov/model-x"
 	cfg.Providers[0].Endpoint = server.URL
 	cfg.Providers[0].APIKey = "sk-test"
 	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{
@@ -385,7 +385,7 @@ func TestRunOnceDeadlineStopsTurnWithOwnFooter(t *testing.T) {
 	defer close(release)
 
 	cfg := daemonTestConfig()
-	cfg.Roles.Default = "prov/model-x"
+	cfg.DefaultModel = "prov/model-x"
 	cfg.Providers[0].Endpoint = server.URL
 	cfg.Providers[0].APIKey = "sk-test"
 	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{
@@ -444,7 +444,7 @@ func TestRunOnceAgentDeadlineFromTimeout(t *testing.T) {
 	defer server.Close()
 
 	cfg := daemonTestConfig()
-	cfg.Roles.Default = "prov/model-x"
+	cfg.DefaultModel = "prov/model-x"
 	cfg.Providers[0].Endpoint = server.URL
 	cfg.Providers[0].APIKey = "sk-test"
 	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{
@@ -541,7 +541,7 @@ func scriptedDaemonDef(stateDir, home string, timeout time.Duration) Definition 
 // scriptedDaemonConfig points the test config at server with the chat model used by the scripts.
 func scriptedDaemonConfig(server *httptest.Server) *config.Config {
 	cfg := daemonTestConfig()
-	cfg.Roles.Default = "prov/model-x"
+	cfg.DefaultModel = "prov/model-x"
 	cfg.Providers[0].Endpoint = server.URL
 	cfg.Providers[0].APIKey = "sk-test"
 	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{

@@ -236,7 +236,7 @@ func TestStreamChatReasoningLevelPlumbing(t *testing.T) {
 				OpenAIChat:      &config.OpenAIChatVariant{},
 			},
 		}},
-		Roles: config.Roles{Default: "test/reasoning-model"},
+		DefaultModel: "test/reasoning-model",
 	}
 	client, err := NewClient(cfg, "test/reasoning-model")
 	if err != nil {

@@ -36,7 +36,7 @@ Sources: `internal/provider/openai_oauth.go`, `internal/connect/catalog.go`, `ma
 Sources: `internal/telegram/state.go`, `internal/telegram/commands.go`
 
 ### [X] Persistence without migration, no fallbacks
-Model IDs stay persisted with the display prefix (config roles/favorites, Telegram state, usage keys); nothing rewrites them to the upstream namespace. Renaming a display prefix leaves dangling references that fail validation at startup with a provider-not-found error. Catalog miss, unknown auth contract, ambiguous or absent OAuth target, invalid upstream, and alias-keyed overrides are explicit errors; nothing guesses or defaults an account or adapter. First-run creates the single canonical account (`openai-chatgpt-oauth`, alias `openai-gpt`, upstream unset).
+Model IDs stay persisted with the display prefix (config default model/favorites, Telegram state, usage keys); nothing rewrites them to the upstream namespace. Renaming a display prefix leaves dangling references that fail validation at startup with a provider-not-found error. Catalog miss, unknown auth contract, ambiguous or absent OAuth target, invalid upstream, and alias-keyed overrides are explicit errors; nothing guesses or defaults an account or adapter. First-run creates the single canonical account (`openai-chatgpt-oauth`, alias `openai-gpt`, upstream unset).
 Sources: `internal/config/config.go` (`Validate`, `ResolveModelAdapter`), `firstrun.go`
 
 ## Constraints

@@ -58,8 +58,8 @@ func TestFirstRunLocalServerWithoutCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("firstRun() error: %v", err)
 	}
-	if cfg.Roles.Default != "mysrv/m1" {
-		t.Errorf("default role = %q, want mysrv/m1", cfg.Roles.Default)
+	if cfg.DefaultModel != "mysrv/m1" {
+		t.Errorf("default model = %q, want mysrv/m1", cfg.DefaultModel)
 	}
 	if !strings.Contains(out.String(), "Catalog unavailable (offline)") {
 		t.Errorf("output missing offline line: %q", out.String())
@@ -68,8 +68,8 @@ func TestFirstRunLocalServerWithoutCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("saved config does not load: %v", err)
 	}
-	if saved.Roles.Default != "mysrv/m1" {
-		t.Errorf("saved default role = %q, want mysrv/m1", saved.Roles.Default)
+	if saved.DefaultModel != "mysrv/m1" {
+		t.Errorf("saved default model = %q, want mysrv/m1", saved.DefaultModel)
 	}
 }
 

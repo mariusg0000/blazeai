@@ -14,7 +14,7 @@ Sources: `main.go` (`runExec`), `internal/headless/args.go`
 
 ### [X] Profiles
 `-p <name>` reads `{APP_HOME}/profiles/<name>.json` (name: letters, digits, `-`, `_`). Strict JSON object: unknown keys, trailing data, wrong types, and out-of-range values are errors naming the file and key; `null` counts as absent. A missing profile file is an error. All keys are optional; a missing key (or no `-p`) uses the configured default:
-- `model` — must resolve through `cfg.ResolveModelAdapter`; default `roles.worker`, else `roles.default`.
+- `model` — must resolve through `cfg.ResolveModelAdapter`; default `default_model` (profile `model` overrides).
 - `reasoning` — must be one of the model's declared `reasoning_levels`; default the model's default level.
 - `max_context_tokens` — compaction threshold within `MinContextTokensControl`–`MaxContextTokensControl`; default `compaction.maxContextTokens`.
 - `timeout` — minutes, 5–120 (the `worker` tool range); default 20.

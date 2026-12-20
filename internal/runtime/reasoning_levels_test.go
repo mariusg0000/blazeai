@@ -48,7 +48,7 @@ func setupReasoningAgent(t *testing.T) *Agent {
 			"test/reasoning-b": reasoningAdapter("low", "high"),
 			"test/plain":       {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true}},
 		}},
-		Roles:          config.Roles{Default: "test/reasoning-a"},
+		DefaultModel:   "test/reasoning-a",
 		FavoriteModels: []string{"test/reasoning-a", "test/reasoning-b", "test/plain"},
 		Compaction:     config.DefaultCompaction(),
 	}
@@ -438,7 +438,7 @@ func TestSetModelCatalogRetryCompactorTracksCurrentModel(t *testing.T) {
 			"test/reasoning-a": reasoningAdapter("minimal", "low", "high"),
 			target:             reasoningAdapter("low", "high"),
 		}},
-		Roles:            config.Roles{Default: "test/reasoning-a"},
+		DefaultModel:     "test/reasoning-a",
 		FavoriteModels:   []string{"test/reasoning-a", target},
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,

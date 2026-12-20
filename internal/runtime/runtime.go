@@ -182,7 +182,7 @@ func NewAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 	if maxContextTokens <= 0 {
 		return nil, fmt.Errorf("max context tokens must be positive, got %d", maxContextTokens)
 	}
-	modelID := cfg.Roles.Default
+	modelID := cfg.DefaultModel
 
 	agent, err := newAgent(cfg, sess, os, promptsFS, builtinSkillsFS, workDir, handler, transportName, modelID, "", maxContextTokens)
 	if err != nil {

@@ -22,8 +22,8 @@ import (
 // ErrConfigMissing is returned when config.json does not exist on disk.
 var ErrConfigMissing = errors.New("config file missing")
 
-// ErrDefaultRoleUnassigned is returned when the default model role is empty.
-var ErrDefaultRoleUnassigned = errors.New("default model role is not assigned")
+// ErrDefaultModelUnassigned is returned when no default model is assigned.
+var ErrDefaultModelUnassigned = errors.New("default model is not assigned")
 
 // ErrInvalidModelFormat is returned when a model identifier is not in provider/model_name form.
 var ErrInvalidModelFormat = errors.New("model identifier must be in provider/model_name format")
@@ -153,17 +153,6 @@ const (
 	ProtocolGoogleGenerateContent = "google-generate-content"
 )
 
-// Roles maps model roles to provider/model_name identifiers.
-//
-// WHAT:  Assigns models to functional roles in the runtime.
-// PARAMS: Default — required, normal interaction;
-// Worker — optional worker child model; empty means the worker inherits
-// the main agent's current model at launch.
-type Roles struct {
-	Default string `json:"default"`
-	Worker  string `json:"worker,omitempty"`
-}
-
 // Compaction holds context compaction thresholds.
 //
 // WHAT:  The console transport's compaction threshold, read from config.json.
@@ -235,7 +224,7 @@ const DefaultSkillCatalogURL = "https://raw.githubusercontent.com/mariusg0000/bl
 //
 // WHAT:  The single source of truth for BlazeAI runtime configuration.
 // WHY:   All runtime behavior depends on these values; no fallbacks are applied silently.
-// PARAMS: Providers — endpoint definitions; FavoriteModels — model list; Roles — role assignments;
+// PARAMS: Providers — endpoint definitions; FavoriteModels — model list; DefaultModel — required start model;
 //
 //	Compaction — thresholds.
 type Config struct {
@@ -246,7 +235,7 @@ type Config struct {
 	UpdateRepoURL    string              `json:"update_repo_url,omitempty"`
 	RemoteCatalog    *RemoteModelCatalog `json:"-"`
 	FavoriteModels   []string            `json:"favorite_models"`
-	Roles            Roles               `json:"roles"`
+	DefaultModel     string              `json:"default_model"`
 	Compaction       Compaction          `json:"compaction"`
 	DebugPrompt      bool                `json:"debugPrompt,omitempty"`
 	WorkerMaxTurns   int                 `json:"worker_max_turns"`
@@ -278,12 +267,12 @@ func DefaultCompaction() Compaction {
 	}
 }
 
-// Default returns a Config with default compaction values,
-// empty providers, models, and roles. Used as a template during first-run setup.
+// Default returns a Config with default compaction values
+// and empty providers, models, and default model. Used as a template during first-run setup.
 //
 // WHAT:  Returns a config skeleton with spec defaults for optional sections.
-// WHY:   First-run setup starts from defaults and fills in provider/model/role data.
-// RETURNS: Config — defaults populated, providers/models/roles empty.
+// WHY:   First-run setup starts from defaults and fills in provider and model data.
+// RETURNS: Config — defaults populated, providers/models/default model empty.
 func Default() *Config {
 	return &Config{
 		Providers:        []Provider{},
@@ -291,7 +280,6 @@ func Default() *Config {
 		CatalogURL:       DefaultCatalogURL,
 		SkillCatalogURL:  DefaultSkillCatalogURL,
 		FavoriteModels:   []string{},
-		Roles:            Roles{},
 		Compaction:       DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1200,
@@ -317,10 +305,10 @@ func modelAdapterCatalogPath(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "model_adapters.json")
 }
 
-// NeedsFirstRun returns true if config.json is missing or the default role is unassigned.
+// NeedsFirstRun returns true if config.json is missing or no default model is assigned.
 //
 // WHAT:  Checks whether first-run setup must be triggered.
-// WHY:   Spec requires first-run when config is missing or default role is empty.
+// WHY:   Spec requires first-run when config is missing or the default model is empty.
 // RETURNS: bool — true if first-run is needed; error if config exists but cannot be read/parsed.
 func NeedsFirstRun() (bool, error) {
 	path, err := configPath()
@@ -348,7 +336,7 @@ func NeedsFirstRunAt(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return cfg.Roles.Default == "", nil
+	return cfg.DefaultModel == "", nil
 }
 
 // Load reads and parses config.json from app_home/config/.
@@ -419,7 +407,7 @@ func LoadFrom(path string) (*Config, error) {
 // loadRawFrom reads and parses a config file without running validation.
 //
 // WHAT:  Loads the config JSON from disk without checking required fields.
-// WHY:   NeedsFirstRun must inspect the default role before full validation rejects it.
+// WHY:   NeedsFirstRun must inspect the default model before full validation rejects it.
 // PARAMS: path — the config file path to load.
 // RETURNS: *Config — parsed but unvalidated config; error if file missing or malformed.
 func loadRawFrom(path string) (*Config, error) {
@@ -473,6 +461,22 @@ func loadRawFrom(path string) (*Config, error) {
 		if err := validateUpdateRepoURL(*explicit); err != nil {
 			return nil, err
 		}
+	}
+	if value, ok := raw["roles"]; ok {
+		if _, hasDefault := raw["default_model"]; hasDefault {
+			return nil, errors.New("config must not set both \"roles\" and \"default_model\"")
+		}
+		var legacy struct {
+			Default string `json:"default"`
+			Worker  string `json:"worker"`
+		}
+		if err := json.Unmarshal(value, &legacy); err != nil {
+			return nil, fmt.Errorf("cannot parse config file: %w", err)
+		}
+		if strings.TrimSpace(legacy.Worker) != "" {
+			return nil, errors.New("legacy roles.worker is unsupported: remove it; workers inherit the parent model")
+		}
+		cfg.DefaultModel = legacy.Default
 	}
 	return cfg, nil
 }
@@ -544,11 +548,11 @@ func (c *Config) SaveTo(path string) error {
 //
 // WHAT:  Verifies that all required config fields are present and correctly formatted.
 // WHY:   The runtime must stop with a clear error if config is invalid — no fallbacks.
-// HOW:   Checks default role, provider uniqueness, model format, and provider references.
+// HOW:   Checks default model, provider uniqueness, model format, and provider references.
 // RETURNS: error — nil if valid; specific error if any check fails.
 func (c *Config) Validate() error {
-	if c.Roles.Default == "" {
-		return ErrDefaultRoleUnassigned
+	if c.DefaultModel == "" {
+		return ErrDefaultModelUnassigned
 	}
 	if err := validateProviders(c.Providers); err != nil {
 		return err
@@ -580,13 +584,8 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
-	if err := validateModelReference(c.Roles.Default, "default role", providerNames, c); err != nil {
+	if err := validateModelReference(c.DefaultModel, "default model", providerNames, c); err != nil {
 		return err
-	}
-	if c.Roles.Worker != "" {
-		if err := ValidateModelFormat(c.Roles.Worker); err != nil {
-			return fmt.Errorf("worker role: %w", err)
-		}
 	}
 	for _, model := range c.FavoriteModels {
 		if err := validateModelReference(model, "favorite model", providerNames, c); err != nil {

@@ -197,13 +197,13 @@ func (m *Manager) replayAssistantMessage(resp *provider.Response) session.Messag
 	}
 	if len(resp.ReasoningDetails) > 0 {
 		msg.ChatReasoning = &session.ChatReasoningDetails{
-			ModelID: m.Config.Roles.Default,
+			ModelID: m.Config.DefaultModel,
 			Items:   append([]json.RawMessage(nil), resp.ReasoningDetails...),
 		}
 	}
 	if len(resp.ResponsesItems) > 0 {
 		msg.ResponsesReplay = &session.ResponsesReplay{
-			ModelID: m.Config.Roles.Default,
+			ModelID: m.Config.DefaultModel,
 			Items:   append([]json.RawMessage(nil), resp.ResponsesItems...),
 		}
 	}

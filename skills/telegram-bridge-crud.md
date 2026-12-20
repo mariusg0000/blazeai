@@ -64,7 +64,7 @@ Troubleshooting:
 - Bot silent: wrong `allowed_chat_id` (only that chat answered); bot blocked or not started in chat; process down (check unit); token revoked (auth failure terminates; put new BotFather token in bridge.json).
 
 Related:
-- BlazeAI config (providers, keys, models, roles, compaction, flags, console commands) → `blazeai-help-config`
+- BlazeAI config (providers, keys, models, default model, compaction, flags, console commands) → `blazeai-help-config`
 - scheduled or headless tasks, daemons → `daemons-crud`
 - disk skills → `skill-crud`
 - explicitly dictated personal facts or standing rules → `user-info-crud`

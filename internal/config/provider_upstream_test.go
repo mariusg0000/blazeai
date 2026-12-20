@@ -85,7 +85,7 @@ func TestValidateSharedUpstreamAllowed(t *testing.T) {
 			OpenAIChat:   &OpenAIChatVariant{},
 		},
 	}
-	cfg.Roles = Roles{Default: "opencode01/shared-model"}
+	cfg.DefaultModel = "opencode01/shared-model"
 	cfg.FavoriteModels = []string{"opencode01/shared-model", "opencode02/shared-model"}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() rejected two accounts sharing an upstream: %v", err)
@@ -118,7 +118,7 @@ func TestValidateRejectsOverrideKeysOutsideUpstreamNamespace(t *testing.T) {
 						Responses: &ResponsesVariant{},
 					},
 				}},
-				Roles:            Roles{Default: "openai-gpt/gpt-5.6-luna"},
+				DefaultModel:     "openai-gpt/gpt-5.6-luna",
 				WorkerMaxTurns:   60,
 				MaxImageLongSize: 1024,
 				TerminalWidth:    100,
@@ -277,7 +277,7 @@ func TestUpstreamDoesNotRewritePersistedDisplayModelIDs(t *testing.T) {
 			OpenAIChat:   &OpenAIChatVariant{},
 		},
 	}
-	cfg.Roles = Roles{Default: "canonical/model-x"}
+	cfg.DefaultModel = "canonical/model-x"
 	cfg.FavoriteModels = []string{"canonical/model-x"}
 
 	path := filepath.Join(t.TempDir(), "config", "config.json")
@@ -303,8 +303,8 @@ func TestUpstreamDoesNotRewritePersistedDisplayModelIDs(t *testing.T) {
 	if loaded.Providers[0].Upstream != "opencode-go" {
 		t.Fatalf("loaded upstream = %q, want opencode-go", loaded.Providers[0].Upstream)
 	}
-	if loaded.Roles.Default != "canonical/model-x" || loaded.FavoriteModels[0] != "canonical/model-x" {
-		t.Fatalf("loaded model IDs = %q / %v, want canonical/model-x preserved", loaded.Roles.Default, loaded.FavoriteModels)
+	if loaded.DefaultModel != "canonical/model-x" || loaded.FavoriteModels[0] != "canonical/model-x" {
+		t.Fatalf("loaded model IDs = %q / %v, want canonical/model-x preserved", loaded.DefaultModel, loaded.FavoriteModels)
 	}
 	if _, err := loaded.ResolveModelAdapter("canonical/model-x"); err != nil {
 		t.Fatalf("ResolveModelAdapter() after load error: %v", err)

@@ -87,8 +87,8 @@ func setupManager(t *testing.T, handler http.HandlerFunc) (*Manager, *httptest.S
 	t.Helper()
 	server := httptest.NewServer(handler)
 	cfg := &config.Config{
-		Providers: []config.Provider{{Name: "test", Endpoint: server.URL, APIKey: "sk-test"}},
-		Roles:     config.Roles{Default: "test/test-model"},
+		Providers:    []config.Provider{{Name: "test", Endpoint: server.URL, APIKey: "sk-test"}},
+		DefaultModel: "test/test-model",
 		AdapterCatalog: config.ModelAdapterCatalog{Adapters: map[string]config.ModelDefinition{
 			"test/test-model": {
 				Protocol:     config.ProtocolOpenAIChat,

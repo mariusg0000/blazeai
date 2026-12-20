@@ -93,7 +93,7 @@ func (f *firstRunPrompter) ReadSecret(prompt string) (string, error) {
 //
 // WHAT:  Connects one model source through connect.Run on a default config and
 //
-//	saves it with that model as roles.default.
+//	saves it with that model as default_model.
 //
 // HOW:   A missing catalog cache is not an error (the connect menu then hides
 //
@@ -117,7 +117,7 @@ func firstRun(out io.Writer, reader *bufio.Reader) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.Roles.Default = modelID
+	cfg.DefaultModel = modelID
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

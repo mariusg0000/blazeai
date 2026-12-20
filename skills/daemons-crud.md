@@ -122,7 +122,7 @@ Troubleshooting:
 - `already running`: another run of the same daemon holds `run.lock`; check pid from journal `started` line; never delete the lock under a live process.
 
 Related:
-- BlazeAI config (providers, keys, models, roles, compaction, flags, console commands) → `blazeai-help-config`
+- BlazeAI config (providers, keys, models, default model, compaction, flags, console commands) → `blazeai-help-config`
 - disk skills → `skill-crud`
 - Telegram bridge → `telegram-bridge-crud`
 - explicitly dictated personal facts or standing rules → `user-info-crud`

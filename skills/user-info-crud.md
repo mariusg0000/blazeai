@@ -22,14 +22,14 @@ When to write:
 - Claim saved only after the write succeeds; surface tool errors.
 
 Operations (read_file, write_file, replace_block; absolute `{APP_HOME}` path):
-- Read the file first when it exists. Create it only for the triggering request, with both markers, when saving the first entry.
+- Read the file first when it exists. Create it only for the request saving the first entry, with both markers.
 - Same key: replace value. Same rule: replace, never duplicate. "Forget" removes only the matching entry; both markers stay even if a section is empty.
 - Keep unrelated lines unchanged; never reorder sections.
 - Extremely concise: keys and one-line rules only; no inventories, logs, prose.
 - Project or codebase facts: suggest `AGENTS.md` or `specs/` instead; an explicit instruction to store them here overrides.
 
 Related:
-- BlazeAI config (providers, keys, models, roles, compaction, flags, console commands) → `blazeai-help-config`
+- BlazeAI config (providers, keys, models, default model, compaction, flags, console commands) → `blazeai-help-config`
 - scheduled or headless tasks, daemons → `daemons-crud`
 - disk skills → `skill-crud`
 - Telegram bridge → `telegram-bridge-crud`

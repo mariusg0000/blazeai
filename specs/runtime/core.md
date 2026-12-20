@@ -9,7 +9,7 @@ Main agent construction, turn loop, sudo approval, model switching, transport ha
 ## Requirements
 
 ### [X] Agent construction and identity
-There is one main agent; no agent definitions or per-agent state exist. `NewAgent` resolves the model from `roles.default` (a persisted session model overrides it), builds one provider client (it also serves compaction), the prompt builder, the compaction manager, and the tool registry (shell, load_skill, replace_block, read_file, write_file, worker, compact). One stable identity derived from the session folder (`session.CacheKeyForSession`) is given to the client via `SetPromptCacheKey` and `SetResponsesIdentity`, plus the raw-capture folder; model-switch clients re-derive it. It is what opencode-go requires as `x-opencode-session`.
+There is one main agent; no agent definitions or per-agent state exist. `NewAgent` resolves the model from `default_model` (a persisted session model overrides it), builds one provider client (it also serves compaction), the prompt builder, the compaction manager, and the tool registry (shell, load_skill, replace_block, read_file, write_file, worker, compact). One stable identity derived from the session folder (`session.CacheKeyForSession`) is given to the client via `SetPromptCacheKey` and `SetResponsesIdentity`, plus the raw-capture folder; model-switch clients re-derive it. It is what opencode-go requires as `x-opencode-session`.
 Sources: `internal/runtime/runtime.go`
 
 ### [X] RunTurn loop

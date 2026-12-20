@@ -2793,10 +2793,10 @@ func (c *Console) setContextThreshold(tokens int) error {
 
 // persistActiveModel records the active model as the startup default in config.json.
 //
-// WHAT:  Sets Roles.Default to the active model and saves config.
-// HOW:   Console switches are in-memory only and NewAgent starts from Roles.Default, so the console persists after a successful switch; a save error surfaces with no fallback.
+// WHAT:  Sets DefaultModel to the active model and saves config.
+// HOW:   Console switches are in-memory only and NewAgent starts from DefaultModel, so the console persists after a successful switch; a save error surfaces with no fallback.
 func (c *Console) persistActiveModel() error {
-	c.Agent.Config.Roles.Default = c.Agent.ModelID
+	c.Agent.Config.DefaultModel = c.Agent.ModelID
 	if err := c.Agent.Config.Save(); err != nil {
 		return fmt.Errorf("cannot save config: %w", err)
 	}

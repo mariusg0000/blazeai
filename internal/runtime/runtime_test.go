@@ -112,7 +112,7 @@ func setupAgentTransport(t *testing.T, transport string, handler http.HandlerFun
 			"test/a":           {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: false, IncludeReasoningContent: true}},
 			"test/b":           {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: false, IncludeReasoningContent: true}},
 		}},
-		Roles:            config.Roles{Default: "test/test-model"},
+		DefaultModel:     "test/test-model",
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
 		MaxImageLongSize: 1024,
@@ -736,7 +736,7 @@ func TestSetModelReloadsMissingCatalogEntry(t *testing.T) {
 			"test/test-model": agent.Config.AdapterCatalog.Adapters["test/test-model"],
 			target:            {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true}},
 		}},
-		Roles:            config.Roles{Default: "test/test-model"},
+		DefaultModel:     "test/test-model",
 		FavoriteModels:   []string{"test/test-model"},
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
@@ -776,7 +776,7 @@ func TestSetModelMissingCatalogEntryAfterReloadPreservesState(t *testing.T) {
 		AdapterCatalog: config.ModelAdapterCatalog{Adapters: map[string]config.ModelDefinition{
 			"test/test-model": agent.Config.AdapterCatalog.Adapters["test/test-model"],
 		}},
-		Roles:            config.Roles{Default: "test/test-model"},
+		DefaultModel:     "test/test-model",
 		FavoriteModels:   []string{"test/test-model"},
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
@@ -853,7 +853,7 @@ func TestSetModelNonCatalogErrorDoesNotReload(t *testing.T) {
 			"test/test-model": agent.Config.AdapterCatalog.Adapters["test/test-model"],
 			target:            {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true}},
 		}},
-		Roles:            config.Roles{Default: "test/test-model"},
+		DefaultModel:     "test/test-model",
 		FavoriteModels:   []string{"test/test-model"},
 		Compaction:       config.DefaultCompaction(),
 		WorkerMaxTurns:   60,
@@ -1018,7 +1018,7 @@ func TestNewAgentBadModel(t *testing.T) {
 		Providers: []config.Provider{
 			{Name: "test", Endpoint: server.URL, APIKey: "sk-test"},
 		},
-		Roles: config.Roles{Default: "ghost/test-model"},
+		DefaultModel: "ghost/test-model",
 	}
 
 	dir := t.TempDir()
@@ -1040,7 +1040,7 @@ func TestNewAgentRejectsNonPositiveMaxContextTokens(t *testing.T) {
 		Providers: []config.Provider{
 			{Name: "test", Endpoint: server.URL, APIKey: "sk-test"},
 		},
-		Roles: config.Roles{Default: "test/test-model"},
+		DefaultModel: "test/test-model",
 	}
 
 	dir := t.TempDir()
