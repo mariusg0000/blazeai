@@ -118,6 +118,7 @@ func setupAgentTransport(t *testing.T, transport string, handler http.HandlerFun
 		MaxImageLongSize: 1024,
 		TerminalWidth:    100,
 		Search:           config.Search{Backend: "duckduckgo"},
+		SkillCatalogURL:  "https://example.com/skill-catalog.md",
 	}
 
 	dir := t.TempDir()
@@ -1001,6 +1002,8 @@ func TestNewAgent(t *testing.T) {
 	}
 	if agent.Builder == nil {
 		t.Error("Builder is nil")
+	} else if agent.Builder.SkillCatalogURL != agent.Config.SkillCatalogURL {
+		t.Errorf("Builder.SkillCatalogURL = %q, want cfg value %q", agent.Builder.SkillCatalogURL, agent.Config.SkillCatalogURL)
 	}
 }
 

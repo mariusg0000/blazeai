@@ -233,6 +233,8 @@ func newAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 		OSInfo:          platform.OSInfo(),
 		TransportName:   transportName,
 		HelperSetup:     cfg.HelperSetup,
+		Session:         sess,
+		SkillCatalogURL: cfg.SkillCatalogURL,
 	}
 
 	agent := &Agent{

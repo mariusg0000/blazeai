@@ -15,6 +15,7 @@ import (
 	"github.com/mariusg0000/blazeai/internal/helpers"
 	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/session"
+	"github.com/mariusg0000/blazeai/internal/skills"
 )
 
 // setupTestDirs creates temp directories with prompt and skill files for testing.
@@ -603,6 +604,92 @@ func TestInjectVariablesForSkillDir(t *testing.T) {
 	expected := "Run /tmp/skill/project_hub/scripts/run.py"
 	if result != expected {
 		t.Fatalf("injectVariablesForSkill() = %q, want %q", result, expected)
+	}
+}
+
+// TestInjectVariablesProjectStorageDir verifies {PROJECT_STORAGE_DIR} expands to the Blaze storage dir for the work dir.
+func TestInjectVariablesProjectStorageDir(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	workDir := "/tmp/work"
+	b := &Builder{WorkDir: workDir, OSInfo: "Linux"}
+	result, err := b.injectVariables("Storage: {PROJECT_STORAGE_DIR}/sessions")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	home, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("platform.AppHome() error: %v", err)
+	}
+	expected := "Storage: " + filepath.Join(home, "projects", platform.ProjectFolderName(workDir), "sessions")
+	if result != expected {
+		t.Fatalf("injectVariables() = %q, want %q", result, expected)
+	}
+}
+
+// TestInjectVariablesSessionDir verifies {SESSION_DIR} reads the session Folder live and renders NULL without a session.
+func TestInjectVariablesSessionDir(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	sess := &session.Session{Folder: "/tmp/session-a"}
+	b := &Builder{WorkDir: "/tmp/work", OSInfo: "Linux", Session: sess}
+	result, err := b.injectVariables("Session: {SESSION_DIR}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	if result != "Session: /tmp/session-a" {
+		t.Fatalf("injectVariables() = %q, want %q", result, "Session: /tmp/session-a")
+	}
+	// AutoName renames the folder in place; rendering must follow live.
+	sess.Folder = "/tmp/session-b"
+	result, err = b.injectVariables("Session: {SESSION_DIR}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	if result != "Session: /tmp/session-b" {
+		t.Fatalf("injectVariables() after rename = %q, want %q", result, "Session: /tmp/session-b")
+	}
+	// No session (nil or empty Folder) renders NULL.
+	for name, bb := range map[string]*Builder{
+		"nil session":  {WorkDir: "/tmp/work", OSInfo: "Linux"},
+		"empty folder": {WorkDir: "/tmp/work", OSInfo: "Linux", Session: &session.Session{}},
+	} {
+		result, err := bb.injectVariables("Session: {SESSION_DIR}")
+		if err != nil {
+			t.Fatalf("%s: injectVariables() error: %v", name, err)
+		}
+		if result != "Session: NULL" {
+			t.Fatalf("%s: injectVariables() = %q, want %q", name, result, "Session: NULL")
+		}
+	}
+}
+
+// TestInjectVariablesSkillCatalogURL verifies {SKILL_CATALOG_URL} expands from the Builder value, renders NULL when empty, and expands in skill bodies.
+func TestInjectVariablesSkillCatalogURL(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	b := &Builder{WorkDir: "/tmp/work", OSInfo: "Linux", SkillCatalogURL: "https://example.com/skill-catalog.md"}
+	result, err := b.injectVariables("Catalog: {SKILL_CATALOG_URL}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	if result != "Catalog: https://example.com/skill-catalog.md" {
+		t.Fatalf("injectVariables() = %q, want %q", result, "Catalog: https://example.com/skill-catalog.md")
+	}
+	// Empty value renders NULL.
+	b.SkillCatalogURL = ""
+	result, err = b.injectVariables("Catalog: {SKILL_CATALOG_URL}")
+	if err != nil {
+		t.Fatalf("injectVariables() error: %v", err)
+	}
+	if result != "Catalog: NULL" {
+		t.Fatalf("injectVariables() = %q, want %q", result, "Catalog: NULL")
+	}
+	// Skill-body route: RenderSkillBody expands the placeholder like {SKILL_DIR}.
+	b.SkillCatalogURL = "https://example.com/skill-catalog.md"
+	body, err := b.RenderSkillBody(&skills.Skill{Name: "depot", Body: "Catalog: {SKILL_CATALOG_URL} at {SKILL_DIR}", Dir: "/tmp/skill"})
+	if err != nil {
+		t.Fatalf("RenderSkillBody() error: %v", err)
+	}
+	if want := "Catalog: https://example.com/skill-catalog.md at /tmp/skill"; body != want {
+		t.Fatalf("RenderSkillBody() = %q, want %q", body, want)
 	}
 }
 

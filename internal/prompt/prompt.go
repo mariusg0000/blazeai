@@ -57,7 +57,9 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 //	Rules — profile rules substituted for {PROFILE_RULES} in worker mode (trimmed, verbatim, never rescanned);
 //	WorkerSkills — stored resolved skill ids for worker children, rendered in [SKILLS] in stored order (empty = no section);
 //	HelperSetup — user UX preferences for host helper installation prompts;
-//	HelperLookup — binary lookup function for helper detection (injectable for tests).
+//	HelperLookup — binary lookup function for helper detection (injectable for tests);
+//	Session — current session for {SESSION_DIR}, read live at render time (its Folder changes on AutoName); nil or empty Folder renders NULL;
+//	SkillCatalogURL — configured skill catalog URL injected as {SKILL_CATALOG_URL}; empty renders NULL.
 //
 // Dynamic template values are raw content only; templates own headings and delimiters.
 type Builder struct {
@@ -73,6 +75,8 @@ type Builder struct {
 	WorkerSkills    []string
 	HelperSetup     config.HelperSetup
 	HelperLookup    helpers.LookupFunc
+	Session         *session.Session
+	SkillCatalogURL string
 }
 
 // injectVariables replaces known variable placeholders in text with resolved values.
@@ -105,7 +109,7 @@ func (b *Builder) injectTemplateVariables(text string, extra map[string]string, 
 		`\]`, rightBracketEscape,
 	).Replace(text)
 	projectDir := ""
-	if strings.Contains(text, "{PROJECT_SKILLS_DIR}") {
+	if strings.Contains(text, "{PROJECT_SKILLS_DIR}") || strings.Contains(text, "{PROJECT_STORAGE_DIR}") {
 		projectDir, err = platform.ProjectDir(b.WorkDir)
 		if err != nil {
 			return "", err
@@ -128,11 +132,23 @@ func (b *Builder) injectTemplateVariables(text string, extra map[string]string, 
 			return filepath.Join(home, "skills")
 		case "PROJECT_SKILLS_DIR":
 			return filepath.Join(projectDir, "skills")
+		case "PROJECT_STORAGE_DIR":
+			return projectDir
 		case "WORK_DIR":
 			if b.WorkDir == "" {
 				return "NULL"
 			}
 			return b.WorkDir
+		case "SESSION_DIR":
+			if b.Session == nil || b.Session.Folder == "" {
+				return "NULL"
+			}
+			return b.Session.Folder
+		case "SKILL_CATALOG_URL":
+			if b.SkillCatalogURL == "" {
+				return "NULL"
+			}
+			return b.SkillCatalogURL
 		case "OS_INFO":
 			return b.OSInfo
 		case "OS":
