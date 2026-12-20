@@ -263,6 +263,106 @@ func TestValidateSkillCatalogURL(t *testing.T) {
 	}
 }
 
+// TestLoadRawFromUpdateRepoURL verifies update_repo_url absence, acceptance,
+// and rejection in loadRawFrom, mirroring TestLoadRawFromSkillCatalogURL.
+func TestLoadRawFromUpdateRepoURL(t *testing.T) {
+	tests := []struct {
+		name       string
+		configJSON string
+		wantURL    string
+		wantErr    string
+	}{
+		{name: "absent is empty", configJSON: `{}`, wantURL: ""},
+		{
+			name:       "explicit valid preserved",
+			configJSON: `{"update_repo_url":"https://github.com/mariusg0000/blazeai"}`,
+			wantURL:    "https://github.com/mariusg0000/blazeai",
+		},
+		{
+			name:       "trailing slash preserved",
+			configJSON: `{"update_repo_url":"https://github.com/mariusg0000/blazeai/"}`,
+			wantURL:    "https://github.com/mariusg0000/blazeai/",
+		},
+		{name: "empty rejects", configJSON: `{"update_repo_url":""}`, wantErr: "update_repo_url must not be empty"},
+		{name: "whitespace rejects", configJSON: `{"update_repo_url":"   "}`, wantErr: "update_repo_url must not be empty"},
+		{name: "null rejects", configJSON: `{"update_repo_url":null}`, wantErr: "update_repo_url must not be empty"},
+		{name: "http rejects", configJSON: `{"update_repo_url":"http://github.com/mariusg0000/blazeai"}`, wantErr: "update repo URL must use the https scheme"},
+		{name: "numeric rejects", configJSON: `{"update_repo_url":42}`, wantErr: "cannot parse config"},
+		{name: "object rejects", configJSON: `{"update_repo_url":{"url":"x"}}`, wantErr: "cannot parse config"},
+		{name: "non-github host rejects", configJSON: `{"update_repo_url":"https://example.com/mariusg0000/blazeai"}`, wantErr: "update repo URL must be a github.com URL"},
+		{name: "owner-only path rejects", configJSON: `{"update_repo_url":"https://github.com/mariusg0000"}`, wantErr: "update repo URL must have path /<owner>/<repo>"},
+		{name: "extra path segment rejects", configJSON: `{"update_repo_url":"https://github.com/mariusg0000/blazeai/extra"}`, wantErr: "update repo URL must have path /<owner>/<repo>"},
+		{name: "query rejects", configJSON: `{"update_repo_url":"https://github.com/mariusg0000/blazeai?x=1"}`, wantErr: "update repo URL must not contain a query"},
+		{name: "fragment rejects", configJSON: `{"update_repo_url":"https://github.com/mariusg0000/blazeai#latest"}`, wantErr: "update repo URL must not contain a fragment"},
+		{name: "userinfo rejects", configJSON: `{"update_repo_url":"https://user:pass@github.com/mariusg0000/blazeai"}`, wantErr: "update repo URL must not contain userinfo"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(test.configJSON), 0600); err != nil {
+				t.Fatalf("cannot write config: %v", err)
+			}
+			cfg, err := loadRawFrom(path)
+			if test.wantErr != "" {
+				if err == nil {
+					t.Fatalf("loadRawFrom() expected error containing %q, got nil", test.wantErr)
+				}
+				if !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("loadRawFrom() error = %v, want containing %q", err, test.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadRawFrom() unexpected error: %v", err)
+			}
+			if cfg.UpdateRepoURL != test.wantURL {
+				t.Fatalf("UpdateRepoURL = %q, want %q", cfg.UpdateRepoURL, test.wantURL)
+			}
+		})
+	}
+}
+
+// TestValidateUpdateRepoURL verifies Validate rejects invalid update repo URLs
+// and accepts valid ones, mirroring TestValidateSkillCatalogURL.
+func TestValidateUpdateRepoURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		url     string
+		wantErr string
+	}{
+		{name: "valid", url: "https://github.com/mariusg0000/blazeai"},
+		{name: "valid trailing slash", url: "https://github.com/mariusg0000/blazeai/"},
+		{name: "http scheme", url: "http://github.com/mariusg0000/blazeai", wantErr: "update repo URL must use the https scheme"},
+		{name: "non-github host", url: "https://example.com/mariusg0000/blazeai", wantErr: "update repo URL must be a github.com URL"},
+		{name: "userinfo", url: "https://user:pass@github.com/mariusg0000/blazeai", wantErr: "update repo URL must not contain userinfo"},
+		{name: "query", url: "https://github.com/mariusg0000/blazeai?x=1", wantErr: "update repo URL must not contain a query"},
+		{name: "fragment", url: "https://github.com/mariusg0000/blazeai#latest", wantErr: "update repo URL must not contain a fragment"},
+		{name: "owner-only path", url: "https://github.com/mariusg0000", wantErr: "update repo URL must have path /<owner>/<repo>"},
+		{name: "extra path segment", url: "https://github.com/mariusg0000/blazeai/extra", wantErr: "update repo URL must have path /<owner>/<repo>"},
+		{name: "dot segment", url: "https://github.com/../blazeai", wantErr: "update repo URL must have path /<owner>/<repo>"},
+		{name: "parse error", url: "https://github.com/%zz", wantErr: "invalid update repo URL"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.UpdateRepoURL = test.url
+			err := cfg.Validate()
+			if test.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() expected error containing %q, got nil", test.wantErr)
+			}
+			if !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("Validate() error = %v, want containing %q", err, test.wantErr)
+			}
+		})
+	}
+}
+
 // TestValidateValid verifies that a complete valid config passes validation.
 func TestValidateValid(t *testing.T) {
 	cfg := validConfig()

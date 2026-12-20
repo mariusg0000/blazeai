@@ -62,7 +62,7 @@ and say an update was installed and a restart is needed. Clean versions only.
   `Result.Message()` via `a.Handler.OnSystem` when non-empty and handler set.
 
 ## Tasks
-### [ ] 1. Config `update_repo_url` — optional key, validated when present
+### [X] 1. Config `update_repo_url` — optional validated key, absent = not configured
 - Scope: `internal/config/config.go`, `internal/config/config_test.go`. Out: engine, runtime, docs.
 - Acceptance: absent key → `""`; valid `https://github.com/owner/repo` accepted;
   load rejects empty/whitespace/null, http, non-github host, query/fragment/
@@ -70,7 +70,7 @@ and say an update was installed and a restart is needed. Clean versions only.
   existing config tests pass.
 - Specs: `specs/platform/config.md` (task 4).
 
-### [ ] 2. Update engine — `internal/update` Check with cascade, throttle, verified atomic install
+### [X] 2. Update engine — `internal/update` Check with cascade, throttle, verified atomic install
 - Scope: new `internal/update/update.go` (+ tests in same package). Out: config, runtime, main, telegram.
 - Acceptance: non-clean current version → Skipped, zero network; fresh attempt
   state → Skipped, no network; stale state → attempt recorded; default location

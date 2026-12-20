@@ -255,6 +255,7 @@ type Config struct {
 	AdapterCatalog   ModelAdapterCatalog `json:"-"`
 	CatalogURL       string              `json:"catalog_url,omitempty"`
 	SkillCatalogURL  string              `json:"skill_catalog_url,omitempty"`
+	UpdateRepoURL    string              `json:"update_repo_url,omitempty"`
 	RemoteCatalog    *RemoteModelCatalog `json:"-"`
 	FavoriteModels   []string            `json:"favorite_models"`
 	Roles            Roles               `json:"roles"`
@@ -478,6 +479,18 @@ func loadRawFrom(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	if value, ok := raw["update_repo_url"]; ok {
+		var explicit *string
+		if err := json.Unmarshal(value, &explicit); err != nil {
+			return nil, fmt.Errorf("cannot parse config file: %w", err)
+		}
+		if explicit == nil || strings.TrimSpace(*explicit) == "" {
+			return nil, errors.New("update_repo_url must not be empty")
+		}
+		if err := validateUpdateRepoURL(*explicit); err != nil {
+			return nil, err
+		}
+	}
 	return cfg, nil
 }
 
@@ -567,6 +580,11 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
+	if c.UpdateRepoURL != "" {
+		if err := validateUpdateRepoURL(c.UpdateRepoURL); err != nil {
+			return err
+		}
+	}
 	providerNames := providerNameSet(c.Providers)
 	providerUpstreams := providerUpstreamSet(c.Providers)
 	for pattern, definition := range c.AdapterCatalog.Adapters {
@@ -605,6 +623,64 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("compaction.maxContextTokens must be at least 1")
 	}
 	return c.Search.validate()
+}
+
+// validateUpdateRepoURL checks the optional update repository URL.
+//
+// WHAT:  Requires the https scheme, host exactly github.com, no userinfo,
+//
+//	query, or fragment, and path /<owner>/<repo> with one optional trailing slash.
+//
+// HOW:   Each path segment must match [A-Za-z0-9_.-]+ and must not be "." or "..".
+func validateUpdateRepoURL(rawURL string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid update repo URL: %w", err)
+	}
+	if parsed.Scheme != "https" {
+		return fmt.Errorf("update repo URL must use the https scheme")
+	}
+	if parsed.Host != "github.com" {
+		return fmt.Errorf("update repo URL must be a github.com URL")
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("update repo URL must not contain userinfo")
+	}
+	if parsed.RawQuery != "" {
+		return fmt.Errorf("update repo URL must not contain a query")
+	}
+	if parsed.Fragment != "" {
+		return fmt.Errorf("update repo URL must not contain a fragment")
+	}
+	path := strings.TrimSuffix(parsed.Path, "/")
+	segments := strings.Split(path, "/")
+	if len(segments) != 3 || segments[0] != "" || segments[1] == "" || segments[2] == "" {
+		return fmt.Errorf("update repo URL must have path /<owner>/<repo>")
+	}
+	for _, segment := range segments[1:] {
+		if segment == "." || segment == ".." || !isValidUpdateRepoPathSegment(segment) {
+			return fmt.Errorf("update repo URL must have path /<owner>/<repo>")
+		}
+	}
+	return nil
+}
+
+// isValidUpdateRepoPathSegment reports whether segment matches [A-Za-z0-9_.-]+.
+func isValidUpdateRepoPathSegment(segment string) bool {
+	if segment == "" {
+		return false
+	}
+	for _, r := range segment {
+		switch {
+		case r >= 'A' && r <= 'Z':
+		case r >= 'a' && r <= 'z':
+		case r >= '0' && r <= '9':
+		case r == '_' || r == '.' || r == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // validate checks the backend name and that a keyed backend has its key.
