@@ -263,7 +263,7 @@ type SearchKeys struct {
 // RETURNS: Compaction — populated with spec defaults.
 func DefaultCompaction() Compaction {
 	return Compaction{
-		MaxContextTokens: 100000,
+		MaxContextTokens: 55000,
 	}
 }
 

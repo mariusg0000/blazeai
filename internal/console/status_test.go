@@ -15,6 +15,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/platform"
 )
 
@@ -457,6 +458,44 @@ func TestRefreshContextMaxLlamaCpp(t *testing.T) {
 	c.refreshContextMax()
 	if c.contextMax != 128000 || c.contextMaxModel != c.Agent.ModelID {
 		t.Fatalf("contextMax = %d for %q, want 128000 for active model", c.contextMax, c.contextMaxModel)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("refresh printed output: %q", out.String())
+	}
+}
+
+// TestRefreshContextMaxLowersThresholdOverCap verifies a probed local max lowers
+// an over-cap threshold to 88% of the max and persists it.
+func TestRefreshContextMaxLowersThresholdOverCap(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/props" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"default_generation_settings":{"n_ctx":128000}}`)
+	}))
+	defer srv.Close()
+
+	c, out := newConsole(mockAgent(t))
+	c.Agent.Config.Providers[0].Server = "llamacpp"
+	c.Agent.Config.Providers[0].Endpoint = srv.URL + "/v1"
+	c.Agent.Config.Providers[0].AuthType = config.NoAuthType
+	c.Agent.Config.Providers[0].APIKey = ""
+	c.Agent.SetMaxContextTokens(200000)
+	c.Agent.Config.Compaction.MaxContextTokens = 200000
+	c.refreshContextMax()
+	if c.contextMax != 128000 || c.contextMaxModel != c.Agent.ModelID {
+		t.Fatalf("contextMax = %d for %q, want 128000 for active model", c.contextMax, c.contextMaxModel)
+	}
+	if got := c.Agent.MaxContextTokens(); got != 112640 {
+		t.Fatalf("agent threshold = %d, want 112640", got)
+	}
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load() error: %v", err)
+	}
+	if loaded.Compaction.MaxContextTokens != 112640 {
+		t.Fatalf("saved threshold = %d, want 112640", loaded.Compaction.MaxContextTokens)
 	}
 	if out.Len() != 0 {
 		t.Fatalf("refresh printed output: %q", out.String())

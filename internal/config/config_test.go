@@ -1111,11 +1111,11 @@ func TestNeedsFirstRunAtConfigured(t *testing.T) {
 // TestDefaultCompaction verifies spec default values.
 func TestDefaultCompaction(t *testing.T) {
 	c := DefaultCompaction()
-	if c.MaxContextTokens != 100000 {
-		t.Errorf("MaxContextTokens = %d, want 100000", c.MaxContextTokens)
+	if c.MaxContextTokens != 55000 {
+		t.Errorf("MaxContextTokens = %d, want 55000", c.MaxContextTokens)
 	}
-	if got := c.SummaryMaxBytes(); got != 20000 {
-		t.Errorf("SummaryMaxBytes() = %d, want 20000", got)
+	if got := c.SummaryMaxBytes(); got != 11000 {
+		t.Errorf("SummaryMaxBytes() = %d, want 11000", got)
 	}
 }
 
@@ -1131,8 +1131,8 @@ func TestDefault(t *testing.T) {
 	if len(cfg.Providers) != 0 {
 		t.Errorf("Default() Providers = %d, want 0", len(cfg.Providers))
 	}
-	if cfg.Compaction.MaxContextTokens != 100000 {
-		t.Errorf("Default() Compaction.MaxContextTokens = %d, want 100000", cfg.Compaction.MaxContextTokens)
+	if cfg.Compaction.MaxContextTokens != 55000 {
+		t.Errorf("Default() Compaction.MaxContextTokens = %d, want 55000", cfg.Compaction.MaxContextTokens)
 	}
 }
 

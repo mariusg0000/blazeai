@@ -232,7 +232,7 @@ func TestContextBelowThreshold(t *testing.T) {
 	srv := newServer(t, serverOpts{nCtx: 4096})
 	cfg := config.Default()
 	_, _, err := run(t, cfg, "1", "1", srv.URL+"/v1", "1", "y", "n")
-	if err == nil || !strings.Contains(err.Error(), "4096") || !strings.Contains(err.Error(), "100000") || !strings.Contains(err.Error(), "/ctx") {
+	if err == nil || !strings.Contains(err.Error(), "4096") || !strings.Contains(err.Error(), "55000") || !strings.Contains(err.Error(), "/ctx") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(cfg.Providers) != 0 || len(cfg.AdapterCatalog.Adapters) != 0 {

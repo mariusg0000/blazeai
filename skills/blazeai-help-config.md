@@ -55,7 +55,7 @@ config.json (atomic, 0600); every accepted key:
  "skill_catalog_url": "https://example.invalid/catalog.md",
  "favorite_models": ["display-prefix/model-name"],
  "default_model": "display-prefix/model-name",
- "compaction": {"maxContextTokens": 100000},
+ "compaction": {"maxContextTokens": 55000},
  "worker_max_turns": 60, "max_image_long_size": 1200, "terminal_width": 100, "search": {"backend": "duckduckgo", "keys": {"brave": "", "serper": ""}}, "debugPrompt": false}
 ```
 - `providers`: endpoint and credentials. `name` unique; model-ID prefix unless `alias` set. `alias`: display only; no whitespace, `/`, `|`, `*`; no collision with a name or alias. `upstream`: canonical adapter identity shared by sibling accounts of one service (multi-account); adapters and catalog keyed on effective upstream (`upstream`, else `name`), never on alias. `auth_type: "oauth"` replaces `api_key` with an `oauth` object (written only by `/connect` or `-auth-openai`; ChatGPT accounts upstream `openai-chatgpt-oauth`, default alias `openai-gpt`). `auth_type: "none"`: keyless local server, empty `api_key`, no Authorization header. No fallback between providers or endpoints.

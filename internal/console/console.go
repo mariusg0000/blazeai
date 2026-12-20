@@ -659,11 +659,23 @@ func (c *Console) showSwitchStatus(msg string) {
 	c.editor.SetNotify(msg)
 }
 
+// contextThresholdCap returns 88% of the probed local context max for the active model.
+//
+// WHAT:  Caps the compaction threshold at contextMax*88/100 for a matching model.
+// RETURNS: cap in tokens; 0 = no cap (unknown max, or probed for another model).
+func (c *Console) contextThresholdCap() int {
+	if c.contextMax > 0 && c.contextMaxModel == c.Agent.ModelID {
+		return c.contextMax * 88 / 100
+	}
+	return 0
+}
+
 // refreshContextMax caches the local server context window for the active model.
 //
 // WHAT:  Stores the llama.cpp/vLLM/Ollama/LM Studio window in contextMax; 0 when unknown.
 // WHY:   The status bar shows the max only for the model it was probed for.
 // HOW:   Probe is bounded to 2 s; errors are silent and store 0, so no message is printed.
+// A threshold over the probed cap is lowered to the cap immediately.
 func (c *Console) refreshContextMax() {
 	c.contextMax = 0
 	c.contextMaxModel = c.Agent.ModelID
@@ -674,6 +686,11 @@ func (c *Console) refreshContextMax() {
 		return
 	}
 	c.contextMax = n
+	if cap := c.contextThresholdCap(); cap > 0 && c.Agent.MaxContextTokens() > cap {
+		if err := c.setContextThreshold(cap); err != nil {
+			c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Context threshold error: %v", err)))
+		}
+	}
 }
 
 // formatCompactInt returns a shorter human-readable token count such as 12.3k.
@@ -2783,6 +2800,9 @@ func (c *Console) turnContextThreshold(delta int) {
 // WHAT:  Updates the live agent threshold and the console compaction setting, then saves config.
 // PARAMS: tokens — validated threshold within the shared bounds.
 func (c *Console) setContextThreshold(tokens int) error {
+	if cap := c.contextThresholdCap(); cap > 0 && tokens > cap {
+		tokens = cap
+	}
 	c.Agent.SetMaxContextTokens(tokens)
 	c.Agent.Config.Compaction.MaxContextTokens = tokens
 	if err := c.Agent.Config.Save(); err != nil {
@@ -2981,7 +3001,7 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 		if err := c.setContextThreshold(tokens); err != nil {
 			return true, false, err
 		}
-		fmt.Fprintf(c.Out, "Context threshold set to %d tokens\n", tokens)
+		fmt.Fprintf(c.Out, "Context threshold set to %d tokens\n", c.Agent.MaxContextTokens())
 		return true, false, nil
 	case "/cd":
 		if arg == "" {

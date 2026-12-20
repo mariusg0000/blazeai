@@ -76,6 +76,84 @@ func TestCtxCommandSetsAgentAndConfig(t *testing.T) {
 	}
 }
 
+// TestSetContextThresholdCap verifies a known probed local max caps the threshold
+// at 88% of the max; unknown or mismatched max imposes no cap.
+func TestSetContextThresholdCap(t *testing.T) {
+	t.Run("matching probed max clamps to 88 percent", func(t *testing.T) {
+		c, _ := newConsole(mockAgent(t))
+		c.contextMax = 128000
+		c.contextMaxModel = c.Agent.ModelID
+		if err := c.setContextThreshold(200000); err != nil {
+			t.Fatalf("setContextThreshold() error: %v", err)
+		}
+		if got := c.Agent.MaxContextTokens(); got != 112640 {
+			t.Fatalf("agent threshold = %d, want 112640", got)
+		}
+		if got := c.Agent.Config.Compaction.MaxContextTokens; got != 112640 {
+			t.Fatalf("config threshold = %d, want 112640", got)
+		}
+		loaded, err := config.Load()
+		if err != nil {
+			t.Fatalf("config.Load() error: %v", err)
+		}
+		if loaded.Compaction.MaxContextTokens != 112640 {
+			t.Fatalf("saved threshold = %d, want 112640", loaded.Compaction.MaxContextTokens)
+		}
+	})
+	t.Run("below cap unchanged", func(t *testing.T) {
+		c, _ := newConsole(mockAgent(t))
+		c.contextMax = 128000
+		c.contextMaxModel = c.Agent.ModelID
+		if err := c.setContextThreshold(100000); err != nil {
+			t.Fatalf("setContextThreshold() error: %v", err)
+		}
+		if got := c.Agent.MaxContextTokens(); got != 100000 {
+			t.Fatalf("agent threshold = %d, want 100000", got)
+		}
+	})
+	for _, tc := range []struct {
+		name       string
+		max        int
+		otherModel bool
+	}{
+		{"unknown max", 0, false},
+		{"mismatched model", 128000, true},
+	} {
+		t.Run(tc.name+" imposes no cap", func(t *testing.T) {
+			c, _ := newConsole(mockAgent(t))
+			c.contextMax = tc.max
+			c.contextMaxModel = c.Agent.ModelID
+			if tc.otherModel {
+				c.contextMaxModel = "other/model"
+			}
+			if err := c.setContextThreshold(200000); err != nil {
+				t.Fatalf("setContextThreshold() error: %v", err)
+			}
+			if got := c.Agent.MaxContextTokens(); got != 200000 {
+				t.Fatalf("agent threshold = %d, want 200000", got)
+			}
+		})
+	}
+}
+
+// TestCtxCommandClampsToProbedCap verifies /ctx over the probed cap applies the
+// cap and the confirmation prints the applied value.
+func TestCtxCommandClampsToProbedCap(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.contextMax = 128000
+	c.contextMaxModel = c.Agent.ModelID
+	handled, _, err := c.handleCommand("/ctx 200k")
+	if err != nil || !handled {
+		t.Fatalf("/ctx 200k handled=%v err=%v", handled, err)
+	}
+	if got := c.Agent.MaxContextTokens(); got != 112640 {
+		t.Fatalf("agent threshold = %d, want 112640", got)
+	}
+	if !strings.Contains(out.String(), "112640") {
+		t.Fatalf("/ctx confirmation missing applied cap: %q", out.String())
+	}
+}
+
 // TestContextThresholdShortcuts verifies Ctrl+Up/Down step by 1000 tokens, stop at
 // the shared bounds, and persist the new value.
 func TestContextThresholdShortcuts(t *testing.T) {
