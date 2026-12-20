@@ -16,7 +16,7 @@ Rationale: generated classification labels cost ~25–30 tokens per block on eve
 Sources: `internal/prompt/prompt.go`, `prompts/sysprompt.md`, `prompts/transport.console.md`, `prompts/transport.telegram.md`, `prompts/transport.daemon.md`, `prompts/worker.md`, `prompts/readme.md`
 
 ### [X] Variables
-Pattern `{NAME}`; escapes `\{ \} \[ \]`; unknown placeholders stay unchanged; single-pass substitution (injected content is never rescanned). Built-ins: APP_HOME, GLOBAL_SKILLS_DIR, PROJECT_SKILLS_DIR, WORK_DIR, OS_INFO, OS, SKILL_DIR, TRANSPORT_PROMPT. Template values: HOST_HELPERS_AVAILABLE/OPTIONAL, SKILLS_AVAILABLE, TRANSPORT_NAME, AGENTS_CONTENT, USER_INFO, USER_RULES, REQUEST (worker prompt only).
+Pattern `{NAME}`; escapes `\{ \} \[ \]`; unknown placeholders stay unchanged; single-pass substitution (injected content is never rescanned). Built-ins: APP_HOME, GLOBAL_SKILLS_DIR, PROJECT_SKILLS_DIR, PROJECT_STORAGE_DIR, WORK_DIR, SESSION_DIR, OS_INFO, OS, SKILL_DIR, TRANSPORT_PROMPT, SKILL_CATALOG_URL. `SKILL_CATALOG_URL` = config `skill_catalog_url` (omitted = default depot catalog URL); empty Builder value renders `NULL`. Template values: HOST_HELPERS_AVAILABLE/OPTIONAL, SKILLS_AVAILABLE, TRANSPORT_NAME, AGENTS_CONTENT, USER_INFO, USER_RULES, REQUEST (worker prompt only).
 Sources: `internal/prompt/prompt.go`
 
 ### [X] Host helpers

@@ -83,6 +83,8 @@ limits, and splits the file at the markers into raw `{USER_INFO}` and
 | `{USER_RULES}` | Optional main-only `{APP_HOME}/user/user-info.md` `[USER RULES]` section content (raw trimmed value) under the template `[USER RULES]` heading | Missing or trimmed-empty resolves empty; template heading still renders; existing-file read errors fail the build |
 | `{AGENTS_CONTENT}` | Optional project directives (`AGENTS.md`, else `CLAUDE.md`) after variable expansion (raw) | Missing or empty resolves empty; template `[PROJECT DIRECTIVES]` heading still renders |
 | `{SKILL_DIR}` | Per-skill directory expansion before `load_skill` returns a body | Real disk directory for global/project skills; empty for builtin skills |
+| `{PROJECT_STORAGE_DIR}` | Blaze storage dir for the current work dir (`{APP_HOME}/projects/<sanitized work dir>`, from `Builder.WorkDir`) | Computed only when the placeholder appears; app-home errors fail the build |
+| `{SESSION_DIR}` | Current session folder from `Builder.Session.Folder`, read live at render time (folder renames on auto-name apply) | `NULL` when no session is bound or its folder is empty |
 
 Required embedded sources are `sysprompt.md`, the selected
 `sysprompt.{os}.md`, and the selected main-runtime transport prompt. Missing

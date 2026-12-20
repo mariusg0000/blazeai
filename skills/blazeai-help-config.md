@@ -36,7 +36,7 @@ Usage:
 - Daemons: `{APP_HOME}/daemons/<name>.md` (frontmatter `model`, `schedule` cron subset, `timeout`, `dir`, `max_context_tokens`, optional `persistent`, `retain` + task body); `blazeai -daemons` runs due ones as headless one-turn children; logs `daemons/<name>/run-*.log`. Details: `daemons-crud`.
 
 Files (`{APP_HOME}` = `~/blazeai`):
-- `config/config.json`: providers, catalog URL, favorites, roles, compaction, helpers, search, worker turns, image size, prompt debugging; restart after edit.
+- `config/config.json`: providers, catalog URLs (model + skill depot), favorites, roles, compaction, helpers, search, worker turns, image size, prompt debugging; restart after edit.
 - `config/model_adapters.json`: user adapters `{"adapters": {...}}`; re-select the model after edit.
 - `telegram/<instance>/bridge.json`: bot token, allowed chat, workdir, threshold; restart bridge. Details: `telegram-bridge-crud`.
 - `profiles/<name>.json`: exec profile, strict JSON, all keys optional: `model` (must resolve; default `roles.worker`, else `roles.default`), `reasoning` (one of the model's levels), `max_context_tokens` (compaction threshold), `timeout` (minutes 5–120, default 20), `max_turns` (default `worker_max_turns`). Unknown key, wrong type, out-of-range: error. Missing profile file: error.
@@ -52,6 +52,7 @@ config.json (atomic, 0600); every accepted key:
 ```json
 {"providers": [{"name": "provider-name", "alias": "display-prefix", "upstream": "canonical-adapter-identity", "endpoint": "https://provider.example/v1", "api_key": "REPLACE_WITH_SECRET"}],
  "catalog_url": "https://example.invalid/model_adapters.json",
+ "skill_catalog_url": "https://example.invalid/catalog.md",
  "favorite_models": ["display-prefix/model-name"],
  "roles": {"default": "display-prefix/model-name", "worker": "display-prefix/model-name"},
  "compaction": {"maxContextTokens": 100000},
@@ -60,6 +61,7 @@ config.json (atomic, 0600); every accepted key:
 ```
 - `providers`: endpoint and credentials. `name` unique; model-ID prefix unless `alias` set. `alias`: display only; no whitespace, `/`, `|`, `*`; no collision with a name or alias. `upstream`: canonical adapter identity shared by sibling accounts of one service (multi-account); adapters and catalog keyed on effective upstream (`upstream`, else `name`), never on alias. `auth_type: "oauth"` replaces `api_key` with an `oauth` object (written only by `/connect` or `-auth-openai`; ChatGPT accounts upstream `openai-chatgpt-oauth`, default alias `openai-gpt`). `auth_type: "none"`: keyless local server, empty `api_key`, no Authorization header. No fallback between providers or endpoints.
 - `catalog_url`: overrides catalog source; omitted = default (`mariusg0000/model-adapters` on GitHub). When present: non-empty, https, no userinfo, no fragment.
+- `skill_catalog_url`: overrides skill depot catalog source; omitted = default depot catalog. When present: non-empty valid https URL, no userinfo, no fragment. Edit via targeted key only, never read/print whole config; restart required.
 - `favorite_models`: `Ctrl+\` rotation, display-prefix form, must resolve.
 - `roles.default`: required; interactive turns and compaction. `roles.worker`: worker model; omitted = inherit main model at launch.
 - `compaction.maxContextTokens`: console threshold (Telegram `bridge.json` and daemon frontmatter have their own; workers inherit parent's). `/ctx` and `Ctrl+Up/Down` change it live and save it. Must not exceed the model server's real context.
