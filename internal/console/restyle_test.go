@@ -60,14 +60,14 @@ func TestToolLineStatusSuffixes(t *testing.T) {
 	}
 }
 
-// TestMarkdownRowsRestyled verifies bullets, numbered items, and code rows after the margin.
+// TestMarkdownRowsRestyled verifies bullets and numbered items after the margin, verbatim rows flush-left.
 func TestMarkdownRowsRestyled(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnContent("text\n- a\n  - b\n10. c\n```\n**x**\n```\n")
 	c.stopSpinner()
 
 	plain := stripANSICodes(out.String())
-	for _, want := range []string{"  • a\n", "    • b\n", "  10. c\n", "    **x**\n"} {
+	for _, want := range []string{"  • a\n", "    • b\n", "  10. c\n", "**x**\n"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing %q in %q", want, plain)
 		}

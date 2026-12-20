@@ -218,7 +218,7 @@ func TestReplaySessionFull(t *testing.T) {
 		t.Error("spinner label in replay")
 	}
 	pos := -1
-	for _, want := range []string{"Session summary", "│ Goal: test", "│     code", "❯ hi", "●", "hello x", "Reading file", "✓", "done"} {
+	for _, want := range []string{"Session summary", "│ Goal: test", "│ ```", "│ code", "│ ```", "❯ hi", "●", "hello x", "Reading file", "✓", "done"} {
 		i := strings.Index(out[pos+1:], want)
 		if i < 0 {
 			t.Fatalf("missing or out of order %q in:\n%s", want, out)

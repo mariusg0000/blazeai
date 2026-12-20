@@ -94,32 +94,22 @@ func TestWrapOverWideWordSplit(t *testing.T) {
 	}
 }
 
-// TestWrapCodeBlock verifies code rows longer than the width wrap at the width under the code indent.
+// TestWrapCodeBlock verifies fenced verbatim rows are never wrapped by the application.
 func TestWrapCodeBlock(t *testing.T) {
 	code := "a " + strings.Repeat("y", 150)
-	rows := wrapRows(t, 80, "```\n"+code+"\n```\n")
-	var codeRows []string
+	rows := wrapRows(t, 80, "```copyable\n"+code+"\n```\n")
+	found := false
 	for _, row := range rows {
-		if strings.ContainsAny(row, "ay") {
-			codeRows = append(codeRows, row)
+		if row == code {
+			found = true
 		}
 	}
-	if len(codeRows) != 3 {
-		t.Fatalf("code rows = %d, want 3: %q", len(codeRows), rows)
+	if !found {
+		t.Fatalf("verbatim row not kept whole at column 0: %q", rows)
 	}
-	for i, row := range codeRows {
-		if len(row) > 79 {
-			t.Errorf("code row %d has %d columns: %q", i, len(row), row)
-		}
-		if i > 0 && !strings.HasPrefix(row, "    y") {
-			t.Errorf("continuation %d not under code indent: %q", i, row)
-		}
-		if strings.Contains(row, "│") {
-			t.Errorf("code row %d has a bar: %q", i, row)
-		}
-	}
-	if got := strings.Count(strings.Join(codeRows, ""), "y"); got != 150 {
-		t.Errorf("code has %d y, want 150: %q", got, codeRows)
+	plain := strings.Join(rows, "\n")
+	if !strings.Contains(plain, "```copyable") || !strings.HasSuffix(plain, "```") {
+		t.Errorf("fence delimiters missing: %q", rows)
 	}
 }
 

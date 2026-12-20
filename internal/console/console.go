@@ -116,7 +116,7 @@ type Console struct {
 	summaryRows              bool // rows are the replayed session summary (│ gutter)
 	assistantContentRendered bool
 	contentBuffer            string
-	inCodeBlock              bool
+	inVerbatimBlock          bool   // inside a fenced verbatim (copyable) block
 	lineFlushed              bool   // the current source line was partly written; its rest is inline text
 	proseCol                 int    // visible column of the open prose row
 	proseStart               int    // content column of the open prose row
@@ -873,12 +873,14 @@ func (c *Console) showStartupSplash() {
 		if len(diags) > 0 {
 			fmt.Fprintf(c.Out, "  compat: %d unparseable legacy\n", len(diags))
 		}
-		if len(all) > 0 {
-			names := skills.SortedNames(all)
-			displayNames := make([]string, len(names))
-			for i, name := range names {
-				displayNames[i] = formatSkillName(name)
+		displayNames := make([]string, 0, len(all))
+		for _, name := range skills.SortedNames(all) {
+			if strings.HasPrefix(name, "builtin/") {
+				continue // Splash lists disk skills only; builtin skills stay in the prompt.
 			}
+			displayNames = append(displayNames, formatSkillName(name))
+		}
+		if len(displayNames) > 0 {
 			c.writeFlowList(displayNames, width)
 		} else {
 			fmt.Fprintln(c.Out, "  (none)")
@@ -977,7 +979,7 @@ func (c *Console) replaySession() {
 				c.renderLine(line, true)
 			}
 			c.summaryRows = false
-			c.inCodeBlock = false
+			c.inVerbatimBlock = false
 			fmt.Fprintln(c.Out, c.color(colorDim, strings.Repeat("─", dividerWidth)))
 			fmt.Fprintln(c.Out)
 		}
@@ -1417,7 +1419,7 @@ func (c *Console) renderContent(delta string) {
 		c.renderLine(line, true)
 		c.contentBuffer = c.contentBuffer[idx+1:]
 	}
-	if c.contentBuffer != "" && !c.inCodeBlock && !shouldBufferMarkdownLine(c.contentBuffer) {
+	if c.contentBuffer != "" && !c.inVerbatimBlock && !shouldBufferMarkdownLine(c.contentBuffer) {
 		// The trailing word (from the last space on) stays buffered until its end is known.
 		if cut := strings.LastIndexByte(c.contentBuffer, ' '); cut > 0 {
 			if !c.lineFlushed {
@@ -2241,21 +2243,14 @@ func (c *Console) renderLine(line string, terminated bool) {
 	trimmed := strings.TrimSpace(line)
 
 	if strings.HasPrefix(trimmed, "```") {
-		c.inCodeBlock = !c.inCodeBlock
-		if terminated {
-			c.writeRenderedLine("", true)
-		}
+		// Every fenced block is verbatim: dim delimiters frame it, content stays character-exact.
+		c.inVerbatimBlock = !c.inVerbatimBlock
+		c.writeVerbatimLine(trimmed, terminated, true)
 		return
 	}
 
-	if c.inCodeBlock {
-		// Code rows are indented past the margin and wrap at the prose width under the indent.
-		indent := "  "
-		if c.summaryRows {
-			indent = "    "
-		}
-		c.proseHang = c.hangFor(indent)
-		c.writeProse(indent+line, terminated)
+	if c.inVerbatimBlock {
+		c.writeVerbatimLine(line, terminated, false)
 		return
 	}
 
@@ -2318,6 +2313,42 @@ func (c *Console) writeRenderedLine(text string, terminated bool) {
 	}
 	fmt.Fprint(c.Out, text)
 	c.lineOpen = text != ""
+}
+
+// writeVerbatimLine writes one row of a fenced verbatim block character-exact.
+//
+// WHAT:  No margin, no wrap, no styling: the row is written as received, so a copy of
+// the block between its delimiters reproduces the source exactly; lines longer than
+// the terminal soft-wrap there without extra breaks or spaces.
+// HOW:   Only the block framing is added: the summary gutter in replay, the ● marker
+// on the first row of a live block, and dim styling on delimiter rows. Empty rows
+// stay empty and never consume the first-row marker.
+func (c *Console) writeVerbatimLine(text string, terminated bool, delimiter bool) {
+	if text == "" && !c.lineOpen {
+		if terminated {
+			fmt.Fprintln(c.Out)
+		}
+		return
+	}
+	if !c.lineOpen {
+		switch {
+		case c.summaryRows:
+			fmt.Fprint(c.Out, colorDim+"│ "+colorReset)
+		case c.bulletPending:
+			c.bulletPending = false
+			fmt.Fprint(c.Out, colorFgYellow+"● "+colorReset)
+		}
+	}
+	if delimiter {
+		text = c.color(colorDim, text)
+	}
+	if terminated {
+		fmt.Fprintln(c.Out, text)
+		c.lineOpen = false
+		return
+	}
+	fmt.Fprint(c.Out, text)
+	c.lineOpen = true
 }
 
 // contentLead returns the gutter that starts a content row.
@@ -2779,7 +2810,7 @@ func (c *Console) resetTurnState() {
 	c.summaryRows = false
 	c.assistantContentRendered = false
 	c.contentBuffer = ""
-	c.inCodeBlock = false
+	c.inVerbatimBlock = false
 	c.lineFlushed = false
 	c.lineOpen = false
 	c.toolsStarted = false

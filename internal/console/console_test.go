@@ -181,18 +181,28 @@ func TestOnContentBullet(t *testing.T) {
 	}
 }
 
-// TestOnContentCodeFence verifies fenced code blocks are indented and fence lines are hidden.
+// TestOnContentCodeFence verifies fenced blocks render verbatim between dim fence lines.
 func TestOnContentCodeFence(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.OnContent("```\n")
 	c.OnContent("fmt.Println(42)\n")
 	c.OnContent("```\n")
-	output := out.String()
-	if strings.Contains(output, "```") {
-		t.Errorf("output should not contain fence markers: %q", output)
+	plain := stripANSICodes(out.String())
+	if want := "● ```\nfmt.Println(42)\n```\n"; !strings.Contains(plain, want) {
+		t.Errorf("output missing verbatim block %q in %q", want, plain)
 	}
-	if !strings.Contains(stripANSICodes(output), "●   fmt.Println(42)\n") {
-		t.Errorf("output missing indented code line: %q", output)
+}
+
+// TestOnContentCopyableVerbatim verifies copyable block content keeps source spaces and markers exact.
+func TestOnContentCopyableVerbatim(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.OnContent("```copyable\n  indented **raw** line\n\tTabbed\n```\n")
+	plain := stripANSICodes(out.String())
+	if want := "● ```copyable\n  indented **raw** line\n\tTabbed\n```\n"; !strings.Contains(plain, want) {
+		t.Errorf("output missing exact copyable block %q in %q", want, plain)
+	}
+	if strings.Contains(out.String(), "\x1b[1mraw") {
+		t.Errorf("copyable content must not be styled: %q", out.String())
 	}
 }
 
@@ -1537,6 +1547,35 @@ func TestStartupSplashSkillsEmpty(t *testing.T) {
 	output := out.String()
 	if !strings.Contains(output, "(none)") {
 		t.Errorf("expected (none) for empty skills, got: %q", output)
+	}
+}
+
+// TestStartupSplashSkillsExcludeBuiltins verifies splash lists disk skills only.
+func TestStartupSplashSkillsExcludeBuiltins(t *testing.T) {
+	agent := mockAgent(t)
+	agent.Builder.BuiltinSkillsFS = fstest.MapFS{"hiddenbuiltin.md": &fstest.MapFile{Data: []byte("Builtin body.\n")}}
+	renderSkills := func() string {
+		out := &bytes.Buffer{}
+		c := &Console{Out: out, Agent: agent}
+		c.showStartupSplash()
+		plain := stripANSICodes(out.String())
+		start := strings.Index(plain, "Skills")
+		end := strings.Index(plain[start:], "Helpers")
+		if start < 0 || end < 0 {
+			t.Fatalf("splash missing Skills/Helpers sections:\n%s", plain)
+		}
+		return plain[start : start+end]
+	}
+	if section := renderSkills(); !strings.Contains(section, "(none)") || strings.Contains(section, "hiddenbuiltin") {
+		t.Errorf("only-builtin splash Skills section = %q, want (none) without builtin", section)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+	writeSkillDir(t, filepath.Join(home, "blazeai", "skills"), "disk-skill", "Disk body.\n")
+	if section := renderSkills(); !strings.Contains(section, "disk-skill") || strings.Contains(section, "hiddenbuiltin") {
+		t.Errorf("splash Skills section = %q, want disk-skill without builtin", section)
 	}
 }
 
