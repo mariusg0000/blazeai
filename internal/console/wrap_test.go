@@ -94,18 +94,32 @@ func TestWrapOverWideWordSplit(t *testing.T) {
 	}
 }
 
-// TestWrapCodeBlockUnwrapped verifies code rows longer than the width are written as one row.
-func TestWrapCodeBlockUnwrapped(t *testing.T) {
-	code := strings.Repeat("y", 150)
+// TestWrapCodeBlock verifies code rows longer than the width wrap at the width under the code indent.
+func TestWrapCodeBlock(t *testing.T) {
+	code := "a " + strings.Repeat("y", 150)
 	rows := wrapRows(t, 80, "```\n"+code+"\n```\n")
-	found := false
+	var codeRows []string
 	for _, row := range rows {
-		if strings.Contains(row, code) {
-			found = true
+		if strings.ContainsAny(row, "ay") {
+			codeRows = append(codeRows, row)
 		}
 	}
-	if !found {
-		t.Errorf("code line was wrapped: %q", rows)
+	if len(codeRows) != 3 {
+		t.Fatalf("code rows = %d, want 3: %q", len(codeRows), rows)
+	}
+	for i, row := range codeRows {
+		if len(row) > 79 {
+			t.Errorf("code row %d has %d columns: %q", i, len(row), row)
+		}
+		if i > 0 && !strings.HasPrefix(row, "    y") {
+			t.Errorf("continuation %d not under code indent: %q", i, row)
+		}
+		if strings.Contains(row, "│") {
+			t.Errorf("code row %d has a bar: %q", i, row)
+		}
+	}
+	if got := strings.Count(strings.Join(codeRows, ""), "y"); got != 150 {
+		t.Errorf("code has %d y, want 150: %q", got, codeRows)
 	}
 }
 

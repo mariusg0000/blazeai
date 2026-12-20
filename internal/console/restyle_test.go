@@ -67,7 +67,7 @@ func TestMarkdownRowsRestyled(t *testing.T) {
 	c.stopSpinner()
 
 	plain := stripANSICodes(out.String())
-	for _, want := range []string{"  • a\n", "    • b\n", "  10. c\n", "  │ **x**\n"} {
+	for _, want := range []string{"  • a\n", "    • b\n", "  10. c\n", "    **x**\n"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing %q in %q", want, plain)
 		}

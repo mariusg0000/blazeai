@@ -2249,12 +2249,13 @@ func (c *Console) renderLine(line string, terminated bool) {
 	}
 
 	if c.inCodeBlock {
-		// The summary bar already supplies the "│ " gutter, so its code rows are only indented.
+		// Code rows are indented past the margin and wrap at the prose width under the indent.
+		indent := "  "
 		if c.summaryRows {
-			c.writeRenderedLine("    "+line, terminated)
-			return
+			indent = "    "
 		}
-		c.writeRenderedLine(colorDim+"│ "+colorReset+line, terminated)
+		c.proseHang = c.hangFor(indent)
+		c.writeProse(indent+line, terminated)
 		return
 	}
 

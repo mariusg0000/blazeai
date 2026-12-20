@@ -191,7 +191,7 @@ func TestOnContentCodeFence(t *testing.T) {
 	if strings.Contains(output, "```") {
 		t.Errorf("output should not contain fence markers: %q", output)
 	}
-	if !strings.Contains(stripANSICodes(output), "│ fmt.Println(42)") {
+	if !strings.Contains(stripANSICodes(output), "●   fmt.Println(42)\n") {
 		t.Errorf("output missing indented code line: %q", output)
 	}
 }
