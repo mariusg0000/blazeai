@@ -4,7 +4,7 @@ WHAT: Plain-text instruction files the model loads on demand through `load_skill
 HOW: The skill name is the only description in the prompt; before each new task the model checks the skill list and loads useful skills, otherwise it loads none.
 
 ## Scope
-Skill file format and naming, scopes, discovery, loading, and the builtin skills.
+Skill file format and naming, scopes, discovery, loading, deterministic skill suggestion, and the builtin skills.
 
 ## Requirements
 
@@ -38,3 +38,7 @@ Sources: `skills/mcp-crud.md`, `skills/skill-crud.md`
 The generic client lives in `assets/mcp_client.py`, embedded in the binary. Every startup (all modes) atomically writes it to `{APP_HOME}/scripts/mcp_client.py` (0644, overwritten so it always matches the binary); a write error stops startup (`cannot install MCP client: …`). `mcp-crud` has the model `cp` it into `<skill>/scripts/client.py` and repeat the `cp` to update an existing skill's client; it contains no client source.
 Rationale: the client text cost ~1.5k input tokens per `mcp-crud` load and ~1.5k output tokens per creation, and a weak model could corrupt it while copying; `cp` costs one short shell call.
 Sources: `assets/mcp_client.py`, `embed.go`, `main.go` (`installMCPClient`), `skills/mcp-crud.md`
+
+### [X] Deterministic skill suggestion
+Main agent only (worker children disabled), scanned before each LLM call over the history delta since a cursor that advances to the end of history on every scan. Keywords come from discovered skill names (`DiscoverAll`): bare name with `builtin`/`global`/`project` scope stripped, split into `[a-z0-9]+` tokens of length >= 3, deduplicated. Scanned text is only user content, assistant content, and assistant tool-call `purpose` arguments, tokenized lowercase with diacritic folding; a skill triggers bidirectionally when a token has a keyword as prefix (`strings.HasPrefix(tok, kw)`) or a token of length >= 3 is a prefix of a keyword (`len(tok) >= 3 && strings.HasPrefix(kw, tok)`; e.g. `fixing` triggers `fix`, `brain` triggers `braindump`, `cod` triggers `coding`; `in` triggers nothing in reverse, `prefix` does not trigger `fix`). Excluded: system messages, tool results, reasoning, other tool-call arguments, compaction summary and retained tail (cursor starts past them), and marker text itself (stripped before tokenizing). Triggered names, sorted, are appended as `"\n"` + literal `[skill suggestion: <names> - load if appropriate]` to the last history message (`string` or `[]interface{}` content) and the session is saved. Each skill is suggested at most once per compaction epoch, and suggestion is suppressed for a skill already loaded via `load_skill` in the epoch. Successful compaction clears suggested/loaded state with cursor at the end of the rebuilt history; session bind/resume rebuilds suggested names from markers and loaded names from `load_skill` calls after the last summary, with cursor at the end.
+Sources: `internal/runtime/skill_suggestion.go` (`scanSkillSuggestions`, `skillKeywordsFromNames`, `tokenizeSkillText`, `scannableTexts`, `scanMessages`, `appendSkillSuggestionMarker`, `resetAfterCompaction`, `rebuildSkillSuggestState`), `internal/runtime/runtime.go` (`scanSkillSuggestions` call in turn loop, `resetAfterCompaction` after compaction, `rebuildSkillSuggestions` on bind)

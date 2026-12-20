@@ -142,6 +142,10 @@ type Agent struct {
 	namePending bool
 	// contextTimeSent is the time of the last context marker that carried a "now:" part; zero = due.
 	contextTimeSent time.Time
+	// skillState tracks deterministic skill suggestions for the current compaction epoch.
+	skillState skillSuggestState
+	// skillSuggestDisabled gates suggestions off for worker-child agents.
+	skillSuggestDisabled bool
 
 	// jobs holds background shell jobs; see jobs.go.
 	jobs jobRegistry
@@ -209,7 +213,12 @@ func (a *Agent) SetMaxContextTokens(n int) {
 // newChildAgent creates a one-shot worker child with only its selected model and explicit tools.
 // WHAT: Constructs a child runtime reusing common runtime wiring; the child takes the parent's threshold.
 func newChildAgent(cfg *config.Config, sess *session.Session, os platform.OS, promptsFS, builtinSkillsFS fs.FS, workDir string, handler Handler, transportName, modelID string, maxContextTokens int) (*Agent, error) {
-	return newAgent(cfg, sess, os, promptsFS, builtinSkillsFS, workDir, handler, transportName, modelID, "", maxContextTokens)
+	agent, err := newAgent(cfg, sess, os, promptsFS, builtinSkillsFS, workDir, handler, transportName, modelID, "", maxContextTokens)
+	if err != nil {
+		return nil, err
+	}
+	agent.skillSuggestDisabled = true
+	return agent, nil
 }
 
 // newAgent wires common runtime dependencies for main and child agents.
@@ -384,6 +393,9 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 				}
 				return compactErr
 			}
+		}
+		if err := a.scanSkillSuggestions(); err != nil {
+			return err
 		}
 		var markerErr error
 		if hasEstimate && !compacted {
@@ -774,6 +786,7 @@ func (a *Agent) compactBeforeCall(ctx context.Context) (bool, error) {
 	if err := a.Session.AppendAll(tail); err != nil {
 		return false, fmt.Errorf("cannot restore messages after compaction: %w", err)
 	}
+	a.skillState.resetAfterCompaction(a.Session.Messages)
 	return true, nil
 }
 
@@ -1243,6 +1256,7 @@ func bindSessionIdentity(client *provider.Client, folder string) {
 // bindSession (re)derives the provider identities from the current session folder.
 func (a *Agent) bindSession() {
 	bindSessionIdentity(a.Provider, a.Session.Folder)
+	a.rebuildSkillSuggestions()
 }
 
 // ResumeSession attaches an existing session to an agent that has none.
@@ -1320,6 +1334,7 @@ func (a *Agent) ResetConversation() error {
 	if err := a.Session.Reset(); err != nil {
 		return fmt.Errorf("cannot reset session: %w", err)
 	}
+	a.skillState.resetAfterCompaction(a.Session.Messages)
 	a.baseline = nil
 	a.compactionRequested = false
 	a.namePending = true

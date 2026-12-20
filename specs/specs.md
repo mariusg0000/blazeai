@@ -32,8 +32,8 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 - [X] [prompts/prompts.md](prompts/prompts.md) — Per-call prompt assembly from embedded templates, raw injection, variables, helpers, behavioral rules.
   Keywords: prompts, templates, assembly, variables, injection, helpers, sysprompt, worker, directives, debug
-- [X] [prompts/skills.md](prompts/skills.md) — Plain-text skills: format, scopes, discovery, load_skill, worker skills, skill-based specialized sub-agents, builtin skills, MCP skills.
-  Keywords: skills, loadskill, builtin, discovery, scopes, naming, plaintext, mcp, project, diagnostics
+- [X] [prompts/skills.md](prompts/skills.md) — Plain-text skills: format, scopes, discovery, load_skill, deterministic skill suggestion, worker skills, skill-based specialized sub-agents, builtin skills, MCP skills.
+  Keywords: skills, loadskill, builtin, discovery, scopes, naming, plaintext, mcp, project, suggestion
 - [X] [prompts/user-info.md](prompts/user-info.md) — User info file with facts and rules injected into the main prompt, and its authoring skill.
   Keywords: userinfo, rules, facts, personalization, markers, injection, explicit, memory, preferences, skill
 
