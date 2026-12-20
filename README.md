@@ -57,6 +57,7 @@ models on your own hardware**.
 | Long-running work | Background jobs wake the agent when done: zero polling tokens |
 | Prompt cache | Prefix-stable by construction; compaction reuses the cache |
 | Integrations (MCP) | On-demand skills: zero tokens until used |
+| Specialized sub-agents | Skill-based: no agent registry; skills injected per launch |
 | Runtime | One static binary; no Node, Python runtime, or container |
 
 ### Auto-tasking compaction
@@ -81,6 +82,17 @@ One `worker` tool launches an isolated child agent per plan step, on the
 configured worker model (`worker_model` in config), or the parent's current model when unset. Reports go to disk; the main agent holds only outcomes
 and paths. Workers ask instead of guessing and keep compaction-proof notes.
 → [specs/runtime/worker.md](specs/runtime/worker.md)
+
+### Specialized sub-agents, skill-based too
+
+There are no agent types, definitions, or registry to configure. A worker
+becomes a specialist the same way an MCP server becomes a skill: by passing
+named skills, whose bodies are injected into the child prompt and survive
+resume. Skills compose in plain text — a domain skill declares its related
+skills and the delegation rule, and the main agent passes the set per task.
+One generic child, specialized per launch; skill bodies cost no standing
+prompt tokens, they enter only the child's prompt, only when delegated.
+→ [specs/runtime/worker.md](specs/runtime/worker.md#x-skill-based-specialized-sub-agents)
 
 ### Background jobs
 
