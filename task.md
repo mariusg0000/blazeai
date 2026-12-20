@@ -90,7 +90,7 @@ and say an update was installed and a restart is needed. Clean versions only.
   engine message otherwise; builds pass; existing runtime/telegram tests pass.
 - Specs: `specs/runtime/auto-update.md` (task 4).
 
-### [ ] 4. Docs and specs — help skill key, config spec, auto-update spec
+### [X] 4. Docs and specs — help skill key, config spec, auto-update spec
 - Scope: `skills/blazeai-help-config.md`, `specs/platform/config.md`,
   `specs/runtime/auto-update.md`, index row in `specs/specs.md`. Out: `CLAUDE.md`, code.
 - Acceptance: `update_repo_url` documented like `skill_catalog_url` (omitted =
