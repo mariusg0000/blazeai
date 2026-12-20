@@ -167,10 +167,10 @@ func assertExeUnchanged(t *testing.T, exe string) {
 	}
 }
 
-func TestCheckNonCleanVersionSkipped(t *testing.T) {
+func TestCheckInvalidVersionSkipped(t *testing.T) {
 	fr := goodRelease(t, "v9.9.9", "amd64", "new-binary", true)
 	srvURL := fr.server(t)
-	for _, v := range []string{"dev", "v2.9.0-6-gabc", ""} {
+	for _, v := range []string{"dev", "", "fff7ea0", "v02.9.0-dirty", "v2.9.0-", "v2.9.0+build"} {
 		res := Check(context.Background(), Options{
 			CurrentVersion:  v,
 			SettingsRepoURL: srvURL,
@@ -319,6 +319,53 @@ func TestCheckTagEqualCurrent(t *testing.T) {
 	assertNoTempLeftovers(t, dir)
 }
 
+func TestCheckDescribeCurrentUpdatesToNewerClean(t *testing.T) {
+	fr := goodRelease(t, "v2.10.0", "amd64", "new-binary", true)
+	srvURL := fr.server(t)
+	dir, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.9.0-6-gabc-dirty",
+		SettingsRepoURL: srvURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor(""),
+	})
+	if res.Status != StatusUpdated || res.Version != "v2.10.0" {
+		t.Fatalf("got %+v, want Updated v2.10.0", res)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "new-binary" {
+		t.Fatalf("exe = %q, want new-binary", data)
+	}
+	assertNoTempLeftovers(t, dir)
+}
+
+func TestCheckDescribeCurrentBaseNotNewer(t *testing.T) {
+	for _, current := range []string{"v2.10.0-dirty", "v2.11.0-1-gabc"} {
+		fr := goodRelease(t, "v2.10.0", "amd64", "new-binary", true)
+		srvURL := fr.server(t)
+		dir, exe := writeExe(t)
+		res := Check(context.Background(), Options{
+			CurrentVersion:  current,
+			SettingsRepoURL: srvURL,
+			ExecutablePath:  exe,
+			Arch:            "amd64",
+			HTTPClient:      httpClientFor(""),
+		})
+		if res.Status != StatusCurrent || res.Version != "v2.10.0" {
+			t.Fatalf("current %q: got %+v, want Current v2.10.0", current, res)
+		}
+		if n := atomic.LoadInt32(&fr.downloadHits); n != 0 {
+			t.Fatalf("current %q: download hits = %d, want 0", current, n)
+		}
+		assertExeUnchanged(t, exe)
+		assertNoTempLeftovers(t, dir)
+	}
+}
+
 func TestCheckChecksumMismatch(t *testing.T) {
 	good := goodRelease(t, "v2.9.0", "amd64", "new-binary", true)
 	good.checksums = strings.Repeat("0", 64) + "  " + good.assetName + "\n"
@@ -412,6 +459,26 @@ func TestParseAndCompareVersions(t *testing.T) {
 		bv, _ := parseVersion(c.b)
 		if got := compareVersions(av, bv); got != c.want {
 			t.Fatalf("compare(%s,%s) = %d want %d", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestParseCurrentVersion(t *testing.T) {
+	valid := map[string][3]int{
+		"v2.9.0":                  {2, 9, 0},
+		"v2.9.0-6-gfff7ea0-dirty": {2, 9, 0},
+		"v2.10.0-dirty":           {2, 10, 0},
+		"v2.8.0-6-g0a7c64a":       {2, 8, 0},
+	}
+	for s, want := range valid {
+		got, ok := parseCurrentVersion(s)
+		if !ok || got != want {
+			t.Fatalf("parseCurrentVersion(%q) = %v,%v want %v,true", s, got, ok, want)
+		}
+	}
+	for _, s := range []string{"", "dev", "fff7ea0", "2.9.0-dirty", "v02.9.0-dirty", "v2.9.0-", "v2.9.0+build", "-dirty"} {
+		if _, ok := parseCurrentVersion(s); ok {
+			t.Fatalf("parseCurrentVersion(%q) ok, want invalid", s)
 		}
 	}
 }

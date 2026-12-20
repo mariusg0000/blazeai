@@ -9,8 +9,8 @@ Startup update check and install only. Release publishing is outside this docume
 ## Requirements
 
 ### [X] Version gate
-Only clean `vMAJOR.MINOR.PATCH` current versions check (decimal components, no leading zeros). Dev or git-describe builds return skipped: no network, no state write, no message.
-Sources: `internal/update/update.go` (`Check`, `parseVersion`), `internal/runtime/update_check.go`
+The current stamp may be clean `vMAJOR.MINOR.PATCH` or that clean base followed by a non-empty `-` suffix (git-describe/dirty stamps such as `v2.9.0-6-gfff7ea0-dirty`); the base before the first `-` is strict-parsed (decimal components, no leading zeros) and compared to the clean latest tag. Tag > base installs, tag ≤ base is current with no download. `dev`, empty, or malformed base/suffix return skipped: no network, no state write, no message.
+Sources: `internal/update/update.go` (`Check`, `parseVersion`, `parseCurrentVersion`), `internal/runtime/update_check.go`
 
 ### [X] Release resolution cascade
 Locations are tried in order: the hardcoded default `https://github.com/mariusg0000/blazeai`, then the configured `update_repo_url` when set and different. Resolution requests `<location>/releases/latest`, requires status 200, and parses a valid `/releases/tag/<vX.Y.Z>` from the final redirect URL. A network error, non-200 status, or missing/invalid tag moves to the next location. A resolving location with tag ≤ current returns current (no download, no fallback); a newer tag installs from that resolving location only.

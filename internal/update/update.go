@@ -100,6 +100,20 @@ func parseVersion(s string) ([3]int, bool) {
 	return v, true
 }
 
+// parseCurrentVersion parses the installed stamp: a clean version, optionally
+// followed by a non-empty '-' suffix (git-describe/dirty). Only the base counts.
+func parseCurrentVersion(s string) ([3]int, bool) {
+	var v [3]int
+	base := s
+	if i := strings.Index(s, "-"); i >= 0 {
+		if i == len(s)-1 {
+			return v, false
+		}
+		base = s[:i]
+	}
+	return parseVersion(base)
+}
+
 func compareVersions(a, b [3]int) int {
 	for i := range a {
 		if a[i] < b[i] {
@@ -129,7 +143,7 @@ func (opts Options) client() *http.Client {
 // Check resolves the latest release across the location cascade and installs
 // it when newer than CurrentVersion.
 func Check(ctx context.Context, opts Options) Result {
-	current, ok := parseVersion(opts.CurrentVersion)
+	current, ok := parseCurrentVersion(opts.CurrentVersion)
 	if !ok {
 		return Result{Status: StatusSkipped}
 	}
