@@ -282,10 +282,10 @@ func recordLoadedSkillCalls(msg session.Message, discovered map[string]*skills.S
 		if err := json.Unmarshal([]byte(tc.arguments), &args); err != nil || args.Name == "" {
 			continue
 		}
-		loaded[args.Name] = true
+		loaded[displaySkillSuggestionName(args.Name)] = true
 		if discovered != nil {
 			if resolved, err := skills.Resolve(args.Name, discovered); err == nil {
-				loaded[resolved] = true
+				loaded[displaySkillSuggestionName(resolved)] = true
 			}
 		}
 	}
@@ -317,7 +317,8 @@ func (s *skillSuggestState) scanMessages(messages []session.Message, keywords ma
 	}
 	var triggered []string
 	for name, kws := range keywords {
-		if s.suggested[name] || s.loaded[name] || len(kws) == 0 {
+		display := displaySkillSuggestionName(name)
+		if s.suggested[display] || s.loaded[display] || len(kws) == 0 {
 			continue
 		}
 		for _, kw := range kws {
@@ -329,7 +330,7 @@ func (s *skillSuggestState) scanMessages(messages []session.Message, keywords ma
 				}
 			}
 			if hit {
-				triggered = append(triggered, name)
+				triggered = append(triggered, display)
 				break
 			}
 		}
@@ -342,8 +343,19 @@ func (s *skillSuggestState) scanMessages(messages []session.Message, keywords ma
 	return triggered
 }
 
+// displaySkillSuggestionName strips builtin/ and global/ scope prefixes,
+// matching the [SKILLS] list display form (prompt.displaySkillName);
+// project/ is kept. Marker text and dedup sets use display names, so
+// markers written with full registry names still dedup after parse.
+func displaySkillSuggestionName(id string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(id, "builtin/"), "global/")
+}
+
 func formatSkillSuggestionMarker(names []string) string {
-	sorted := append([]string(nil), names...)
+	sorted := make([]string, len(names))
+	for i, name := range names {
+		sorted[i] = displaySkillSuggestionName(name)
+	}
 	sort.Strings(sorted)
 	return skillMarkerPrefix + strings.Join(sorted, ", ") + skillMarkerSuffix
 }
@@ -415,7 +427,7 @@ func rebuildSkillSuggestState(messages []session.Message, discovered map[string]
 	start := lastSummaryIndex(messages) + 1
 	for _, msg := range messages[start:] {
 		for _, name := range parseSkillSuggestionMarkers(joinedMessageText(msg)) {
-			state.suggested[name] = true
+			state.suggested[displaySkillSuggestionName(name)] = true
 		}
 		recordLoadedSkillCalls(msg, discovered, state.loaded)
 	}

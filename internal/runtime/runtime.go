@@ -259,6 +259,10 @@ func newAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 		namePending:    sess != nil && len(sess.Messages) == 0,
 	}
 
+	if sess != nil {
+		agent.rebuildSkillSuggestions()
+	}
+
 	docs, err := tools.LoadDocs(promptsFS)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load tool descriptions: %w", err)

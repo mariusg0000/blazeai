@@ -5,8 +5,15 @@
 package runtime
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"testing/fstest"
 
+	"github.com/mariusg0000/blazeai/internal/config"
+	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/skills"
 	"github.com/mariusg0000/blazeai/internal/tools"
@@ -129,8 +136,8 @@ func TestSkillSuppression(t *testing.T) {
 
 	state := skillSuggestState{}
 	msgs := []session.Message{skillTestUser("fix this")}
-	if got := state.scanMessages(msgs, keywords, discovered); len(got) != 1 || got[0] != "global/fix-bugs" {
-		t.Fatalf("first scan = %v, want [global/fix-bugs]", got)
+	if got := state.scanMessages(msgs, keywords, discovered); len(got) != 1 || got[0] != "fix-bugs" {
+		t.Fatalf("first scan = %v, want [fix-bugs]", got)
 	}
 	msgs = append(msgs, skillTestAssistant("fix again please"))
 	if got := state.scanMessages(msgs, keywords, discovered); len(got) != 0 {
@@ -146,8 +153,8 @@ func TestSkillSuppression(t *testing.T) {
 	if got := state2.scanMessages(msgs2, keywords, discovered); len(got) != 0 {
 		t.Errorf("load_skill-suppressed scan = %v, want none", got)
 	}
-	if !state2.loaded["global/fix-bugs"] {
-		t.Errorf("loaded = %v, want resolved global/fix-bugs recorded", state2.loaded)
+	if !state2.loaded["fix-bugs"] {
+		t.Errorf("loaded = %v, want resolved fix-bugs (display form) recorded", state2.loaded)
 	}
 	msgs2 = append(msgs2, skillTestUser("fix more"))
 	if got := state2.scanMessages(msgs2, keywords, discovered); len(got) != 0 {
@@ -178,20 +185,20 @@ func TestSkillCompactionReset(t *testing.T) {
 		t.Errorf("scan of summary+tail after reset = %v, want none", got)
 	}
 	msgs = append(msgs, skillTestUser("fix again"))
-	if got := state.scanMessages(msgs, keywords, discovered); len(got) != 1 || got[0] != "global/fix-bugs" {
-		t.Errorf("new-epoch scan = %v, want [global/fix-bugs] again", got)
+	if got := state.scanMessages(msgs, keywords, discovered); len(got) != 1 || got[0] != "fix-bugs" {
+		t.Errorf("new-epoch scan = %v, want [fix-bugs] again", got)
 	}
 }
 
 func TestSkillMarkerFormatParseAppend(t *testing.T) {
 	marker := formatSkillSuggestionMarker([]string{"global/zeta", "global/alpha"})
-	want := "[skill suggestion: global/alpha, global/zeta - load if appropriate]"
+	want := "[skill suggestion: alpha, zeta - load if appropriate]"
 	if marker != want {
 		t.Fatalf("marker = %q, want %q", marker, want)
 	}
 	parsed := parseSkillSuggestionMarkers("before\n" + marker + "\nafter")
-	if len(parsed) != 2 || parsed[0] != "global/alpha" || parsed[1] != "global/zeta" {
-		t.Errorf("parse roundtrip = %v, want [global/alpha global/zeta]", parsed)
+	if len(parsed) != 2 || parsed[0] != "alpha" || parsed[1] != "zeta" {
+		t.Errorf("parse roundtrip = %v, want [alpha zeta]", parsed)
 	}
 	if got := parseSkillSuggestionMarkers("[skill suggestion: global/alpha"); len(got) != 0 {
 		t.Errorf("malformed marker parse = %v, want none", got)
@@ -201,7 +208,7 @@ func TestSkillMarkerFormatParseAppend(t *testing.T) {
 	if !appendSkillSuggestionMarker(stringCarrier, []string{"global/alpha"}) {
 		t.Fatal("append to string carrier returned false")
 	}
-	if got, want := stringCarrier[0].Content.(string), "hello\n[skill suggestion: global/alpha - load if appropriate]"; got != want {
+	if got, want := stringCarrier[0].Content.(string), "hello\n[skill suggestion: alpha - load if appropriate]"; got != want {
 		t.Errorf("string carrier = %q, want %q", got, want)
 	}
 
@@ -213,7 +220,7 @@ func TestSkillMarkerFormatParseAppend(t *testing.T) {
 	}
 	parts := structCarrier[0].Content.([]interface{})
 	last, _ := parts[len(parts)-1].(map[string]interface{})
-	if got, want := last["text"], "\n[skill suggestion: global/alpha - load if appropriate]"; got != want {
+	if got, want := last["text"], "\n[skill suggestion: alpha - load if appropriate]"; got != want {
 		t.Errorf("structured carrier last part = %q, want %q", got, want)
 	}
 
@@ -239,18 +246,91 @@ func TestSkillResumeRebuild(t *testing.T) {
 	if state.cursor != len(msgs) {
 		t.Errorf("cursor = %d, want %d", state.cursor, len(msgs))
 	}
-	if !state.suggested["global/explain-topics"] || state.suggested["global/fix-bugs"] {
-		t.Errorf("suggested = %v, want only post-summary global/explain-topics", state.suggested)
+	if !state.suggested["explain-topics"] || state.suggested["fix-bugs"] {
+		t.Errorf("suggested = %v, want only post-summary explain-topics", state.suggested)
 	}
-	if !state.loaded["coding-style"] || !state.loaded["global/coding-style"] {
-		t.Errorf("loaded = %v, want raw + resolved coding-style", state.loaded)
+	if !state.loaded["coding-style"] {
+		t.Errorf("loaded = %v, want coding-style (display form)", state.loaded)
 	}
-	if state.loaded["global/fix-bugs"] || state.loaded["fix-bugs"] {
+	if state.loaded["fix-bugs"] {
 		t.Errorf("loaded = %v, want pre-summary load_skill ignored", state.loaded)
 	}
 
 	noSummary := rebuildSkillSuggestState(msgs[:2], discovered)
-	if !noSummary.suggested["global/fix-bugs"] || !noSummary.loaded["global/fix-bugs"] {
+	if !noSummary.suggested["fix-bugs"] || !noSummary.loaded["fix-bugs"] {
 		t.Errorf("no-summary rebuild suggested=%v loaded=%v, want both recorded", noSummary.suggested, noSummary.loaded)
+	}
+}
+
+// TestSkillSuggestionsRebuiltOnStartup reproduces the console -c/-r path:
+// NewAgent attaches an existing session directly, so skill state must be
+// rebuilt there; otherwise the first scan rescans the whole history.
+func TestSkillSuggestionsRebuiltOnStartup(t *testing.T) {
+	isolatedHome(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer server.Close()
+
+	cfg := &config.Config{
+		Providers: []config.Provider{
+			{Name: "test", Endpoint: server.URL, APIKey: "sk-test"},
+		},
+		AdapterCatalog: config.ModelAdapterCatalog{Adapters: map[string]config.ModelDefinition{
+			"test/test-model": {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false}, OpenAIChat: &config.OpenAIChatVariant{IncludeStreamUsage: false, IncludeReasoningContent: true}},
+		}},
+		DefaultModel:     "test/test-model",
+		Compaction:       config.DefaultCompaction(),
+		MaxImageLongSize: 1024,
+	}
+
+	dir := t.TempDir()
+	promptsDir := filepath.Join(dir, "prompts")
+	if err := os.MkdirAll(promptsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writePromptFixtures(t, promptsDir)
+
+	sess, err := session.CreateInDir(dir)
+	if err != nil {
+		t.Fatalf("CreateInDir() error: %v", err)
+	}
+	sess.Messages = []session.Message{
+		{Role: "system", Content: compactionSummaryPrefix + "\nsummary mentioning fix explain coding greet"},
+		skillTestUser("fix it\n[skill suggestion: builtin/fix-bugs - load if appropriate]"),
+		skillTestAssistant("", skillTestCall("load_skill", `{"name":"explain-topics"}`)),
+		{Role: "tool", Content: "Skill loaded: explain-topics"},
+	}
+	builtin := fstest.MapFS{
+		"fix-bugs.md":       &fstest.MapFile{Data: []byte("fix bugs body")},
+		"explain-topics.md": &fstest.MapFile{Data: []byte("explain topics body")},
+		"coding-style.md":   &fstest.MapFile{Data: []byte("coding style body")},
+		"greet-users.md":    &fstest.MapFile{Data: []byte("greet users body")},
+	}
+
+	agent, err := NewAgent(cfg, sess, platform.Linux, os.DirFS(promptsDir), builtin, dir, &mockHandler{}, "console", 100000)
+	if err != nil {
+		t.Fatalf("NewAgent() error: %v", err)
+	}
+	if agent.skillState.cursor != len(sess.Messages) {
+		t.Errorf("skillState.cursor = %d, want %d (rebuilt on startup)", agent.skillState.cursor, len(sess.Messages))
+	}
+	if !agent.skillState.suggested["fix-bugs"] {
+		t.Errorf("skillState.suggested = %v, want fix-bugs (display form) rebuilt from marker", agent.skillState.suggested)
+	}
+	if !agent.skillState.loaded["explain-topics"] {
+		t.Errorf("skillState.loaded = %v, want explain-topics (display form) rebuilt from load_skill", agent.skillState.loaded)
+	}
+
+	if err := agent.Session.Append(skillTestUser("fix explain greet now")); err != nil {
+		t.Fatalf("Append() error: %v", err)
+	}
+	if err := agent.scanSkillSuggestions(); err != nil {
+		t.Fatalf("scanSkillSuggestions() error: %v", err)
+	}
+	last := agent.Session.Messages[len(agent.Session.Messages)-1]
+	got, _ := last.Content.(string)
+	want := "fix explain greet now\n[skill suggestion: greet-users - load if appropriate]"
+	if got != want {
+		t.Errorf("last message = %q, want %q (only new skill suggested)", got, want)
 	}
 }
