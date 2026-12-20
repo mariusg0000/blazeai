@@ -502,6 +502,82 @@ func TestRefreshContextMaxLowersThresholdOverCap(t *testing.T) {
 	}
 }
 
+// TestRefreshContextMaxDeclared verifies the declared ContextTokens fallback
+// when no local server is probed (provider Server is empty).
+func TestRefreshContextMaxDeclared(t *testing.T) {
+	t.Run("declared max lowers over-cap threshold", func(t *testing.T) {
+		c, _ := newConsole(mockAgent(t))
+		def := c.Agent.Config.AdapterCatalog.Adapters["test/test-model"]
+		def.ContextTokens = 200000
+		c.Agent.Config.AdapterCatalog.Adapters["test/test-model"] = def
+		c.Agent.SetMaxContextTokens(300000)
+		c.Agent.Config.Compaction.MaxContextTokens = 300000
+		c.refreshContextMax()
+		if c.contextMax != 200000 || c.contextMaxModel != c.Agent.ModelID {
+			t.Fatalf("contextMax = %d for %q, want 200000 for active model", c.contextMax, c.contextMaxModel)
+		}
+		if got := c.Agent.MaxContextTokens(); got != 176000 {
+			t.Fatalf("agent threshold = %d, want 176000", got)
+		}
+		if got := c.Agent.Config.Compaction.MaxContextTokens; got != 176000 {
+			t.Fatalf("config threshold = %d, want 176000", got)
+		}
+		loaded, err := config.Load()
+		if err != nil {
+			t.Fatalf("config.Load() error: %v", err)
+		}
+		if loaded.Compaction.MaxContextTokens != 176000 {
+			t.Fatalf("saved threshold = %d, want 176000", loaded.Compaction.MaxContextTokens)
+		}
+		if plain := stripANSICodes(c.buildStatusBar()); !strings.Contains(plain, "CTX 0/176k/200k") {
+			t.Fatalf("status bar missing CTX 0/176k/200k: %q", plain)
+		}
+	})
+	t.Run("declared large max caps at 400k ceiling", func(t *testing.T) {
+		c, _ := newConsole(mockAgent(t))
+		def := c.Agent.Config.AdapterCatalog.Adapters["test/test-model"]
+		def.ContextTokens = 1048576
+		c.Agent.Config.AdapterCatalog.Adapters["test/test-model"] = def
+		c.Agent.SetMaxContextTokens(500000)
+		c.Agent.Config.Compaction.MaxContextTokens = 500000
+		c.refreshContextMax()
+		if c.contextMax != 1048576 || c.contextMaxModel != c.Agent.ModelID {
+			t.Fatalf("contextMax = %d for %q, want 1048576 for active model", c.contextMax, c.contextMaxModel)
+		}
+		if got := c.Agent.MaxContextTokens(); got != 400000 {
+			t.Fatalf("agent threshold = %d, want 400000", got)
+		}
+		if got := c.Agent.Config.Compaction.MaxContextTokens; got != 400000 {
+			t.Fatalf("config threshold = %d, want 400000", got)
+		}
+		loaded, err := config.Load()
+		if err != nil {
+			t.Fatalf("config.Load() error: %v", err)
+		}
+		if loaded.Compaction.MaxContextTokens != 400000 {
+			t.Fatalf("saved threshold = %d, want 400000", loaded.Compaction.MaxContextTokens)
+		}
+		if plain := stripANSICodes(c.buildStatusBar()); !strings.Contains(plain, "/1M") {
+			t.Fatalf("status bar missing /1M: %q", plain)
+		}
+	})
+	t.Run("no declared max leaves threshold unchanged", func(t *testing.T) {
+		c, _ := newConsole(mockAgent(t))
+		c.Agent.SetMaxContextTokens(100000)
+		c.Agent.Config.Compaction.MaxContextTokens = 100000
+		c.refreshContextMax()
+		if c.contextMax != 0 {
+			t.Fatalf("contextMax = %d, want 0", c.contextMax)
+		}
+		if got := c.Agent.MaxContextTokens(); got != 100000 {
+			t.Fatalf("agent threshold = %d, want 100000", got)
+		}
+		if got := c.Agent.Config.Compaction.MaxContextTokens; got != 100000 {
+			t.Fatalf("config threshold = %d, want 100000", got)
+		}
+	})
+}
+
 // TestRefreshContextMaxClosedServer verifies an unreachable server stores 0
 // silently.
 func TestRefreshContextMaxClosedServer(t *testing.T) {

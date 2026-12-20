@@ -217,6 +217,30 @@ func TestReadKeyDecodesCtrlArrows(t *testing.T) {
 	}
 }
 
+// TestSetContextThresholdCapLargeMax verifies a large known max caps the
+// threshold at the 400k ceiling rather than 88% of the max.
+func TestSetContextThresholdCapLargeMax(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	c.contextMax = 1048576
+	c.contextMaxModel = c.Agent.ModelID
+	if err := c.setContextThreshold(500000); err != nil {
+		t.Fatalf("setContextThreshold() error: %v", err)
+	}
+	if got := c.Agent.MaxContextTokens(); got != 400000 {
+		t.Fatalf("agent threshold = %d, want 400000", got)
+	}
+	if got := c.Agent.Config.Compaction.MaxContextTokens; got != 400000 {
+		t.Fatalf("config threshold = %d, want 400000", got)
+	}
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load() error: %v", err)
+	}
+	if loaded.Compaction.MaxContextTokens != 400000 {
+		t.Fatalf("saved threshold = %d, want 400000", loaded.Compaction.MaxContextTokens)
+	}
+}
+
 // TestTurnContextThreshold verifies a Ctrl+Up during a turn raises and saves the threshold without repainting.
 func TestTurnContextThreshold(t *testing.T) {
 	c, out := newConsole(mockAgent(t))

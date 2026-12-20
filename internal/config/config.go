@@ -97,6 +97,11 @@ type ModelDefinition struct {
 	// HOW:  Only user adapters may set it; remote catalog entries leave it 0. JSON 0
 	//       is indistinguishable from omitted and therefore selects the default.
 	IdleTimeoutSeconds int `json:"idle_timeout_seconds,omitempty"`
+	// ContextTokens is the declared context window for the model.
+	// WHAT: Positive declared context window; omitted (0) means unknown.
+	// HOW:  The remote catalog sets it; user adapters may set it. JSON 0 is
+	//       indistinguishable from omitted and therefore means unknown.
+	ContextTokens int `json:"context_tokens,omitempty"`
 }
 
 // ModelAdapterCatalog stores model adapter definitions separately from config.json.
@@ -798,6 +803,9 @@ func validateModelAdapterDefinition(pattern string, definition ModelDefinition, 
 	}
 	if definition.IdleTimeoutSeconds < 0 {
 		return fmt.Errorf("model adapter %q: idle_timeout_seconds must be positive, got %d", pattern, definition.IdleTimeoutSeconds)
+	}
+	if definition.ContextTokens < 0 {
+		return fmt.Errorf("model adapter %q: context_tokens must be positive, got %d", pattern, definition.ContextTokens)
 	}
 	providerName, _ := SplitModelID(strings.TrimSuffix(pattern, "*"))
 	if definition.Protocol != ProtocolAnthropicMessages && definition.Anthropic != nil {

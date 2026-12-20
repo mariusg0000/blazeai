@@ -1002,3 +1002,60 @@ func TestCatalogRejectsIdleTimeoutSeconds(t *testing.T) {
 	}`)
 	expectSubstring(t, parseCatalogError(t, data), "idle_timeout_seconds")
 }
+
+// TestCatalogContextTokens verifies declared context_tokens flows into the
+// resolved ModelDefinition and explicit zero/negative values are rejected.
+func TestCatalogContextTokens(t *testing.T) {
+	catalogJSON := func(modelAttrs string) []byte {
+		return []byte(`{
+			"schema_version": 1,
+			"revision": 1,
+			"providers": {
+				"prov": {
+					"auth_type": "api_key",
+					"default_protocol": "openai-chat",
+					"endpoints": {"openai-chat": "https://example.com/v1"},
+					"openai_chat": {"include_stream_usage": true, "include_reasoning_content": true},
+					"models": {"m1": {"tools": true, "reasoning": true` + modelAttrs + `}, "m2": {"tools": true, "reasoning": true}}
+				}
+			}
+		}`)
+	}
+	catalog, err := ParseModelCatalog(catalogJSON(`, "context_tokens": 1048576`))
+	if err != nil {
+		t.Fatalf("ParseModelCatalog(context_tokens): %v", err)
+	}
+	local := Provider{Name: "prov", Endpoint: "https://example.com/v1", AuthType: "api_key", APIKey: "api-key"}
+	definition, err := catalog.Resolve(local, "m1")
+	if err != nil {
+		t.Fatalf("Resolve(m1): %v", err)
+	}
+	if definition.ContextTokens != 1048576 {
+		t.Errorf("m1 ContextTokens = %d, want 1048576", definition.ContextTokens)
+	}
+	definition, err = catalog.Resolve(local, "m2")
+	if err != nil {
+		t.Fatalf("Resolve(m2): %v", err)
+	}
+	if definition.ContextTokens != 0 {
+		t.Errorf("m2 ContextTokens = %d, want 0", definition.ContextTokens)
+	}
+	expectSubstring(t, parseCatalogError(t, catalogJSON(`, "context_tokens": 0`)), "context_tokens")
+	expectSubstring(t, parseCatalogError(t, catalogJSON(`, "context_tokens": -5`)), "context_tokens")
+}
+
+// TestValidateModelAdapterDefinitionContextTokens verifies a negative
+// declared context window is rejected for user adapters.
+func TestValidateModelAdapterDefinitionContextTokens(t *testing.T) {
+	definition := ModelDefinition{
+		Protocol:      ProtocolOpenAIChat,
+		Capabilities:  ModelCapabilities{Tools: true},
+		OpenAIChat:    &OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+		ContextTokens: -1,
+	}
+	err := validateModelAdapterDefinition("test/test-model", definition, &Provider{Name: "test"})
+	if err == nil {
+		t.Fatal("validateModelAdapterDefinition() error = nil, want error")
+	}
+	expectSubstring(t, err.Error(), "context_tokens")
+}

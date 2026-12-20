@@ -163,7 +163,7 @@ type Console struct {
 	// cleared on /new, on session resume, and on /exit.
 	cachedSudoPassword string
 
-	// contextMax is the local server's context window for contextMaxModel; 0 means unknown.
+	// contextMax is the probed local or declared context window for contextMaxModel; 0 means unknown.
 	contextMax      int
 	contextMaxModel string
 }
@@ -659,23 +659,31 @@ func (c *Console) showSwitchStatus(msg string) {
 	c.editor.SetNotify(msg)
 }
 
-// contextThresholdCap returns 88% of the probed local context max for the active model.
+// contextThresholdCap returns 88% of the known context max for the active model,
+// capped at config.MaxContextTokensControl.
 //
-// WHAT:  Caps the compaction threshold at contextMax*88/100 for a matching model.
-// RETURNS: cap in tokens; 0 = no cap (unknown max, or probed for another model).
+// WHAT:  Caps the compaction threshold at min(contextMax*88/100, MaxContextTokensControl) for a matching model.
+// RETURNS: cap in tokens; 0 = no cap (unknown max, or known for another model).
 func (c *Console) contextThresholdCap() int {
 	if c.contextMax > 0 && c.contextMaxModel == c.Agent.ModelID {
-		return c.contextMax * 88 / 100
+		return min(c.contextMax*88/100, config.MaxContextTokensControl)
 	}
 	return 0
 }
 
-// refreshContextMax caches the local server context window for the active model.
+// refreshContextMax caches the context window for the active model.
 //
-// WHAT:  Stores the llama.cpp/vLLM/Ollama/LM Studio window in contextMax; 0 when unknown.
-// WHY:   The status bar shows the max only for the model it was probed for.
-// HOW:   Probe is bounded to 2 s; errors are silent and store 0, so no message is printed.
-// A threshold over the probed cap is lowered to the cap immediately.
+// WHAT:  Stores the probed llama.cpp/vLLM/Ollama/LM Studio window in contextMax,
+//
+//	or the declared ModelDefinition.ContextTokens when probing fails or returns
+//	no window; 0 when both are unknown.
+//
+// WHY:   The status bar shows the max only for the model it was determined for.
+// HOW:   Probe is bounded to 2 s and wins when it returns a positive window;
+//
+//	errors are silent and store 0, so no message is printed.
+//
+// A threshold over the cap is lowered to the cap immediately.
 func (c *Console) refreshContextMax() {
 	c.contextMax = 0
 	c.contextMaxModel = c.Agent.ModelID
@@ -683,7 +691,11 @@ func (c *Console) refreshContextMax() {
 	defer cancel()
 	n, err := provider.LocalContextWindow(ctx, c.Agent.Config, c.Agent.ModelID)
 	if err != nil || n <= 0 {
-		return
+		definition, resolveErr := c.Agent.Config.ResolveModelAdapter(c.Agent.ModelID)
+		if resolveErr != nil || definition.ContextTokens <= 0 {
+			return
+		}
+		n = definition.ContextTokens
 	}
 	c.contextMax = n
 	if cap := c.contextThresholdCap(); cap > 0 && c.Agent.MaxContextTokens() > cap {

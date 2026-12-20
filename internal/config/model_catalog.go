@@ -67,11 +67,12 @@ type CatalogProvider struct {
 	Models          map[string]CatalogModel  `json:"models"`
 }
 
-// CatalogModel declares one curated model: capabilities plus optional protocol
-// and protocol-option overrides.
+// CatalogModel declares one curated model: capabilities plus optional protocol,
+// protocol-option overrides, and optional context_tokens.
 type CatalogModel struct {
 	Tools           *bool                    `json:"tools"`
 	Reasoning       *bool                    `json:"reasoning"`
+	ContextTokens   *int                     `json:"context_tokens,omitempty"`
 	ReasoningLevels []string                 `json:"reasoning_levels,omitempty"`
 	Protocol        string                   `json:"protocol,omitempty"`
 	OpenAIChat      *CatalogChatOptions      `json:"openai_chat,omitempty"`
@@ -218,6 +219,12 @@ func catalogModelDefinition(providerName string, provider CatalogProvider, model
 			Reasoning: *model.Reasoning,
 		},
 		ReasoningLevels: model.ReasoningLevels,
+	}
+	if model.ContextTokens != nil && *model.ContextTokens <= 0 {
+		return ModelDefinition{}, fmt.Errorf("model adapter %q: context_tokens must be positive, got %d", pattern, *model.ContextTokens)
+	}
+	if model.ContextTokens != nil {
+		definition.ContextTokens = *model.ContextTokens
 	}
 	if protocol != ProtocolAnthropicMessages && model.Anthropic != nil {
 		return ModelDefinition{}, fmt.Errorf("model adapter %q: %s prohibits anthropic overrides", pattern, protocol)
