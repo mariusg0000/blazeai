@@ -6,6 +6,7 @@ Format:
 - One folder/skill: `<name>/skill.md`, plain text; loader parses nothing, whole file = body returned by load_skill.
 - Scripts: `<name>/scripts/`; reference `\{SKILL_DIR\}/scripts/<file>`; run via shell. Python via `\{APP_HOME\}/scripts/venv/bin/python`.
 - Related skills: references another skill → `## Related skills — load before use` section immediately after title: one bullet/skill, exact name only. Solo skill (incl. own `scripts/` only, copied with folder) → no section.
+- Worker specialization: domain skill (delegated to workers, or references other skills) → propose to user: related-skills section + delegation rule in text (related skills passed via `worker` `skills` per domain). Add only on acceptance.
 - Secrets (passwords, API keys): never ask in chat, never print. Shell call referencing `$BLAZEAI_SECRET` → user types value hidden (console only), reaching only that process environment; output shows `[secret]`. Use to write value into 0600 file script reads. Declined: ask the user.
 - Variables: `\{APP_HOME\}` data root; `\{WORK_DIR\}` current project; `\{PROJECT_STORAGE_DIR\}` Blaze storage for current project; `\{SKILL_DIR\}` empty for builtins; `\{SESSION_DIR\}` current session folder. Unknown placeholders stay literal.
 - Session-only files: `\{SESSION_DIR\}/<skill>/`; deliverables in `\{WORK_DIR\}`; reusable scripts in `\{APP_HOME\}/scripts/tasks/`.
