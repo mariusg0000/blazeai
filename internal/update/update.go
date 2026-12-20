@@ -298,7 +298,7 @@ func install(ctx context.Context, client *http.Client, loc, tag string, opts Opt
 		if err != nil {
 			return fmt.Errorf("extract: %w", err)
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != 0 {
 			continue
 		}
 		if path.Clean(hdr.Name) != "blazeai" {
