@@ -236,8 +236,8 @@ func statusBarModelSegment(t *testing.T, c *Console) string {
 }
 
 // TestStatusBarModelFrontTruncation verifies the model segment is capped at
-// statusModelWidth columns and, only when the ID overflows it, keeps its
-// last fitting tail without a "..." or leading-character prefix.
+// statusModelWidth columns and, only when the ID overflows it, renders as
+// "..." plus its last fitting tail within those columns.
 func TestStatusBarModelFrontTruncation(t *testing.T) {
 	t.Run("short ID unchanged", func(t *testing.T) {
 		c, _ := newConsole(mockAgent(t))
@@ -261,39 +261,36 @@ func TestStatusBarModelFrontTruncation(t *testing.T) {
 		}
 	})
 
-	t.Run("long ID truncated to last 29 chars", func(t *testing.T) {
+	t.Run("long ID truncated to dots plus tail within 29 chars", func(t *testing.T) {
 		c, _ := newConsole(mockAgent(t))
 		long := "opencode-go/deepseek-v4-flash-extra-long"
 		workDir := "/home/tester/abcdefghijklmnopq" // 30 columns
 		c.Agent.ModelID = long
 		c.Agent.WorkDir = workDir
-		want := long[len(long)-statusModelWidth:]
+		want := "..." + long[len(long)-(statusModelWidth-3):]
 		got := statusBarModelSegment(t, c)
 		if w := visibleWidth([]rune(got)); w != statusModelWidth {
 			t.Fatalf("model segment width = %d, want %d: %q", w, statusModelWidth, got)
 		}
-		if strings.Contains(got, "...") {
-			t.Fatalf("model segment %q must not contain ...", got)
-		}
-		if strings.HasPrefix(got, "op") {
-			t.Fatalf("model segment %q must not keep the leading prefix", got)
+		if !strings.HasPrefix(got, "...") {
+			t.Fatalf("model segment %q must start with ...", got)
 		}
 		if got != want {
-			t.Fatalf("model segment = %q, want last %d chars %q", got, statusModelWidth, want)
+			t.Fatalf("model segment = %q, want ... plus last %d chars %q", got, statusModelWidth-3, want)
 		}
-		if !strings.HasSuffix(long, got) {
-			t.Fatalf("model segment %q is not the tail of %q", got, long)
+		if !strings.HasSuffix(long, strings.TrimPrefix(got, "...")) {
+			t.Fatalf("model segment %q is not ... plus the tail of %q", got, long)
 		}
 	})
 }
 
 // TestStatusBarModelTruncatedToLast29 verifies a 36-column model renders as
-// only its last 29 characters, never expanded beyond 29 columns.
+// "..." plus its last 26 characters, never expanded beyond 29 columns.
 func TestStatusBarModelTruncatedToLast29(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
 	model := "commandcode/meta/muse-ember-1.1:free"
-	wantModel := "code/meta/muse-ember-1.1:free" // last 29 chars of model
-	if tail := model[len(model)-29:]; tail != wantModel {
+	wantModel := "..." + model[len(model)-26:] // "..." plus last 26 chars of model
+	if tail := model[len(model)-26:]; wantModel != "..."+tail {
 		t.Fatalf("fixture tail = %q, want %q", tail, wantModel)
 	}
 	c.Agent.ModelID = model
@@ -301,11 +298,11 @@ func TestStatusBarModelTruncatedToLast29(t *testing.T) {
 	c.Agent.SetMaxContextTokens(40000)
 
 	if got := statusBarModelSegment(t, c); got != wantModel {
-		t.Fatalf("model segment = %q, want last 29 chars %q", got, wantModel)
+		t.Fatalf("model segment = %q, want ... plus last 26 chars %q", got, wantModel)
 	}
 	plain := stripANSICodes(c.buildStatusBar())
-	if strings.Contains(plain, "...") {
-		t.Fatalf("status bar must not contain ... for the model: %q", plain)
+	if !strings.Contains(plain, wantModel) {
+		t.Fatalf("status bar must contain truncated model %q: %q", wantModel, plain)
 	}
 	width := c.terminalWidth() - 1
 	if width < 1 {
@@ -318,11 +315,11 @@ func TestStatusBarModelTruncatedToLast29(t *testing.T) {
 
 // TestStatusBarFitsTerminalWidth verifies a long work dir is trimmed so the
 // visible bar never exceeds terminalWidth()-1 while the model segment is
-// held to its last 29 characters.
+// held to "..." plus its last 26 characters within 29 columns.
 func TestStatusBarFitsTerminalWidth(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
-	model := "provider/deepseek-v4-flash-xyz" // 30 columns; displayed as its last 29 chars
-	wantModel := "rovider/deepseek-v4-flash-xyz"
+	model := "provider/deepseek-v4-flash-xyz" // 30 columns; displayed as "..." plus its last 26 chars
+	wantModel := "..." + model[len(model)-26:]
 	c.Agent.ModelID = model
 	c.Agent.WorkDir = "/home/tester/projects/very/long/nested/working/directory/path"
 
@@ -335,7 +332,7 @@ func TestStatusBarFitsTerminalWidth(t *testing.T) {
 		t.Fatalf("status bar width = %d, want <= %d without padding: %q", got, width, plain)
 	}
 	if got := statusBarModelSegment(t, c); got != wantModel {
-		t.Fatalf("model segment = %q, want last 29 chars %q", got, wantModel)
+		t.Fatalf("model segment = %q, want ... plus last 26 chars %q", got, wantModel)
 	}
 	if strings.Contains(plain, c.Agent.WorkDir) || !strings.Contains(plain, "...") {
 		t.Fatalf("long work dir was not trimmed: %q", plain)
@@ -346,28 +343,26 @@ func TestStatusBarFitsTerminalWidth(t *testing.T) {
 }
 
 // TestTruncateModelTailRuneSafety verifies a non-ASCII model ID is never split
-// mid-rune, keeps only the longest fitting tail with no prefix or dots, and
-// stays within the reserved display width.
+// mid-rune, keeps "..." plus the longest fitting tail, and stays within the
+// reserved display width.
 func TestTruncateModelTailRuneSafety(t *testing.T) {
 	long := "provider/" + strings.Repeat("\u6a21", 20) // 9 columns + 40 wide columns
 	got := truncateModelTail(long, statusModelWidth)
 	if !utf8.ValidString(got) {
 		t.Fatalf("truncated model %q is not valid UTF-8", got)
 	}
-	if strings.Contains(got, "...") {
-		t.Fatalf("truncated model %q must not contain ...", got)
-	}
-	if strings.HasPrefix(got, "pr") {
-		t.Fatalf("truncated model %q must not keep the leading prefix", got)
+	if !strings.HasPrefix(got, "...") {
+		t.Fatalf("truncated model %q must start with ...", got)
 	}
 	if w := visibleWidth([]rune(got)); w > statusModelWidth {
 		t.Fatalf("truncated model width = %d, want <= %d: %q", w, statusModelWidth, got)
 	}
-	if !strings.HasSuffix(long, got) {
+	if !strings.HasSuffix(long, strings.TrimPrefix(got, "...")) {
 		t.Fatalf("truncated model %q does not preserve the end of %q", got, long)
 	}
-	// Each wide rune occupies 2 columns; 14 fit in 29, 15 would need 30.
-	if want := strings.Repeat("\u6a21", 14); got != want {
+	// "..." takes 3 columns; each wide rune occupies 2, so 13 fit in 29
+	// (3 + 26), while 14 would need 31.
+	if want := "..." + strings.Repeat("\u6a21", 13); got != want {
 		t.Fatalf("truncated model = %q, want %q", got, want)
 	}
 }

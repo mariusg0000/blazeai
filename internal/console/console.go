@@ -750,32 +750,40 @@ func truncatePathTail(path string, maxLen int) string {
 }
 
 // truncateModelTail shortens a model ID to maxWidth terminal columns by keeping
-// only its tail, with no prefix.
+// a "..." prefix plus only its tail.
 //
 // WHAT:  Front-truncates an over-long model ID to at most maxWidth columns.
 // WHY:   The distinguishing part of a model ID is usually its tail, and the
 // status-bar model segment must never exceed its allocated width.
-// HOW:   Counts display columns with visibleWidth; the tail fills maxWidth
-// columns from the end. Iterates runes so multibyte model IDs are never
-// sliced mid-character. No "..." or leading-character prefix is added.
+// HOW:   Counts display columns with visibleWidth; "..." occupies the first
+// 3 columns and the tail fills the rest from the end. Iterates runes so
+// multibyte model IDs are never sliced mid-character. When maxWidth <= 3 a
+// truncated ID renders as that many dots (empty when maxWidth <= 0).
 // PARAMS: model — the full model ID; maxWidth — maximum display width in columns.
-// RETURNS: string — model unchanged when it fits, otherwise its fitting tail.
+// RETURNS: string — model unchanged when it fits, otherwise "..." plus its fitting tail.
 func truncateModelTail(model string, maxWidth int) string {
 	runes := []rune(model)
 	if visibleWidth(runes) <= maxWidth {
 		return model
 	}
+	if maxWidth <= 0 {
+		return ""
+	}
+	if maxWidth <= len("...") {
+		return strings.Repeat(".", maxWidth)
+	}
+	budget := maxWidth - len("...")
 	width := 0
 	start := len(runes)
 	for start > 0 {
 		w := runeWidth(runes[start-1])
-		if width+w > maxWidth {
+		if width+w > budget {
 			break
 		}
 		width += w
 		start--
 	}
-	return string(runes[start:])
+	return "..." + string(runes[start:])
 }
 
 // Splash header text: "<name> — <subtitle>" on row 1, tagline on row 2.
