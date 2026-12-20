@@ -82,7 +82,7 @@ and say an update was installed and a restart is needed. Clean versions only.
   temp files left; asset URL uses tag without `v` and `linux_<arch>`.
 - Specs: new `specs/runtime/auto-update.md` + index row (task 4).
 
-### [ ] 3. Startup wiring — background check in console and Telegram
+### [X] 3. Startup wiring — background check in console and Telegram
 - Scope: new `internal/runtime/update_check.go`; one call after handler assignment
   in `main.go` runConsole and `internal/telegram/telegram.go` Run. Out: engine internals, config.
 - Acceptance: `StartUpdateCheck` launches goroutine, never blocks caller, no

@@ -430,6 +430,7 @@ func runConsole(cfg *config.Config, sess *session.Session, osType platform.OS, p
 
 	cons := console.NewConsole(agent)
 	agent.Handler = cons
+	agent.StartUpdateCheck(context.Background())
 	if err := cons.Run(); err != nil {
 		return fmt.Errorf("console error: %w", err)
 	}

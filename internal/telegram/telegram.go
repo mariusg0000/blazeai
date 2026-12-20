@@ -87,6 +87,7 @@ func Run(ctx context.Context, cfg *config.Config, osType platform.OS, promptsFS,
 	handler := NewHandler(client, bridgeCfg.AllowedChatID)
 	handler.ConfigureSudo(bridgeCfg.SudoPassword, bridgePath)
 	agent.Handler = handler
+	agent.StartUpdateCheck(ctx)
 	return runPolling(ctx, client, bridgeCfg, bridgePath, state, statePath, agent, cfg, handler)
 }
 
