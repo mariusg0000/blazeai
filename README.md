@@ -13,7 +13,9 @@
 **A personal AI agent engineered around one idea: every token must earn its
 place.** One static Go binary, a system prompt you can read in one screen, a
 handful of sharp tools, and a context-management design that lets a local model
-with a 10–40k window do work other agents need 200k for.
+with a 10–40k window do work other agents need 200k for. A separate
+[skill depot](https://github.com/mariusg0000/blazeai-skill-depot) offers curated
+skills BlazeAI can search and install on request.
 
 In a [head-to-head code audit](#benchmark-code-audit) with the same model,
 BlazeAI at a 50k context reported **78 findings against 59 (opencode) and 50
