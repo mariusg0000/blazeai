@@ -168,13 +168,12 @@ func DiscoverAll(workDir string, builtinFS fs.FS) (map[string]*Skill, []CompatDi
 }
 
 // Resolve finds the canonical skill ID for a given name.
-// If name is prefixed with "project/", exact lookup on project/name.
-// If name is bare (no prefix), it resolves to global/name by default.
-// The "global/" prefix is never used for loading — global skills are the default.
+// If name is prefixed with builtin/, global/, or project/, exact lookup.
+// If name is bare (no prefix), it resolves builtin/name first, then global/name, then project/name.
 //
 // WHAT:  Resolves a user-provided name to a canonical scoped skill ID.
-// WHY:   load_skill accepts bare names for global skills and project/name for project skills.
-// PARAMS: name — the name to resolve (bare or project/name); skills — all discovered skills.
+// WHY:   load_skill accepts bare names (builtin, then global, then project) and prefixed names.
+// PARAMS: name — the name to resolve (bare or prefixed); skills — all discovered skills.
 // RETURNS: string — canonical skill ID; error if not found.
 func Resolve(name string, skills map[string]*Skill) (string, error) {
 	name = strings.TrimSuffix(name, ".md")
@@ -190,8 +189,12 @@ func Resolve(name string, skills map[string]*Skill) (string, error) {
 	if _, ok := skills["builtin/"+name]; ok {
 		return "builtin/" + name, nil
 	}
-	// Bare name: resolve as global by default.
+	// Bare name: builtin above, then global, then project.
 	id := "global/" + name
+	if _, ok := skills[id]; ok {
+		return id, nil
+	}
+	id = "project/" + name
 	if _, ok := skills[id]; ok {
 		return id, nil
 	}

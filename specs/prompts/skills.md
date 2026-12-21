@@ -15,7 +15,7 @@ Sources: `internal/skills/skills.go`, `skills/skill-crud.md`
 
 ### [X] Scopes, discovery, and loading
 - Scopes: builtin `<name>.md` at the embedded FS root (`builtin/<name>`); global `app_home/skills/<name>/skill.md` (`global/<name>`); project `app_home/projects/<project>/skills/<name>/skill.md` (`project/<name>`).
-- `DiscoverAll(workDir, builtinFS)`: builtins first, then disk global and project; a disk skill whose bare name collides with a builtin is skipped. An empty disk skill is a non-fatal `CompatDiag` surfaced as `[SKILL COMPATIBILITY DIAGNOSTICS]` with guidance to `load_skill skill-crud`; other read errors are fatal. A bare name resolves builtin first, then global; an explicit prefix does an exact lookup.
+- `DiscoverAll(workDir, builtinFS)`: builtins first, then disk global and project; a disk skill whose bare name collides with a builtin is skipped. An empty disk skill is a non-fatal `CompatDiag` surfaced as `[SKILL COMPATIBILITY DIAGNOSTICS]` with guidance to `load_skill skill-crud`; other read errors are fatal. A bare name resolves builtin first, then global, then project; an explicit prefix does an exact lookup.
 - `load_skill` returns the expanded body (variables incl. `{SKILL_DIR}`: the real dir for global and project, empty for builtin) as an ordinary persisted tool result; there is no active-skill state, no unload; re-calls create new results. The `[SKILLS]` name list appears only in the main prompt: worker children get no name list and no `load_skill` tool.
 Sources: `internal/skills/skills.go`, `internal/tools/skill_tools.go`
 

@@ -358,6 +358,28 @@ func TestDiscoverAllBuiltinPrecedenceAndResolution(t *testing.T) {
 	}
 }
 
+func TestResolveBareNameProjectFallback(t *testing.T) {
+	all := map[string]*Skill{
+		"builtin/a": {}, "global/a": {}, "project/a": {},
+		"global/b": {}, "project/b": {},
+		"project/c": {},
+	}
+	for name, want := range map[string]string{
+		"a":         "builtin/a",
+		"b":         "global/b",
+		"c":         "project/c",
+		"project/c": "project/c",
+		"project/a": "project/a",
+	} {
+		if id, err := Resolve(name, all); err != nil || id != want {
+			t.Errorf("Resolve(%q) = %q, %v; want %q", name, id, err, want)
+		}
+	}
+	if _, err := Resolve("missing", all); err == nil {
+		t.Error("Resolve(missing) succeeded, want error")
+	}
+}
+
 func TestDiscoverAllBuiltinErrorsAndIgnoredEntries(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	if _, _, err := DiscoverAll(t.TempDir(), nil); err == nil || !strings.Contains(err.Error(), "builtin skills filesystem is nil") {
