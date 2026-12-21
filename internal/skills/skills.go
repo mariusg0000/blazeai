@@ -10,6 +10,7 @@ package skills
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,6 +19,9 @@ import (
 
 	"github.com/mariusg0000/blazeai/internal/platform"
 )
+
+// maxSkillFileBytes caps disk skill.md files read during discovery.
+const maxSkillFileBytes = 1 << 20
 
 // Scope identifies the source of a skill.
 type Scope string
@@ -230,6 +234,31 @@ func DiscoverGlobalFromDir(dir string) (map[string]*Skill, error) {
 	return skills, nil
 }
 
+// readSkillFile reads a disk skill file with a size cap.
+// Symlinks and non-regular files are errors; oversize files are errors.
+func readSkillFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSkillFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSkillFileBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes limit", maxSkillFileBytes)
+	}
+	return data, nil
+}
+
 // discoverFromSubdirs reads skills from subdirectory layout: <dir>/<name>/skill.md.
 // Skills are stored with scope prefix as canonical ID (global/name or project/name).
 // Parse errors caused by empty skill files
@@ -249,7 +278,7 @@ func discoverFromSubdirs(root string, skills map[string]*Skill, scope Scope, dia
 		name := entry.Name()
 		skillDir := filepath.Join(root, name)
 		skillFile := filepath.Join(skillDir, "skill.md")
-		data, err := os.ReadFile(skillFile)
+		data, err := readSkillFile(skillFile)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue

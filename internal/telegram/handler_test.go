@@ -247,6 +247,92 @@ func TestToolActivityShowsLargeWarningWithoutPath(t *testing.T) {
 	}
 }
 
+// TestConcurrentFlushNowSerializesSends verifies concurrent flushNow/OnToolCall cannot duplicate sends.
+// WHAT: Segment chunks are sent exactly once and final sentTexts matches the last segment sent.
+// HOW: Releases flushNow goroutines together, runs OnToolCall concurrently, then appends/flushes concurrently.
+func TestConcurrentFlushNowSerializesSends(t *testing.T) {
+	m := &mockMessenger{}
+	h := NewHandler(m, 42)
+	h.BeginTurn(context.Background())
+	h.OnContent("alpha")
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			h.flushNow()
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		h.OnToolCall("shell", "concurrent-check")
+	}()
+	close(start)
+	wg.Wait()
+
+	start = make(chan struct{})
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			h.OnContent("x")
+			h.flushNow()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	h.flushNow()
+	if err := h.FinishTurn(); err != nil {
+		t.Fatalf("FinishTurn() error: %v", err)
+	}
+
+	m.mu.Lock()
+	sent := append([]string(nil), m.sent...)
+	m.mu.Unlock()
+	counts := make(map[string]int)
+	var contentSends []string
+	activitySends := 0
+	for _, text := range sent {
+		counts[text]++
+		if strings.HasPrefix(text, "🛠 Activity") {
+			activitySends++
+		} else {
+			contentSends = append(contentSends, text)
+		}
+	}
+	for text, n := range counts {
+		if n != 1 {
+			t.Errorf("send text %q sent %d times, want exactly once (all sends=%q)", text, n, sent)
+		}
+	}
+	if activitySends != 1 {
+		t.Fatalf("activity sends = %d, want 1 (all sends=%q)", activitySends, sent)
+	}
+	if len(contentSends) != 2 || contentSends[0] != "alpha" {
+		t.Fatalf("content sends = %q, want [alpha <segment-2 snapshot>]", contentSends)
+	}
+	if second := contentSends[1]; second == "" || strings.Trim(second, "x") != "" || len(second) > 8 {
+		t.Fatalf("second content send = %q, want 1-8 x snapshot of final segment", second)
+	}
+
+	h.mu.Lock()
+	sentTexts := append([]string(nil), h.sentTexts...)
+	sentIDs := append([]int(nil), h.sentIDs...)
+	h.mu.Unlock()
+	if len(sentTexts) != 1 || sentTexts[0] != "xxxxxxxx" {
+		t.Fatalf("final sentTexts = %q, want [%q]", sentTexts, "xxxxxxxx")
+	}
+	if len(sentIDs) != 1 {
+		t.Fatalf("final sentIDs = %v, want exactly one id for final segment", sentIDs)
+	}
+}
+
 // TestToolEmojiMapping verifies Telegram tool emoji assignments match console output.
 func TestToolEmojiMapping(t *testing.T) {
 	tests := map[string]string{

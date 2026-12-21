@@ -293,6 +293,17 @@ func TestIsRetryablePollingError(t *testing.T) {
 		{name: "eof", err: io.EOF, want: true},
 		{name: "net error", err: &net.DNSError{IsTemporary: true, Err: "timeout"}, want: true},
 		{name: "connection reset text", err: errors.New("telegram getUpdates request failed: read tcp [::1]:443: read: connection reset by peer"), want: true},
+		{name: "broken pipe text", err: errors.New("telegram getUpdates request failed: write: broken pipe"), want: true},
+		{name: "unexpected eof", err: io.ErrUnexpectedEOF, want: true},
+		{name: "http 429", err: &httpStatusError{statusCode: http.StatusTooManyRequests}, want: true},
+		{name: "http 500", err: &httpStatusError{statusCode: http.StatusInternalServerError}, want: true},
+		{name: "http 502", err: &httpStatusError{statusCode: http.StatusBadGateway}, want: true},
+		{name: "http 503", err: &httpStatusError{statusCode: http.StatusServiceUnavailable}, want: true},
+		{name: "http 400", err: &httpStatusError{statusCode: http.StatusBadRequest}, want: false},
+		{name: "http 401", err: &httpStatusError{statusCode: http.StatusUnauthorized}, want: false},
+		{name: "http 403", err: &httpStatusError{statusCode: http.StatusForbidden}, want: false},
+		{name: "http 404", err: &httpStatusError{statusCode: http.StatusNotFound}, want: false},
+		{name: "wrapped http 429", err: fmt.Errorf("wrapped: %w", &httpStatusError{statusCode: http.StatusTooManyRequests}), want: true},
 		{name: "telegram api error", err: errors.New("telegram getUpdates failed: unauthorized"), want: false},
 	}
 
@@ -302,6 +313,113 @@ func TestIsRetryablePollingError(t *testing.T) {
 				t.Fatalf("isRetryablePollingError() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPollingRetryWait(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		base time.Duration
+		want time.Duration
+	}{
+		{name: "429 retry-after above base", err: &httpStatusError{statusCode: http.StatusTooManyRequests, retryAfter: 30 * time.Second}, base: 2 * time.Second, want: 30 * time.Second},
+		{name: "429 retry-after below base", err: &httpStatusError{statusCode: http.StatusTooManyRequests, retryAfter: time.Second}, base: 2 * time.Second, want: 2 * time.Second},
+		{name: "429 retry-after absent", err: &httpStatusError{statusCode: http.StatusTooManyRequests}, base: 2 * time.Second, want: 2 * time.Second},
+		{name: "500 retry-after above base", err: &httpStatusError{statusCode: http.StatusInternalServerError, retryAfter: 30 * time.Second}, base: 2 * time.Second, want: 30 * time.Second},
+		{name: "wrapped 429 retry-after above base", err: fmt.Errorf("wrapped: %w", &httpStatusError{statusCode: http.StatusTooManyRequests, retryAfter: 30 * time.Second}), base: 2 * time.Second, want: 30 * time.Second},
+		{name: "non-http error", err: errors.New("temporary failure"), base: 2 * time.Second, want: 2 * time.Second},
+		{name: "nil error", err: nil, base: 2 * time.Second, want: 2 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := pollingRetryWait(tt.err, tt.base); got != tt.want {
+				t.Fatalf("pollingRetryWait() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetUpdatesWithRetryRetries429ThenSucceeds(t *testing.T) {
+	client := &mockUpdateClient{
+		errs:    []error{&httpStatusError{statusCode: http.StatusTooManyRequests, retryAfter: time.Millisecond}, nil},
+		updates: []Update{{UpdateID: 9}},
+	}
+	updates, err := getUpdatesWithRetry(context.Background(), client, 3, pollingTimeoutSeconds, 0)
+	if err != nil {
+		t.Fatalf("getUpdatesWithRetry() error: %v", err)
+	}
+	if len(updates) != 1 || updates[0].UpdateID != 9 {
+		t.Fatalf("updates = %+v, want one update with id 9", updates)
+	}
+	if len(client.updatesCalls) != 2 {
+		t.Fatalf("GetUpdates calls = %d, want 2", len(client.updatesCalls))
+	}
+}
+
+func TestDoJSONRequestReturnsTypedStatusError(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		retryAfter string
+		wantWait   time.Duration
+	}{
+		{name: "429 with retry-after", status: http.StatusTooManyRequests, retryAfter: "30", wantWait: 30 * time.Second},
+		{name: "500 with invalid retry-after", status: http.StatusInternalServerError, retryAfter: "soon", wantWait: 0},
+		{name: "401 without retry-after", status: http.StatusUnauthorized, retryAfter: "", wantWait: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.retryAfter != "" {
+					w.Header().Set("Retry-After", tt.retryAfter)
+				}
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte("oops"))
+			}))
+			defer server.Close()
+			client := &BotClient{baseURL: server.URL, httpClient: server.Client()}
+			_, err := client.doJSONRequest(context.Background(), "getUpdates", nil)
+			if err == nil {
+				t.Fatal("doJSONRequest() error = nil, want typed status error")
+			}
+			wantMessage := fmt.Sprintf("telegram getUpdates returned status %d: oops", tt.status)
+			if err.Error() != wantMessage {
+				t.Fatalf("doJSONRequest() error = %q, want %q", err.Error(), wantMessage)
+			}
+			var statusErr *httpStatusError
+			if !errors.As(err, &statusErr) {
+				t.Fatalf("doJSONRequest() error = %T, want *httpStatusError", err)
+			}
+			if statusErr.statusCode != tt.status || statusErr.retryAfter != tt.wantWait {
+				t.Fatalf("typed error = (status %d, retry-after %v), want (%d, %v)", statusErr.statusCode, statusErr.retryAfter, tt.status, tt.wantWait)
+			}
+		})
+	}
+}
+
+func TestGetUpdatesWithRetryRetriesReal429Response(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("too many requests"))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":11}]}`))
+	}))
+	defer server.Close()
+	client := &BotClient{baseURL: server.URL, httpClient: server.Client()}
+	updates, err := getUpdatesWithRetry(context.Background(), client, 5, pollingTimeoutSeconds, 0)
+	if err != nil {
+		t.Fatalf("getUpdatesWithRetry() error: %v", err)
+	}
+	if len(updates) != 1 || updates[0].UpdateID != 11 {
+		t.Fatalf("updates = %+v, want one update with id 11", updates)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("HTTP calls = %d, want 2", got)
 	}
 }
 

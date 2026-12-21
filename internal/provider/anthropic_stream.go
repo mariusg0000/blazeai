@@ -211,9 +211,8 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 			}
 			data := strings.TrimSpace(strings.TrimPrefix(scan.line, "data:"))
 			if capture != nil {
-				if err := capture.Append([]byte(data)); err != nil {
-					return result, fmt.Errorf("cannot append raw capture: %w", err)
-				}
+				// Raw capture is debug-only; an Append failure must not fail the turn.
+				_ = capture.Append([]byte(data))
 			}
 			var event anthropicStreamEvent
 			if err := json.Unmarshal([]byte(data), &event); err != nil {
@@ -223,7 +222,7 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 			case "ping":
 				continue
 			case "error":
-				status := 400
+				status := 0
 				switch event.Error.Type {
 				case "overloaded_error":
 					status = 529
@@ -231,6 +230,8 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 					status = 429
 				case "api_error":
 					status = 500
+				default:
+					return result, &anthropicStreamError{eventType: event.Error.Type, message: event.Error.Message}
 				}
 				return result, &RequestRejectedError{StatusCode: status, Body: event.Error.Type + ": " + event.Error.Message, displayPrefix: "Anthropic SSE"}
 			case "message_start":

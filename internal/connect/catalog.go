@@ -197,22 +197,38 @@ func runChatGPT(ctx context.Context, cfg *config.Config, p Prompter) (string, er
 	if err != nil {
 		return "", err
 	}
-	models, err := client.ListModels()
+	models, err := client.ListModels(ctx)
 	if err != nil {
 		return "", fmt.Errorf("cannot retrieve ChatGPT models: %w", err)
 	}
 	if len(models) == 0 {
 		return "", errors.New("ChatGPT provider returned no models")
 	}
+	var skipped []string
+	firstResolvable := ""
 	for _, model := range models {
-		if err := cfg.AddFavorite(prefix + "/" + model); err != nil {
-			return "", fmt.Errorf("cannot save ChatGPT model %q: %w", prefix+"/"+model, err)
+		modelID := prefix + "/" + model
+		if _, err := cfg.ResolveModelAdapter(modelID); err != nil {
+			skipped = append(skipped, model)
+			continue
 		}
+		if err := cfg.AddFavorite(modelID); err != nil {
+			return "", fmt.Errorf("cannot save ChatGPT model %q: %w", modelID, err)
+		}
+		if firstResolvable == "" {
+			firstResolvable = modelID
+		}
+	}
+	if firstResolvable == "" {
+		return "", fmt.Errorf("no ChatGPT models could be resolved: %s", strings.Join(skipped, ", "))
+	}
+	if len(skipped) > 0 {
+		p.Print(fmt.Sprintf("Skipped %d ChatGPT model(s) with no adapter: %s", len(skipped), strings.Join(skipped, ", ")))
 	}
 	if err := cfg.Save(); err != nil {
 		return "", fmt.Errorf("cannot save ChatGPT provider: %w", err)
 	}
-	return prefix + "/" + models[0], nil
+	return firstResolvable, nil
 }
 
 // selectChatGPTAccount resolves which ChatGPT OAuth account receives the credential.
@@ -281,7 +297,7 @@ func readAPIKey(p Prompter, name string) (string, error) {
 // listModelsWithKey lists the endpoint's models, sorted; none is an error.
 func listModelsWithKey(p Prompter, endpoint, key string) ([]string, error) {
 	p.Print("Fetching models…")
-	models, err := provider.NewClientRaw(endpoint, key).ListModels()
+	models, err := provider.NewClientRaw(endpoint, key).ListModels(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("cannot retrieve models: %w", err)
 	}

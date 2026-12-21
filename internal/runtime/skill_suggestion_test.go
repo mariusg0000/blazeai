@@ -82,8 +82,8 @@ func TestSkillFoldAndPrefix(t *testing.T) {
 		{"fixing the bug", []string{"fix-bugs"}, nil},
 		{"prefix problems", nil, []string{"fix-bugs"}},
 		{"implementing now", []string{"implement-software"}, nil},
-		{"cod inchis", []string{"coding-style"}, nil},
-		{"brain dump", []string{"braindump"}, nil},
+		{"cod inchis", nil, []string{"coding-style"}},
+		{"brain dump", nil, []string{"braindump"}},
 		{"in", nil, []string{"implement-software"}},
 		{"ac power", nil, []string{"ac-control"}},
 	}
@@ -99,6 +99,25 @@ func TestSkillFoldAndPrefix(t *testing.T) {
 			if containsStr(got, w) {
 				t.Errorf("text %q: got %v, want %q not triggered", c.text, got, w)
 			}
+		}
+	}
+}
+
+func TestSkillPrefixDirection(t *testing.T) {
+	keywords := skillKeywordsFromNames([]string{"docker-tools"})
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"doc", false},
+		{"docker", true},
+		{"dockerfile", true},
+	}
+	for _, c := range cases {
+		state := skillSuggestState{}
+		got := state.scanMessages([]session.Message{skillTestUser(c.text)}, keywords, nil)
+		if triggered := containsStr(got, "docker-tools"); triggered != c.want {
+			t.Errorf("text %q: triggered = %v, want %v (got %v)", c.text, triggered, c.want, got)
 		}
 	}
 }

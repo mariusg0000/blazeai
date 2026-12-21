@@ -23,9 +23,15 @@ type sessionEntry struct {
 
 // PruneSessions deletes exec sessions beyond the keep most recent ones.
 //
-// WHAT: Removes sessions under root (exec/workers) that are not among the keep newest and are not running.
-// HOW: A missing root is not an error. A session whose run.lock cannot be acquired is skipped; a removal failure is returned.
-func PruneSessions(root string, keep int) error {
+// WHAT: Removes sessions under root (exec/workers) that are not among the keep newest, are not running, and are not exempt. Exempt sessions survive beyond keep for this call only, so the retained count may exceed keep by the exempted ones.
+// HOW: A missing root is not an error. A session whose run.lock cannot be acquired is skipped; a removal failure is returned. Empty exempt names never match an entry.
+func PruneSessions(root string, keep int, exempt ...string) error {
+	exemptSet := make(map[string]bool, len(exempt))
+	for _, name := range exempt {
+		if name != "" {
+			exemptSet[name] = true
+		}
+	}
 	dirs, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -54,6 +60,9 @@ func PruneSessions(root string, keep int) error {
 		return entries[i].mtime.After(entries[j].mtime)
 	})
 	for i := keep; i < len(entries); i++ {
+		if exemptSet[filepath.Base(entries[i].path)] {
+			continue
+		}
 		if err := removeIfIdle(entries[i].path); err != nil {
 			return err
 		}

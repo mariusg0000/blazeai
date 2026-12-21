@@ -102,6 +102,41 @@ func TestLMStudioLoadedContext(t *testing.T) {
 	}
 }
 
+func TestProbeJSONRedirectNotFollowed(t *testing.T) {
+	reached := false
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		_, _ = w.Write([]byte(`{"capabilities":["tools"]}`))
+	}))
+	defer second.Close()
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, second.URL, http.StatusFound)
+	}))
+	defer first.Close()
+
+	var out struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	err := probeJSON(context.Background(), http.MethodGet, first.URL, nil, &out)
+	if err == nil {
+		t.Fatal("redirect: want error, got nil")
+	}
+	if reached {
+		t.Fatal("redirect target reached, want never reached")
+	}
+}
+
+func TestProbeJSONOversizedBodyBounded(t *testing.T) {
+	s := probeServer(200, `{"x":"`+strings.Repeat("x", providerModelsBodyLimit)+`"}`)
+	defer s.Close()
+	var out struct {
+		X string `json:"x"`
+	}
+	if err := probeJSON(context.Background(), http.MethodGet, s.URL, nil, &out); err == nil {
+		t.Fatal("oversized body: want decode error past providerModelsBodyLimit, got nil")
+	}
+}
+
 func TestLocalContextWindowDispatch(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) {

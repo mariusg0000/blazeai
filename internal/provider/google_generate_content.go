@@ -9,8 +9,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	neturl "net/url"
 	"strings"
 
 	"github.com/mariusg0000/blazeai/internal/config"
@@ -18,8 +18,6 @@ import (
 )
 
 const googleSkipThoughtSignature = "skip_thought_signature_validator"
-
-var googleDefaultParameters = json.RawMessage(`{"type":"object","properties":{}}`)
 
 type googleGenerateContentProtocol struct{}
 
@@ -205,7 +203,7 @@ func (p googleGenerateContentProtocol) Lower(req Request) (any, error) {
 		}
 		params := tool.Function.Parameters
 		if len(bytes.TrimSpace(params)) == 0 || string(bytes.TrimSpace(params)) == "null" {
-			params = googleDefaultParameters
+			return nil, fmt.Errorf("google: tool %q parameters are empty", tool.Function.Name)
 		} else if !anthropicJSONObject(params) {
 			return nil, fmt.Errorf("google: tool %q parameters must be a JSON object schema", tool.Function.Name)
 		}
@@ -388,7 +386,7 @@ func (c *Client) streamGoogle(ctx context.Context, body googleRequest, onContent
 	if err != nil {
 		return nil, fmt.Errorf("cannot marshal Google request: %w", err)
 	}
-	url := strings.TrimRight(c.Endpoint, "/") + "/models/" + c.modelRef.Name + ":streamGenerateContent?alt=sse"
+	url := strings.TrimRight(c.Endpoint, "/") + "/models/" + neturl.PathEscape(c.modelRef.Name) + ":streamGenerateContent?alt=sse"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("cannot create Google request: %w", err)
@@ -408,8 +406,11 @@ func (c *Client) streamGoogle(ctx context.Context, body googleRequest, onContent
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		raw, _ := io.ReadAll(response.Body)
-		return nil, &RequestRejectedError{StatusCode: response.StatusCode, Body: strings.TrimSpace(string(raw)), displayPrefix: "Google"}
+		body, err := readErrorExcerpt(response.Body)
+		if err != nil {
+			return nil, fmt.Errorf("google returned status %d: cannot read error response body: %w", response.StatusCode, err)
+		}
+		return nil, &RequestRejectedError{StatusCode: response.StatusCode, Body: body, displayPrefix: "Google"}
 	}
 	if onPhase != nil {
 		onPhase(PhaseWaitingFirstEvent)

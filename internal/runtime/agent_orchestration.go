@@ -85,7 +85,7 @@ func childTimeout(minutes *int) time.Duration {
 }
 
 // childParent is the parent state one worker child run reads.
-// WHAT: Captured on the turn goroutine when a child starts, so a background job never reads mutable Agent fields. rules carries standalone-run profile rules to the child builder only; the worker tool path leaves it empty.
+// WHAT: Captured on the turn goroutine when a child starts, so a background job never reads mutable Agent fields. cfg is a per-child snapshot copy, not the shared Agent.Config pointer. rules carries standalone-run profile rules to the child builder only; the worker tool path leaves it empty.
 // HOW: emit receives child lifecycle and tool activity; onText receives streamed child text (nil for foreground).
 type childParent struct {
 	sessionFolder  string
@@ -106,7 +106,9 @@ type childParent struct {
 }
 
 // childParent snapshots the parent state a worker child needs. Call on the turn goroutine only.
+// HOW: cfg is copied per child, so a later ReloadModelAdapters replacement of the parent's catalogs never mutates a running child's config.
 func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) childParent {
+	cfgCopy := *a.Config
 	model := a.ModelID
 	if a.Config.WorkerModel != "" {
 		model = a.Config.WorkerModel
@@ -117,7 +119,7 @@ func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) child
 	}
 	return childParent{
 		sessionFolder:  a.Session.Folder,
-		cfg:            a.Config,
+		cfg:            &cfgCopy,
 		model:          model,
 		os:             a.OS,
 		promptsFS:      a.Builder.PromptsFS,
@@ -231,7 +233,11 @@ func runChildWithSkills(parentCtx context.Context, parent childParent, task stri
 		// Decorate failures before they reach the parent so resume always uses the exact session ID.
 		childID := run.sessionID
 		if childID == "" {
-			childID = shortChildID()
+			generatedID, randErr := shortChildID()
+			if randErr != nil {
+				return "", errors.Join(err, randErr)
+			}
+			childID = generatedID
 		}
 		return "", formatChildError(childID, run.folder, err)
 	}
@@ -768,11 +774,13 @@ func formatChildError(childID, sessionFolder string, err error) error {
 	return fmt.Errorf("worker session id: %s\n%s\n%s%sResume with session_id=%q", childID, err, savedProgress, savedNotes, childID)
 }
 
-// shortChildID generates a compact 5-character hex identifier for child sessions.
-func shortChildID() string {
+// shortChildID generates a compact 6-character hex identifier for child sessions.
+func shortChildID() (string, error) {
 	b := make([]byte, 3)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("cannot generate child session id: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // prepareWorkerTask returns the worker prompt REQUEST and persists it as task.md in the worker folder.
@@ -818,7 +826,10 @@ func openWorkerSession(mainFolder, id string) (string, *session.Session, string,
 			return "", nil, "", false, fmt.Errorf("cannot create worker sessions directory: %w", err)
 		}
 		for attempt := 0; attempt < 100; attempt++ {
-			candidate := shortChildID()
+			candidate, randErr := shortChildID()
+			if randErr != nil {
+				return "", nil, "", false, randErr
+			}
 			folder := filepath.Join(root, candidate)
 			if err := os.Mkdir(folder, 0755); err != nil {
 				if os.IsExist(err) {

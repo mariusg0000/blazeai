@@ -61,6 +61,15 @@ type googleSSEEvent struct {
 	UsageMetadata *googleUsageMetadata `json:"usageMetadata"`
 }
 
+// GooglePromptBlockedError reports that Google blocked the prompt before any candidate was produced.
+type GooglePromptBlockedError struct {
+	Reason string
+}
+
+func (e *GooglePromptBlockedError) Error() string {
+	return fmt.Sprintf("Google prompt blocked: %s", e.Reason)
+}
+
 // googleFinishReason maps a Gemini finishReason to the portable finish kind.
 func googleFinishReason(reason string, hasToolCalls bool) string {
 	switch reason {
@@ -260,9 +269,8 @@ func parseGoogleSSE(ctx context.Context, reader io.ReadCloser, onContent, onReas
 				continue
 			}
 			if capture != nil {
-				if err := capture.Append([]byte(data)); err != nil {
-					return result, fmt.Errorf("cannot append raw capture: %w", err)
-				}
+				// Raw capture is debug-only; an Append failure must not fail the turn.
+				_ = capture.Append([]byte(data))
 			}
 			var event googleSSEEvent
 			if err := json.Unmarshal([]byte(data), &event); err != nil {
@@ -344,12 +352,12 @@ func parseGoogleSSE(ctx context.Context, reader io.ReadCloser, onContent, onReas
 				}
 			}
 			if finishReason != "" {
-				_ = finishReason // mapped finish kind; Response carries no finish field.
+				result.FinishReason = finishReason
 				return result, nil
 			}
 			if event.PromptFeedback != nil && event.PromptFeedback.BlockReason != "" && !hasCandidates && len(event.Candidates) == 0 {
-				_ = "content_filter"
-				return result, nil
+				result.FinishReason = "content_filter"
+				return result, &GooglePromptBlockedError{Reason: event.PromptFeedback.BlockReason}
 			}
 		}
 	}

@@ -972,6 +972,7 @@ func TestInteractiveSelectModelUsesProviderAlias(t *testing.T) {
 	c.Agent.Config.AdapterCatalog.Adapters = map[string]config.ModelDefinition{
 		"test/new-model": {Protocol: config.ProtocolOpenAIChat, Capabilities: config.ModelCapabilities{Tools: true}, OpenAIChat: &config.OpenAIChatVariant{}},
 	}
+	c.Agent.Config.FavoriteModels = nil
 	stdin := os.Stdin
 	reader, writer, err := os.Pipe()
 	if err != nil {

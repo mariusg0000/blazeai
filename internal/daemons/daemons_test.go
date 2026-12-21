@@ -406,3 +406,59 @@ func TestValidateModel(t *testing.T) {
 		t.Error("ValidateModel(unknown provider) = nil, want error")
 	}
 }
+
+func TestLoadDefinitionsInvalidDaemonNames(t *testing.T) {
+	for _, filename := range []string{".md", "..md", "...md", "my daemon.md", "my.daemon.md"} {
+		t.Run(filename, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeDef(t, dir, filename, validContent(dir))
+
+			defs, err := LoadDefinitions(dir)
+			if err == nil {
+				t.Fatalf("LoadDefinitions() = nil error, want invalid daemon name error")
+			}
+			if defs != nil {
+				t.Errorf("LoadDefinitions() defs = %v, want nil", defs)
+			}
+			if !strings.Contains(err.Error(), "invalid daemon name") {
+				t.Errorf("error %q does not contain %q", err.Error(), "invalid daemon name")
+			}
+			if !strings.Contains(err.Error(), path) {
+				t.Errorf("error %q does not name file %q", err.Error(), path)
+			}
+		})
+	}
+}
+
+func TestLoadDefinitionsValidDaemonName(t *testing.T) {
+	dir := t.TempDir()
+	writeDef(t, dir, "job-1_A.md", validContent(dir))
+
+	defs, err := LoadDefinitions(dir)
+	if err != nil {
+		t.Fatalf("LoadDefinitions() error: %v", err)
+	}
+	if len(defs) != 1 || defs[0].Name != "job-1_A" {
+		t.Fatalf("defs = %+v, want one def named job-1_A", defs)
+	}
+}
+
+func TestLoadDefinitionsMixedValidAndInvalidNames(t *testing.T) {
+	dir := t.TempDir()
+	writeDef(t, dir, "valid.md", validContent(dir))
+	invalid := writeDef(t, dir, "..md", validContent(dir))
+
+	defs, err := LoadDefinitions(dir)
+	if err == nil {
+		t.Fatal("LoadDefinitions() = nil error, want invalid daemon name error")
+	}
+	if defs != nil {
+		t.Errorf("LoadDefinitions() defs = %v, want nil (no partial result)", defs)
+	}
+	if !strings.Contains(err.Error(), "invalid daemon name") {
+		t.Errorf("error %q does not contain %q", err.Error(), "invalid daemon name")
+	}
+	if !strings.Contains(err.Error(), invalid) {
+		t.Errorf("error %q does not name file %q", err.Error(), invalid)
+	}
+}

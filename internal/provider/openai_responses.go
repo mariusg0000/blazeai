@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,10 +36,6 @@ type chatGPTResponsesRequest struct {
 	ServiceTier       string                 `json:"service_tier,omitempty"`
 	PromptCacheKey    string                 `json:"prompt_cache_key,omitempty"`
 	ClientMetadata    map[string]string      `json:"client_metadata,omitempty"`
-}
-
-func IsResponsesLiteModel(model string) bool {
-	return strings.HasPrefix(model, "gpt-5.6-")
 }
 
 // responsesClientMetadata builds the stable metadata projection used by Codex.
@@ -179,10 +176,13 @@ func (c *Client) streamChatGPT(ctx context.Context, requestBody chatGPTResponses
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		responseBody, _ := io.ReadAll(response.Body)
+		responseBody, err := readErrorExcerpt(response.Body)
+		if err != nil {
+			return nil, fmt.Errorf("ChatGPT returned status %d: cannot read error response body: %w", response.StatusCode, err)
+		}
 		return nil, &RequestRejectedError{
 			StatusCode:    response.StatusCode,
-			Body:          strings.TrimSpace(string(responseBody)),
+			Body:          responseBody,
 			displayPrefix: "ChatGPT",
 		}
 	}
@@ -193,7 +193,10 @@ func (c *Client) streamChatGPT(ctx context.Context, requestBody chatGPTResponses
 }
 
 func buildChatGPTRequest(req Request) (chatGPTResponsesRequest, error) {
-	responseTools := buildResponseTools(req.Tools)
+	responseTools, err := buildResponseTools(req.Tools)
+	if err != nil {
+		return chatGPTResponsesRequest{}, err
+	}
 	input, instructions, err := buildChatGPTInput(req.Messages, req.Model.ID)
 	if err != nil {
 		return chatGPTResponsesRequest{}, err
@@ -313,7 +316,10 @@ func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITo
 	}
 	prefix := make([]json.RawMessage, 0, 2)
 	if len(toolDefs) > 0 {
-		responseTools := buildResponseTools(toolDefs)
+		responseTools, err := buildResponseTools(toolDefs)
+		if err != nil {
+			return nil, err
+		}
 		prefix = append(prefix, mustJSON(map[string]interface{}{
 			"role":  "developer",
 			"type":  "additional_tools",
@@ -332,12 +338,13 @@ func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITo
 	return append(prefix, input...), nil
 }
 
-func buildResponseTools(toolDefs []tools.OpenAITool) []chatGPTResponsesTool {
+func buildResponseTools(toolDefs []tools.OpenAITool) ([]chatGPTResponsesTool, error) {
 	responseTools := make([]chatGPTResponsesTool, 0, len(toolDefs))
 	for _, tool := range toolDefs {
 		parameters := tool.Function.Parameters
-		if len(parameters) == 0 {
-			parameters = json.RawMessage(`{"type":"object","properties":{}}`)
+		trimmed := bytes.TrimSpace(parameters)
+		if len(trimmed) == 0 || string(trimmed) == "null" {
+			return nil, fmt.Errorf("tool %q parameters are empty", tool.Function.Name)
 		}
 		responseTools = append(responseTools, chatGPTResponsesTool{
 			Type:        "function",
@@ -347,7 +354,7 @@ func buildResponseTools(toolDefs []tools.OpenAITool) []chatGPTResponsesTool {
 			Strict:      false,
 		})
 	}
-	return responseTools
+	return responseTools, nil
 }
 
 func buildChatGPTInput(messages []session.Message, modelID string) ([]json.RawMessage, string, error) {
@@ -362,7 +369,7 @@ func buildChatGPTInput(messages []session.Message, modelID string) ([]json.RawMe
 		case "user":
 			input = append(input, mustJSON(map[string]interface{}{
 				"role":    "user",
-				"content": []interface{}{map[string]string{"type": "input_text", "text": messageContentText(message.Content)}},
+				"content": buildChatGPTMessageContent(message.Content, "input_text"),
 			}))
 		case "assistant":
 			replayItems, replay, err := responsesReplayItems(message, modelID)
@@ -551,12 +558,10 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 		select {
 		case <-ctx.Done():
 			_ = reader.Close()
-			finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-			return result, ErrAborted
+			return result, errors.Join(ErrAborted, finalizeChatGPTToolCalls(result, toolCalls, toolOrder))
 		case <-idleTimer.C:
 			_ = reader.Close()
-			finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-			return result, fmt.Errorf("provider stream idle timeout after %s with no events", idleTimeout)
+			return result, errors.Join(fmt.Errorf("provider stream idle timeout after %s with no events", idleTimeout), finalizeChatGPTToolCalls(result, toolCalls, toolOrder))
 		case scan := <-scanCh:
 			if !idleTimer.Stop() {
 				select {
@@ -567,15 +572,12 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 			idleTimer.Reset(idleTimeout)
 			if scan.err != nil {
 				if ctx.Err() != nil {
-					finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-					return result, ErrAborted
+					return result, errors.Join(ErrAborted, finalizeChatGPTToolCalls(result, toolCalls, toolOrder))
 				}
-				finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-				return result, fmt.Errorf("error reading ChatGPT SSE stream: %w", scan.err)
+				return result, errors.Join(fmt.Errorf("error reading ChatGPT SSE stream: %w", scan.err), finalizeChatGPTToolCalls(result, toolCalls, toolOrder))
 			}
 			if scan.eof {
-				finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-				return result, fmt.Errorf("provider stream ended before completion")
+				return result, errors.Join(fmt.Errorf("provider stream ended before completion"), finalizeChatGPTToolCalls(result, toolCalls, toolOrder))
 			}
 			line := scan.line
 			if !strings.HasPrefix(line, "data: ") {
@@ -583,21 +585,19 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 			}
 			data := strings.TrimPrefix(line, "data: ")
 			if data == "[DONE]" {
-				finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-				return result, nil
+				return result, finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
 			}
 			if capture != nil {
+				// Raw capture is debug-only; an Append failure must not fail the turn.
 				_ = capture.Append([]byte(data))
 			}
 			var event chatGPTStreamEvent
 			if err := json.Unmarshal([]byte(data), &event); err != nil {
-				finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-				return result, fmt.Errorf("invalid SSE chunk: %w", err)
+				return result, errors.Join(fmt.Errorf("invalid SSE chunk: %w", err), finalizeChatGPTToolCalls(result, toolCalls, toolOrder))
 			}
 			if len(event.ItemRaw) > 0 {
 				if err := json.Unmarshal(event.ItemRaw, &event.Item); err != nil {
-					finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-					return result, fmt.Errorf("invalid SSE chunk: %w", err)
+					return result, errors.Join(fmt.Errorf("invalid SSE chunk: %w", err), finalizeChatGPTToolCalls(result, toolCalls, toolOrder))
 				}
 			}
 			if !seenFirstEvent {
@@ -668,26 +668,39 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 				if normalized, ok := usagepkg.Extract([]byte(data)); ok {
 					result.Usage = normalized
 				}
-				finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
-				return result, nil
+				return result, finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
 			case "response.failed", "error":
 				message := "ChatGPT response failed"
 				if event.Error != nil && event.Error.Message != "" {
 					message = event.Error.Message
 				}
-				return nil, fmt.Errorf("%s", message)
+				return result, errors.Join(fmt.Errorf("%s", message), finalizeChatGPTToolCalls(result, toolCalls, toolOrder))
 			}
 		}
 	}
 }
 
-func finalizeChatGPTToolCalls(result *Response, calls map[string]*tools.ToolCall, order []string) {
+// finalizeChatGPTToolCalls appends only complete tool calls assembled from the ChatGPT SSE stream.
+//
+// WHAT:  Appends valid calls in order and reports every malformed call instead of dropping it silently.
+// RETURNS: joined error naming each dropped call's key and reason; nil when none dropped.
+func finalizeChatGPTToolCalls(result *Response, calls map[string]*tools.ToolCall, order []string) error {
 	result.ToolCalls = result.ToolCalls[:0]
+	var errs []error
 	for _, key := range order {
 		call := calls[key]
-		if call == nil || call.ID == "" || call.Name == "" || len(call.Arguments) == 0 || !json.Valid(call.Arguments) {
-			continue
+		switch {
+		case call == nil || call.ID == "":
+			errs = append(errs, fmt.Errorf("malformed tool call %q: missing id", key))
+		case call.Name == "":
+			errs = append(errs, fmt.Errorf("malformed tool call %q: missing name", key))
+		case len(call.Arguments) == 0:
+			errs = append(errs, fmt.Errorf("malformed tool call %q: missing arguments", key))
+		case !json.Valid(call.Arguments):
+			errs = append(errs, fmt.Errorf("malformed tool call %q: invalid JSON arguments", key))
+		default:
+			result.ToolCalls = append(result.ToolCalls, *call)
 		}
-		result.ToolCalls = append(result.ToolCalls, *call)
 	}
+	return errors.Join(errs...)
 }

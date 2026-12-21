@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -51,11 +50,15 @@ func (p openAIResponsesAPIProtocol) Lower(req Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	responseTools, err := buildResponseTools(req.Tools)
+	if err != nil {
+		return nil, err
+	}
 	native := openAIResponsesAPIRequest{
 		Model:        req.Model.Name,
 		Input:        input,
 		Instructions: instructions,
-		Tools:        buildResponseTools(req.Tools),
+		Tools:        responseTools,
 		Store:        false,
 		Stream:       req.Stream,
 	}
@@ -196,10 +199,13 @@ func (c *Client) streamOpenAIResponsesAPI(ctx context.Context, requestBody openA
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		responseBody, _ := io.ReadAll(response.Body)
+		responseBody, err := readErrorExcerpt(response.Body)
+		if err != nil {
+			return nil, fmt.Errorf("OpenAI Responses returned status %d: cannot read error response body: %w", response.StatusCode, err)
+		}
 		return nil, &RequestRejectedError{
 			StatusCode:    response.StatusCode,
-			Body:          strings.TrimSpace(string(responseBody)),
+			Body:          responseBody,
 			displayPrefix: "OpenAI Responses",
 		}
 	}

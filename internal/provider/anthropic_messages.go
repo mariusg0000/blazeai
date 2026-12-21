@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -293,8 +292,11 @@ func (c *Client) streamAnthropic(ctx context.Context, body anthropicRequest, onC
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		raw, _ := io.ReadAll(response.Body)
-		return nil, &RequestRejectedError{StatusCode: response.StatusCode, Body: strings.TrimSpace(string(raw)), displayPrefix: "Anthropic"}
+		body, err := readErrorExcerpt(response.Body)
+		if err != nil {
+			return nil, fmt.Errorf("anthropic returned status %d: cannot read error response body: %w", response.StatusCode, err)
+		}
+		return nil, &RequestRejectedError{StatusCode: response.StatusCode, Body: body, displayPrefix: "Anthropic"}
 	}
 	if onPhase != nil {
 		onPhase(PhaseWaitingFirstEvent)

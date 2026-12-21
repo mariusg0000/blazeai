@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -385,6 +386,25 @@ func drainPendingUpdates(ctx context.Context, client telegramClient) (int, error
 	return nextOffsetFromUpdates(updates, 0), nil
 }
 
+// httpStatusError is a non-200 Telegram API response carrying its status and Retry-After.
+type httpStatusError struct {
+	statusCode int
+	retryAfter time.Duration
+	message    string
+}
+
+func (e *httpStatusError) Error() string {
+	return e.message
+}
+
+func pollingRetryWait(err error, base time.Duration) time.Duration {
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) && statusErr.retryAfter > base {
+		return statusErr.retryAfter
+	}
+	return base
+}
+
 func getUpdatesWithRetry(ctx context.Context, client telegramClient, offset int, timeoutSeconds int, retryDelay time.Duration) ([]Update, error) {
 	for {
 		updates, err := client.GetUpdates(ctx, offset, timeoutSeconds)
@@ -394,7 +414,7 @@ func getUpdatesWithRetry(ctx context.Context, client telegramClient, offset int,
 		if !isRetryablePollingError(err) {
 			return nil, err
 		}
-		if err := waitForPollingRetry(ctx, retryDelay); err != nil {
+		if err := waitForPollingRetry(ctx, pollingRetryWait(err, retryDelay)); err != nil {
 			return nil, err
 		}
 	}
@@ -403,6 +423,10 @@ func getUpdatesWithRetry(ctx context.Context, client telegramClient, offset int,
 func isRetryablePollingError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.statusCode == http.StatusTooManyRequests || (statusErr.statusCode >= 500 && statusErr.statusCode < 600)
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
@@ -776,7 +800,19 @@ func (c *BotClient) doJSONRequest(ctx context.Context, method string, values url
 		return nil, fmt.Errorf("cannot read telegram %s response: %w", method, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("telegram %s returned status %d: %s", method, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, &httpStatusError{
+			statusCode: resp.StatusCode,
+			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+			message:    fmt.Sprintf("telegram %s returned status %d: %s", method, resp.StatusCode, strings.TrimSpace(string(body))),
+		}
 	}
 	return body, nil
+}
+
+func parseRetryAfter(header string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
 }

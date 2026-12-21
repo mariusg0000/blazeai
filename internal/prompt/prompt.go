@@ -10,6 +10,7 @@ package prompt
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,6 +23,9 @@ import (
 	"github.com/mariusg0000/blazeai/internal/skills"
 	"github.com/mariusg0000/blazeai/internal/workerdef"
 )
+
+// maxPromptFileBytes caps disk files read through readFileOptional.
+const maxPromptFileBytes = 1 << 20
 
 // ErrUniversalPromptMissing is returned when the universal system prompt file does not exist.
 var ErrUniversalPromptMissing = fmt.Errorf("universal system prompt missing")
@@ -184,33 +188,50 @@ func readFileRequiredFS(fsys fs.FS, name string, missingErr error) (string, erro
 }
 
 // readFileOptional reads a file from disk. Missing files return empty string.
+// Symlinks, non-regular files, and files over maxPromptFileBytes are errors.
 func readFileOptional(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
 		}
 		return "", fmt.Errorf("cannot read %s: %w", path, err)
 	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("cannot read %s: not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxPromptFileBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	if len(data) > maxPromptFileBytes {
+		return "", fmt.Errorf("cannot read %s: file exceeds %d bytes limit", path, maxPromptFileBytes)
+	}
 	return string(data), nil
 }
 
 // readProjectDirectives returns the project directives file content from dir.
 // WHAT: Selects AGENTS.md when it exists in dir, otherwise CLAUDE.md; returns empty string when neither exists.
-// HOW: Exact, case-sensitive names; only regular files count as existing. Selection is by existence, so a
-// blank AGENTS.md yields empty directives and never falls back. Stat errors other than not-exist are fatal.
+// HOW: Exact, case-sensitive names. Selection is by Lstat existence, so a
+// blank AGENTS.md yields empty directives and never falls back. Symlinks,
+// non-regular files, and oversize files error via readFileOptional.
+// Lstat errors other than not-exist are fatal.
 func readProjectDirectives(dir string) (string, error) {
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		path := filepath.Join(dir, name)
-		info, err := os.Stat(path)
-		if err != nil {
+		if _, err := os.Lstat(path); err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
 			return "", fmt.Errorf("cannot inspect %s: %w", path, err)
-		}
-		if !info.Mode().IsRegular() {
-			continue
 		}
 		return readFileOptional(path)
 	}
@@ -356,8 +377,18 @@ func splitUserInfoSections(content string) (info, rules string) {
 	return strings.Join(infoLines, "\n"), strings.Join(rulesLines, "\n")
 }
 
+// wrapDataBlock frames non-empty untrusted file content as a quoted data block.
+// Empty content stays empty; non-empty content is returned verbatim between marker lines.
+func wrapDataBlock(label, content string) string {
+	if content == "" {
+		return ""
+	}
+	return "--- BEGIN DATA: " + label + " ---\n" + content + "\n--- END DATA: " + label + " ---"
+}
+
 // BuildRuntimePart assembles the runtime prompt part from all disk sources.
-// Dynamic values are raw content; templates own headings and delimiters.
+// Dynamic values are raw content, except user info/rules/directives, which
+// wrapDataBlock frames as data blocks; templates own headings.
 // Main prompts also include optional user information; child prompts
 // deliberately do not inspect that app-home source.
 func (b *Builder) BuildRuntimePart() (string, error) {
@@ -480,9 +511,9 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		"WORKERS_AVAILABLE":      workersAvailable,
 		"OS":                     string(b.OS),
 		"TRANSPORT_NAME":         strings.TrimSpace(b.TransportName),
-		"AGENTS_CONTENT":         agents,
-		"USER_INFO":              userInfo,
-		"USER_RULES":             userRules,
+		"AGENTS_CONTENT":         wrapDataBlock("PROJECT DIRECTIVES", agents),
+		"USER_INFO":              wrapDataBlock("USER INFO", userInfo),
+		"USER_RULES":             wrapDataBlock("USER RULES", userRules),
 		"REQUEST":                strings.TrimSpace(b.Request),
 		"PROFILE_RULES":          profileRules,
 		"WORKER_SKILLS":          workerSkills,

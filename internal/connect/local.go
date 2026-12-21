@@ -62,7 +62,7 @@ func runLocal(ctx context.Context, cfg *config.Config, p Prompter) (string, erro
 
 	client := provider.NewClientRaw(endpoint, "")
 	client.AuthType = config.NoAuthType
-	models, err := client.ListModels()
+	models, err := client.ListModels(ctx)
 	if err != nil {
 		return "", fmt.Errorf("cannot list models at %s: %w", endpoint, err)
 	}

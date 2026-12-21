@@ -7,6 +7,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 
 	"github.com/mariusg0000/blazeai/internal/buildinfo"
@@ -16,10 +17,14 @@ import (
 
 // StartUpdateCheck launches the background auto-update check for this agent.
 func (a *Agent) StartUpdateCheck(ctx context.Context) {
-	statePath := ""
-	if appHome, err := platform.AppHome(); err == nil {
-		statePath = filepath.Join(appHome, "update-check.json")
+	appHome, err := platform.AppHome()
+	if err != nil {
+		if a.Handler != nil {
+			a.Handler.OnSystem(fmt.Errorf("update check skipped: cannot determine app home: %w", err).Error())
+		}
+		return
 	}
+	statePath := filepath.Join(appHome, "update-check.json")
 	go a.runUpdateCheck(ctx, update.Options{
 		CurrentVersion:  buildinfo.Version,
 		SettingsRepoURL: a.Config.UpdateRepoURL,

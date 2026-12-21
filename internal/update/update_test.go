@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,18 +25,39 @@ import (
 
 var fixedNow = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 
+const testSettingsRepoURL = "https://github.com/settings/blazeai"
+
+var testReleasePriv ed25519.PrivateKey
+var testReleasePub ed25519.PublicKey
+
+func init() {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	testReleasePub = pub
+	testReleasePriv = priv
+	releasePublicKey = pub
+}
+
 // rewriteTransport redirects github.com requests to a test server (or fails them),
-// so the hardcoded default location can be exercised deterministically.
+// so the hardcoded default location can be exercised deterministically. Requests
+// under the settings repo path go to settingsURL; other github.com paths go to githubURL.
 type rewriteTransport struct {
-	githubURL string
+	githubURL   string
+	settingsURL string
 }
 
 func (rt rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Host == "github.com" {
-		if rt.githubURL == "" {
+		target := rt.githubURL
+		if strings.HasPrefix(req.URL.Path, "/settings/blazeai") {
+			target = rt.settingsURL
+		}
+		if target == "" {
 			return nil, errors.New("github blocked")
 		}
-		u, err := url.Parse(rt.githubURL)
+		u, err := url.Parse(target)
 		if err != nil {
 			return nil, err
 		}
@@ -52,9 +75,17 @@ type fakeRelease struct {
 	assetName    string
 	asset        []byte
 	checksums    string
+	sigOverride  string
 
 	latestHits   int32
 	downloadHits int32
+}
+
+func (f *fakeRelease) checksumsSig() string {
+	if f.sigOverride != "" {
+		return f.sigOverride
+	}
+	return hex.EncodeToString(ed25519.Sign(testReleasePriv, []byte(f.checksums)))
 }
 
 func (f *fakeRelease) server(t *testing.T) string {
@@ -72,11 +103,16 @@ func (f *fakeRelease) handle(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.latestStatus)
 			return
 		}
-		http.Redirect(w, r, "/releases/tag/"+f.tag, http.StatusFound)
+		prefix := strings.TrimSuffix(r.URL.Path, "/releases/latest")
+		http.Redirect(w, r, prefix+"/releases/tag/"+f.tag, http.StatusFound)
 	case strings.Contains(r.URL.Path, "/releases/tag/"):
 		w.WriteHeader(http.StatusOK)
 	case strings.Contains(r.URL.Path, "/releases/download/"):
 		atomic.AddInt32(&f.downloadHits, 1)
+		if strings.HasSuffix(r.URL.Path, "/checksums.txt.sig") {
+			_, _ = w.Write([]byte(f.checksumsSig()))
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/checksums.txt") {
 			_, _ = w.Write([]byte(f.checksums))
 			return
@@ -134,8 +170,8 @@ func writeExe(t *testing.T) (dir, exe string) {
 	return dir, exe
 }
 
-func httpClientFor(githubURL string) *http.Client {
-	return &http.Client{Transport: rewriteTransport{githubURL: githubURL}, Timeout: 10 * time.Second}
+func httpClientFor(githubURL, settingsURL string) *http.Client {
+	return &http.Client{Transport: rewriteTransport{githubURL: githubURL, settingsURL: settingsURL}, Timeout: 10 * time.Second}
 }
 
 func goodRelease(t *testing.T, tag, arch, content string, includeBlaze bool) *fakeRelease {
@@ -173,8 +209,8 @@ func TestCheckInvalidVersionSkipped(t *testing.T) {
 	for _, v := range []string{"dev", "", "fff7ea0", "v02.9.0-dirty", "v2.9.0-", "v2.9.0+build"} {
 		res := Check(context.Background(), Options{
 			CurrentVersion:  v,
-			SettingsRepoURL: srvURL,
-			HTTPClient:      httpClientFor(""),
+			SettingsRepoURL: testSettingsRepoURL,
+			HTTPClient:      httpClientFor("", srvURL),
 		})
 		if res.Status != StatusSkipped || res.Version != "" {
 			t.Fatalf("version %q: got %+v, want Skipped", v, res)
@@ -195,9 +231,9 @@ func TestCheckFreshStateSkipped(t *testing.T) {
 	}
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.8.0",
-		SettingsRepoURL: srvURL,
+		SettingsRepoURL: testSettingsRepoURL,
 		StatePath:       statePath,
-		HTTPClient:      httpClientFor(""),
+		HTTPClient:      httpClientFor("", srvURL),
 		Now:             func() time.Time { return fixedNow },
 	})
 	if res.Status != StatusSkipped {
@@ -219,11 +255,11 @@ func TestCheckStaleStateProceedsAndRewrites(t *testing.T) {
 	_, exe := writeExe(t)
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.8.0",
-		SettingsRepoURL: srvURL,
+		SettingsRepoURL: testSettingsRepoURL,
 		StatePath:       statePath,
 		ExecutablePath:  exe,
 		Arch:            "amd64",
-		HTTPClient:      httpClientFor(""),
+		HTTPClient:      httpClientFor("", srvURL),
 		Now:             func() time.Time { return fixedNow },
 	})
 	if res.Status != StatusCurrent {
@@ -250,10 +286,10 @@ func TestCheckCascadeDefault404SettingsUpdates(t *testing.T) {
 	dir, exe := writeExe(t)
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.8.0",
-		SettingsRepoURL: goodURL,
+		SettingsRepoURL: testSettingsRepoURL,
 		ExecutablePath:  exe,
 		Arch:            "amd64",
-		HTTPClient:      httpClientFor(badURL),
+		HTTPClient:      httpClientFor(badURL, goodURL),
 	})
 	if res.Status != StatusUpdated || res.Version != "v2.9.0" {
 		t.Fatalf("got %+v, want Updated v2.9.0", res)
@@ -287,8 +323,8 @@ func TestCheckBothUnreachableFailed(t *testing.T) {
 	dead.Close()
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.8.0",
-		SettingsRepoURL: deadURL,
-		HTTPClient:      httpClientFor(""),
+		SettingsRepoURL: testSettingsRepoURL,
+		HTTPClient:      httpClientFor("", deadURL),
 	})
 	if res.Status != StatusFailed || res.Version != "" || res.Err == nil {
 		t.Fatalf("got %+v, want Failed with Err and no Version", res)
@@ -304,10 +340,10 @@ func TestCheckTagEqualCurrent(t *testing.T) {
 	dir, exe := writeExe(t)
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.8.0",
-		SettingsRepoURL: srvURL,
+		SettingsRepoURL: testSettingsRepoURL,
 		ExecutablePath:  exe,
 		Arch:            "amd64",
-		HTTPClient:      httpClientFor(""),
+		HTTPClient:      httpClientFor("", srvURL),
 	})
 	if res.Status != StatusCurrent || res.Version != "v2.8.0" || res.Message() != "" {
 		t.Fatalf("got %+v (%q), want Current v2.8.0 no message", res, res.Message())
@@ -325,10 +361,10 @@ func TestCheckDescribeCurrentUpdatesToNewerClean(t *testing.T) {
 	dir, exe := writeExe(t)
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.9.0-6-gabc-dirty",
-		SettingsRepoURL: srvURL,
+		SettingsRepoURL: testSettingsRepoURL,
 		ExecutablePath:  exe,
 		Arch:            "amd64",
-		HTTPClient:      httpClientFor(""),
+		HTTPClient:      httpClientFor("", srvURL),
 	})
 	if res.Status != StatusUpdated || res.Version != "v2.10.0" {
 		t.Fatalf("got %+v, want Updated v2.10.0", res)
@@ -350,10 +386,10 @@ func TestCheckDescribeCurrentBaseNotNewer(t *testing.T) {
 		dir, exe := writeExe(t)
 		res := Check(context.Background(), Options{
 			CurrentVersion:  current,
-			SettingsRepoURL: srvURL,
+			SettingsRepoURL: testSettingsRepoURL,
 			ExecutablePath:  exe,
 			Arch:            "amd64",
-			HTTPClient:      httpClientFor(""),
+			HTTPClient:      httpClientFor("", srvURL),
 		})
 		if res.Status != StatusCurrent || res.Version != "v2.10.0" {
 			t.Fatalf("current %q: got %+v, want Current v2.10.0", current, res)
@@ -373,10 +409,10 @@ func TestCheckChecksumMismatch(t *testing.T) {
 	dir, exe := writeExe(t)
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.8.0",
-		SettingsRepoURL: srvURL,
+		SettingsRepoURL: testSettingsRepoURL,
 		ExecutablePath:  exe,
 		Arch:            "amd64",
-		HTTPClient:      httpClientFor(""),
+		HTTPClient:      httpClientFor("", srvURL),
 	})
 	if res.Status != StatusFailed || res.Version != "v2.9.0" || res.Err == nil {
 		t.Fatalf("got %+v, want Failed v2.9.0", res)
@@ -394,10 +430,10 @@ func TestCheckTarballWithoutBlazeai(t *testing.T) {
 	dir, exe := writeExe(t)
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.8.0",
-		SettingsRepoURL: srvURL,
+		SettingsRepoURL: testSettingsRepoURL,
 		ExecutablePath:  exe,
 		Arch:            "amd64",
-		HTTPClient:      httpClientFor(""),
+		HTTPClient:      httpClientFor("", srvURL),
 	})
 	if res.Status != StatusFailed || res.Version != "v2.9.0" {
 		t.Fatalf("got %+v, want Failed v2.9.0", res)
@@ -412,10 +448,10 @@ func TestCheckUnsupportedArch(t *testing.T) {
 	dir, exe := writeExe(t)
 	res := Check(context.Background(), Options{
 		CurrentVersion:  "v2.8.0",
-		SettingsRepoURL: srvURL,
+		SettingsRepoURL: testSettingsRepoURL,
 		ExecutablePath:  exe,
 		Arch:            "riscv64",
-		HTTPClient:      httpClientFor(""),
+		HTTPClient:      httpClientFor("", srvURL),
 	})
 	if res.Status != StatusFailed || res.Version != "v2.9.0" || res.Err == nil || !strings.Contains(res.Err.Error(), "unsupported architecture") {
 		t.Fatalf("got %+v, want Failed unsupported architecture", res)
@@ -489,5 +525,188 @@ func TestResultMessageFailedNilErr(t *testing.T) {
 	}
 	if got := (Result{Status: StatusSkipped}).Message(); got != "" {
 		t.Fatalf("skipped Message() = %q, want empty", got)
+	}
+}
+
+func TestValidateLocation(t *testing.T) {
+	for _, loc := range []string{
+		"https://github.com/mariusg0000/blazeai",
+		"https://github.com/settings/blazeai",
+	} {
+		if err := validateLocation(loc); err != nil {
+			t.Fatalf("validateLocation(%q) = %v, want nil", loc, err)
+		}
+	}
+	for _, loc := range []string{
+		"http://github.com/mariusg0000/blazeai",
+		"https://example.com/mariusg0000/blazeai",
+		"https://objects.githubusercontent.com/mariusg0000/blazeai",
+		"http://127.0.0.1:1234/mariusg0000/blazeai",
+		"https://github.com/%zz",
+		"://bad",
+		"",
+		"github.com/mariusg0000/blazeai",
+	} {
+		if err := validateLocation(loc); err == nil {
+			t.Fatalf("validateLocation(%q) = nil, want error", loc)
+		}
+	}
+}
+
+func TestCheckInvalidSettingsLocationNotRequested(t *testing.T) {
+	fr := goodRelease(t, "v2.9.0", "amd64", "new-binary", true)
+	srvURL := fr.server(t)
+	dir, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: srvURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+	})
+	if res.Status != StatusFailed || res.Err == nil {
+		t.Fatalf("got %+v, want Failed with Err", res)
+	}
+	if n := atomic.LoadInt32(&fr.latestHits); n != 0 {
+		t.Fatalf("latest hits = %d, want 0", n)
+	}
+	assertExeUnchanged(t, exe)
+	assertNoTempLeftovers(t, dir)
+}
+
+func TestVerifyChecksumsSignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := releasePublicKey
+	releasePublicKey = pub
+	t.Cleanup(func() { releasePublicKey = orig })
+
+	msg := []byte("abc  file.tar.gz\n")
+	sigHex := hex.EncodeToString(ed25519.Sign(priv, msg)) + "\n"
+	if err := verifyChecksumsSignature(msg, []byte(sigHex)); err != nil {
+		t.Fatalf("valid signature: %v", err)
+	}
+	if err := verifyChecksumsSignature([]byte("abd  file.tar.gz\n"), []byte(sigHex)); err == nil {
+		t.Fatal("tampered checksums: want error")
+	}
+	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSig := hex.EncodeToString(ed25519.Sign(otherPriv, msg))
+	if err := verifyChecksumsSignature(msg, []byte(otherSig)); err == nil {
+		t.Fatal("signature from different key: want error")
+	}
+	for _, bad := range []string{"zz", hex.EncodeToString(make([]byte, 32)), ""} {
+		if err := verifyChecksumsSignature(msg, []byte(bad)); err == nil {
+			t.Fatalf("malformed signature %q: want error", bad)
+		}
+	}
+}
+
+func TestCheckRedirect(t *testing.T) {
+	cases := []struct {
+		raw     string
+		wantErr bool
+	}{
+		{"https://github.com/mariusg0000/blazeai/releases/latest", false},
+		{"https://objects.githubusercontent.com/path/file", false},
+		{"https://evil.example.com/path", true},
+		{"https://githubusercontent.com/path", true},
+	}
+	for _, c := range cases {
+		u, err := url.Parse(c.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = checkRedirect(&http.Request{URL: u}, nil)
+		if c.wantErr && err == nil {
+			t.Fatalf("checkRedirect(%q) = nil, want error", c.raw)
+		}
+		if !c.wantErr && err != nil {
+			t.Fatalf("checkRedirect(%q) = %v, want nil", c.raw, err)
+		}
+	}
+}
+
+func TestCheckTamperedChecksumsSignature(t *testing.T) {
+	fr := goodRelease(t, "v2.9.0", "amd64", "new-binary", true)
+	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr.sigOverride = hex.EncodeToString(ed25519.Sign(otherPriv, []byte(fr.checksums)))
+	srvURL := fr.server(t)
+	dir, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: testSettingsRepoURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+	})
+	if res.Status != StatusFailed || res.Version != "v2.9.0" || res.Err == nil || !strings.Contains(res.Err.Error(), "signature") {
+		t.Fatalf("got %+v, want Failed v2.9.0 signature error", res)
+	}
+	assertExeUnchanged(t, exe)
+	assertNoTempLeftovers(t, dir)
+}
+
+func TestDownloadToFileExceedsMaxAssetBytes(t *testing.T) {
+	orig := maxAssetBytes
+	maxAssetBytes = 4
+	t.Cleanup(func() { maxAssetBytes = orig })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("12345"))
+	}))
+	t.Cleanup(srv.Close)
+	dst, err := os.CreateTemp(t.TempDir(), "asset-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	_, err = downloadToFile(context.Background(), srv.Client(), srv.URL, dst)
+	if err == nil || err.Error() != "download asset: exceeds maximum size of 4 bytes" {
+		t.Fatalf("downloadToFile error = %v, want download asset: exceeds maximum size of 4 bytes", err)
+	}
+}
+
+func TestCheckExtractedExceedsMaxExtractedBytes(t *testing.T) {
+	orig := maxExtractedBytes
+	maxExtractedBytes = 5
+	t.Cleanup(func() { maxExtractedBytes = orig })
+
+	fr := goodRelease(t, "v2.9.0", "amd64", "new-binary-long", true)
+	srvURL := fr.server(t)
+	dir, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: testSettingsRepoURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+	})
+	if res.Status != StatusFailed || res.Version != "v2.9.0" || res.Err == nil || res.Err.Error() != "extract: blazeai entry exceeds maximum size of 5 bytes" {
+		t.Fatalf("got %+v (%v), want Failed v2.9.0 extract overflow", res, res.Err)
+	}
+	assertExeUnchanged(t, exe)
+	assertNoTempLeftovers(t, dir)
+}
+
+func TestDownloadBytesExceedsMaxChecksumsBytes(t *testing.T) {
+	orig := maxChecksumsBytes
+	maxChecksumsBytes = 4
+	t.Cleanup(func() { maxChecksumsBytes = orig })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("12345"))
+	}))
+	t.Cleanup(srv.Close)
+	_, err := downloadBytes(context.Background(), srv.Client(), srv.URL)
+	if err == nil || err.Error() != "exceeds maximum size of 4 bytes" {
+		t.Fatalf("downloadBytes error = %v, want exceeds maximum size of 4 bytes", err)
 	}
 }

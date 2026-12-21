@@ -582,6 +582,38 @@ func TestAnthropicRetryBoundary(t *testing.T) {
 	}
 }
 
+func TestAnthropicUnknownStreamErrorType(t *testing.T) {
+	for name, event := range map[string]string{
+		"unknown type": `{"type":"error","error":{"type":"weird_error","message":"strange"}}`,
+		"empty type":   `{"type":"error","error":{"message":"strange"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := anthropicSSE(anthropicStart, anthropicTextStart,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`,
+				`{"type":"content_block_stop","index":0}`,
+				event)
+			result, err := parseAnthropicSSE(context.Background(), io.NopCloser(strings.NewReader(body)), nil, nil, nil, nil, providerStreamIdleTimeout)
+			if err == nil {
+				t.Fatal("parseAnthropicSSE() error = nil, want error")
+			}
+			var rejected *RequestRejectedError
+			if errors.As(err, &rejected) {
+				t.Fatalf("error type = %T, must not be *RequestRejectedError", err)
+			}
+			var streamErr *anthropicStreamError
+			if !errors.As(err, &streamErr) || streamErr.message != "strange" {
+				t.Fatalf("error = %T %v, want *anthropicStreamError with message strange", err, err)
+			}
+			if retryableProviderError(err) {
+				t.Fatal("retryableProviderError = true, want false")
+			}
+			if result == nil || result.Content != "ok" {
+				t.Fatalf("result = %+v, want accumulated content ok", result)
+			}
+		})
+	}
+}
+
 func TestAnthropicIdleTimeout(t *testing.T) {
 	reader, writer := io.Pipe()
 	defer writer.Close()

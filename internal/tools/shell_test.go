@@ -264,6 +264,24 @@ func TestShellSecretReachesOnlyItsCall(t *testing.T) {
 	}
 }
 
+// TestWithoutSecretsStripsSecretAndSudo verifies WithoutSecrets hides both turn values
+// while leaving ordinary context values visible.
+func TestWithoutSecretsStripsSecretAndSudo(t *testing.T) {
+	type ctxKey struct{}
+	ctx := context.WithValue(context.Background(), ctxKey{}, "plain")
+	ctx = WithSudoPassword(WithSecret(ctx, "s3cr3t"), "pw123")
+	if secretFrom(ctx) != "s3cr3t" || sudoPasswordFrom(ctx) != "pw123" {
+		t.Fatalf("secret/sudo before strip = %q/%q, want s3cr3t/pw123", secretFrom(ctx), sudoPasswordFrom(ctx))
+	}
+	stripped := WithoutSecrets(ctx)
+	if secretFrom(stripped) != "" || sudoPasswordFrom(stripped) != "" {
+		t.Fatalf("secret/sudo after strip = %q/%q, want empty", secretFrom(stripped), sudoPasswordFrom(stripped))
+	}
+	if got, _ := stripped.Value(ctxKey{}).(string); got != "plain" {
+		t.Fatalf("ordinary value after strip = %q, want plain", got)
+	}
+}
+
 // TestShellSudoWrongPasswordStopsCommand verifies a failed validation prevents the command.
 func TestShellSudoWrongPasswordStopsCommand(t *testing.T) {
 	installFakeSudo(t)

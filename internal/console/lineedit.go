@@ -141,21 +141,34 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 		}
 		e.markKey()
 
+		// Decide, mutate, and render under e.mu per keypress so a concurrent
+		// lane refresh never reads a torn buffer; the lock is released before
+		// the next blocking wait for input. Registered actions run after
+		// unlocking, because their callbacks may re-enter the editor.
+		var (
+			submitLine string
+			submit     bool
+			interrupt  bool
+			emptyEOF   bool
+			skipRender bool
+			action     bool
+			didKeyAct  bool
+			actionKey  int
+		)
+		e.mu.Lock()
 		switch event.key {
 		case keyEnter:
-			line := string(e.buf)
-			e.clearWake()
-			e.acceptLine(line)
-			return line, nil
+			submitLine = string(e.buf)
+			e.wakeArmed = false
+			submit = true
 		case keyCtrlC:
-			e.endFrame("^C")
-			return "", ErrInterrupt
+			interrupt = true
 		case keyEOF:
 			if len(e.buf) == 0 {
-				e.endFrame("")
-				return "", io.EOF
+				emptyEOF = true
+			} else {
+				e.deleteAt()
 			}
-			e.deleteAt()
 		case keyRune:
 			e.insertRunes(event.runes)
 		case keyBackspace:
@@ -164,10 +177,10 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 			e.deleteAt()
 		case keyCtrlD:
 			if len(e.buf) == 0 {
-				e.endFrame("")
-				return "", io.EOF
+				emptyEOF = true
+			} else {
+				e.deleteAt()
 			}
-			e.deleteAt()
 		case keyLeft, keyCtrlB:
 			if e.pos > 0 {
 				e.pos--
@@ -192,15 +205,42 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 		case keyCtrlW:
 			e.deleteWordBefore()
 		case keyAction:
+			action = true
+		case keyCtrlUp, keyCtrlDown:
+			didKeyAct = true
+			actionKey = event.key
+		case keyPasteStart, keyPasteEnd, keyUnknown:
+			skipRender = true
+		}
+		switch {
+		case submit:
+			e.acceptLineLocked(submitLine)
+			e.mu.Unlock()
+			return submitLine, nil
+		case interrupt:
+			e.endFrameLocked("^C")
+			e.mu.Unlock()
+			return "", ErrInterrupt
+		case emptyEOF:
+			e.endFrameLocked("")
+			e.mu.Unlock()
+			return "", io.EOF
+		case skipRender:
+			e.mu.Unlock()
+			continue
+		case action:
+			e.mu.Unlock()
 			e.runAction(event.ctrl)
 			e.render()
 			continue
-		case keyCtrlUp, keyCtrlDown:
-			e.runKeyAction(event.key)
-		case keyPasteStart, keyPasteEnd, keyUnknown:
+		case didKeyAct:
+			e.mu.Unlock()
+			e.runKeyAction(actionKey)
+			e.render()
 			continue
 		}
-		e.render()
+		e.renderLocked()
+		e.mu.Unlock()
 	}
 }
 
@@ -447,6 +487,9 @@ func (e *LineEditor) NotifyActive() bool {
 	return e.notifyActive
 }
 
+// The buffer mutation helpers below require the caller to hold e.mu;
+// ReadLine is their only caller and holds it across decide+mutate+render.
+
 // insertRunes inserts runes at the cursor.
 func (e *LineEditor) insertRunes(runes []rune) {
 	if len(runes) == 0 {
@@ -534,8 +577,10 @@ func (e *LineEditor) updateSize() {
 	if err != nil || width <= 0 {
 		return
 	}
+	e.mu.Lock()
 	e.cols = width
 	e.rows = height
+	e.mu.Unlock()
 }
 
 // render draws the frame under the editor lock.
@@ -635,6 +680,11 @@ func (e *LineEditor) writeBracketedPaste(on bool) {
 func (e *LineEditor) endFrame(suffix string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.endFrameLocked(suffix)
+}
+
+// endFrameLocked is endFrame for a caller already holding e.mu.
+func (e *LineEditor) endFrameLocked(suffix string) {
 	var b strings.Builder
 	targetRow, targetCol, _ := advanceRunes(e.buf[:e.pos], e.startCols, e.cols)
 	endRow, endCol, _ := advanceRunes(e.buf, e.startCols, e.cols)
@@ -667,36 +717,43 @@ func (e *LineEditor) endFrame(suffix string) {
 // re-prompts on a clean line. Non-empty Enter keeps the normal submitted-line layout.
 // HOW:   When a submit width is set and the buffer does not fit it, the wrapped
 // repaint commits the frame itself; otherwise repaints once with the submit
-// style, then delegates to endFrame plus eraseNotifyLine; clearFrame for empty.
+// style, then delegates to endFrameLocked plus eraseNotifyLineLocked; clearFrameLocked for empty.
 func (e *LineEditor) acceptLine(line string) {
-	if line == "" {
-		e.clearFrame()
-		return
-	}
-	if e.repaintSubmittedWrapped() {
-		return
-	}
-	e.repaintSubmitted()
-	e.endFrame("")
-	e.eraseNotifyLine()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.acceptLineLocked(line)
 }
 
-// repaintSubmitted repaints the live frame with the buffer in the submit style.
+// acceptLineLocked is acceptLine for a caller already holding e.mu.
+func (e *LineEditor) acceptLineLocked(line string) {
+	if line == "" {
+		e.clearFrameLocked()
+		return
+	}
+	if e.repaintSubmittedWrappedLocked() {
+		return
+	}
+	e.repaintSubmittedLocked()
+	e.endFrameLocked("")
+	e.eraseNotifyLineLocked()
+}
+
+// repaintSubmittedLocked repaints the live frame with the buffer in the submit style.
+// The caller must hold e.mu.
 //
 // WHAT:  Rewrites the submitted rows so they stay colored in scrollback.
 // HOW:   No-op without a submit style; otherwise the frame is drawn exactly as a
 // live render, with the buffer text replaced by its styled form. Used when no
 // submit width is set or the buffer already fits the submit width.
-func (e *LineEditor) repaintSubmitted() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func (e *LineEditor) repaintSubmittedLocked() {
 	if e.submitStyle == nil {
 		return
 	}
 	e.renderBody(e.submitStyle(string(e.buf)))
 }
 
-// repaintSubmittedWrapped repaints a submitted buffer wrapped at the submit width.
+// repaintSubmittedWrappedLocked repaints a submitted buffer wrapped at the submit width.
+// The caller must hold e.mu.
 //
 // WHAT:  Rewrites the frame with the buffer laid out by wrapUserRows at the
 // submit width, clears to the end of the screen, commits one newline, and
@@ -711,9 +768,7 @@ func (e *LineEditor) repaintSubmitted() {
 // each shortened row tail), then CSI J erases the old full-width rows and
 // any status lane below. The notify delete uses
 // the wrapped row count, not the live full-width row count.
-func (e *LineEditor) repaintSubmittedWrapped() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func (e *LineEditor) repaintSubmittedWrappedLocked() bool {
 	if e.submitWidth == nil {
 		return false
 	}
@@ -848,6 +903,11 @@ func wrapUserRows(text string, width, firstCol int, style func(string) string) s
 func (e *LineEditor) clearFrame() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.clearFrameLocked()
+}
+
+// clearFrameLocked is clearFrame for a caller already holding e.mu.
+func (e *LineEditor) clearFrameLocked() {
 	var b strings.Builder
 	if e.lastCursorRow > 0 {
 		fmt.Fprintf(&b, "\x1b[%dA", e.lastCursorRow)
@@ -910,14 +970,13 @@ func (e *LineEditor) Repaint() {
 	e.renderLocked()
 }
 
-// eraseNotifyLine removes the notify row after the frame has been ended.
+// eraseNotifyLineLocked removes the notify row after the frame has been ended.
+// The caller must hold e.mu.
 //
 // WHAT:  Moves to the top of the just-finished frame, deletes the notify line, and
 // returns the cursor to the row below the shifted buffer.
 // WHY:   Submitted lines must not leave the notify row behind in scrollback.
-func (e *LineEditor) eraseNotifyLine() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func (e *LineEditor) eraseNotifyLineLocked() {
 	if !e.notifyActive {
 		return
 	}

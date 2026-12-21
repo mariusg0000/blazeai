@@ -345,19 +345,19 @@ func (m *OAuthManager) callbackHandler(verifier, redirectURI string) http.Handle
 			return
 		}
 		if request.URL.Query().Get("state") != m.currentState() {
-			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: "invalid OAuth state"})
 			writeOAuthPage(response, false, "Invalid OAuth state")
+			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: "invalid OAuth state"})
 			return
 		}
 		if oauthError := request.URL.Query().Get("error_description"); oauthError != "" {
-			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: oauthError})
 			writeOAuthPage(response, false, oauthError)
+			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: oauthError})
 			return
 		}
 		code := request.URL.Query().Get("code")
 		if code == "" {
-			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: "missing authorization code"})
 			writeOAuthPage(response, false, "Missing authorization code")
+			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: "missing authorization code"})
 			return
 		}
 
@@ -365,12 +365,12 @@ func (m *OAuthManager) callbackHandler(verifier, redirectURI string) http.Handle
 		defer cancel()
 		credential, err := exchangeChatGPTCode(ctx, code, redirectURI, verifier)
 		if err != nil {
-			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: err.Error()})
 			writeOAuthPage(response, false, err.Error())
+			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: err.Error()})
 			return
 		}
-		m.finish(OAuthFlowResult{Status: OAuthFlowSuccess, Credential: &credential})
 		writeOAuthPage(response, true, "BlazeAI is now connected to ChatGPT.")
+		m.finish(OAuthFlowResult{Status: OAuthFlowSuccess, Credential: &credential})
 	})
 }
 
@@ -389,7 +389,11 @@ func (m *OAuthManager) finish(result OAuthFlowResult) {
 	m.state = ""
 	m.mu.Unlock()
 	if server != nil {
-		_ = server.Close()
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = server.Shutdown(ctx)
+		}()
 	}
 }
 
@@ -467,10 +471,10 @@ func credentialFromToken(token chatGPTTokenResponse, apiKey string) (config.OAut
 	if token.AccessToken == "" {
 		return config.OAuthCredential{}, fmt.Errorf("OAuth response did not include an access token")
 	}
-	expiresIn := token.ExpiresIn
-	if expiresIn <= 0 {
-		expiresIn = 3600
+	if token.ExpiresIn <= 0 {
+		return config.OAuthCredential{}, fmt.Errorf("OAuth response did not include expires_in")
 	}
+	expiresIn := token.ExpiresIn
 	return config.OAuthCredential{
 		IDToken:      token.IDToken,
 		AccessToken:  token.AccessToken,

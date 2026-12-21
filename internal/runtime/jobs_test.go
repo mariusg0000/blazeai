@@ -413,6 +413,78 @@ func TestStopJobsAndSessionTeardown(t *testing.T) {
 	}
 }
 
+// shrinkJobKillTimeout shrinks jobKillTimeout for one test and restores it after.
+func shrinkJobKillTimeout(t *testing.T) {
+	t.Helper()
+	orig := jobKillTimeout
+	jobKillTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { jobKillTimeout = orig })
+}
+
+// stuckJobAgent builds an agent holding one job whose done channel never closes.
+func stuckJobAgent() *Agent {
+	agent := &Agent{}
+	agent.jobs.mu.Lock()
+	agent.jobs.initLocked()
+	agent.jobs.nextID++
+	agent.jobs.jobs[agent.jobs.nextID] = &job{id: agent.jobs.nextID, kind: "shell", purpose: "stuck", cancel: func() {}, done: make(chan struct{})}
+	agent.jobs.mu.Unlock()
+	return agent
+}
+
+// TestKillJobStuckJobTimesOut checks KillJob bounds its wait: on timeout it errors,
+// retains the job record, and queues no byUser notice.
+func TestKillJobStuckJobTimesOut(t *testing.T) {
+	shrinkJobKillTimeout(t)
+	agent := stuckJobAgent()
+	err := agent.KillJob(1, true)
+	if err == nil || err.Error() != "job #1 did not stop within 50ms after cancel" {
+		t.Fatalf("KillJob() error = %v, want timeout naming job #1", err)
+	}
+	agent.jobs.mu.Lock()
+	defer agent.jobs.mu.Unlock()
+	if _, ok := agent.jobs.jobs[1]; !ok {
+		t.Fatal("job record deleted on kill timeout, want retained")
+	}
+	if len(agent.jobs.notices) != 0 {
+		t.Fatalf("notices queued on kill timeout = %v, want none", agent.jobs.notices)
+	}
+}
+
+// TestStopJobsStuckJobTimesOut checks StopJobs bounds its wait per job, still counts the
+// job, and still clears the registry.
+func TestStopJobsStuckJobTimesOut(t *testing.T) {
+	shrinkJobKillTimeout(t)
+	agent := stuckJobAgent()
+	if n := agent.StopJobs(); n != 1 {
+		t.Fatalf("StopJobs() = %d, want 1", n)
+	}
+	if n := len(agent.Jobs()); n != 0 {
+		t.Fatalf("jobs after StopJobs = %d, want 0", n)
+	}
+}
+
+// TestBackgroundWorkerResultRedactsSecret checks a background worker result carrying the
+// parent secret is redacted before its notice is queued. The fake child's outcome is
+// "research finished", passed here as the parent secret value.
+func TestBackgroundWorkerResultRedactsSecret(t *testing.T) {
+	rec := &llmRecorder{}
+	agent := newWorkerJobAgent(t, rec, nil)
+	got := agent.startBackgroundCall(context.Background(), "worker", nil,
+		json.RawMessage(`{"purpose":"p","task":"t","background":true,"name":"Generalist"}`), "research finished")
+	if got != "job #1 running; result arrives later as [job #1] message" {
+		t.Fatalf("startBackgroundCall() = %q, want job started", got)
+	}
+	waitJobEvent(t, agent)
+	if err := agent.RunTurn(context.Background(), "next"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	notes := jobNotices(rec.userTexts(t, 1))
+	if len(notes) != 1 || !strings.Contains(notes[0], "[secret]") || strings.Contains(notes[0], "research finished") {
+		t.Fatalf("notifications = %q, want redacted secret", notes)
+	}
+}
+
 // TestBackgroundResultRedactsSecret checks the secret value never reaches the delivered notification.
 func TestBackgroundResultRedactsSecret(t *testing.T) {
 	const value = "s3cr3t-value"
@@ -426,7 +498,9 @@ func TestBackgroundResultRedactsSecret(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	notes := jobNotices(rec.userTexts(t, 3))
-	if len(notes) != 1 || !strings.Contains(notes[0], "x[secret]") || strings.Contains(notes[0], value) {
+	// Background jobs run on a WithoutSecrets context, so the shell never sees the
+	// secret env value: the output carries neither the value nor a redaction of it.
+	if len(notes) != 1 || strings.Contains(notes[0], "[secret]") || strings.Contains(notes[0], value) {
 		t.Fatalf("notifications = %q, want redacted secret", notes)
 	}
 }
@@ -703,5 +777,62 @@ func TestBackgroundWorkerUnknownSkillRefusedBeforeRegistration(t *testing.T) {
 		t.Fatalf("workers/ has %d entries after refusal, want none", len(entries))
 	} else if err != nil && !os.IsNotExist(err) {
 		t.Fatalf("read workers/: %v", err)
+	}
+}
+
+// TestDeliverJobNoticesRetainsOnAppendFailure checks a failing Session.Append keeps the notice
+// and job record for the next attempt, which then delivers exactly once.
+func TestDeliverJobNoticesRetainsOnAppendFailure(t *testing.T) {
+	agent, h, _ := newJobAgent(t, "console")
+	agent.jobs.mu.Lock()
+	agent.jobs.initLocked()
+	agent.jobs.nextID = 1
+	agent.jobs.jobs[1] = &job{id: 1, kind: "shell", purpose: "p", args: json.RawMessage(`{}`), started: time.Now(), done: make(chan struct{}), finished: true}
+	agent.jobs.notices = []jobNotice{{id: 1, kind: "shell", purpose: "p", args: json.RawMessage(`{}`), result: "hi"}}
+	agent.jobs.mu.Unlock()
+
+	// Session.Append fails when its folder is under a regular file (save cannot write session.json there).
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatalf("write blocker: %v", err)
+	}
+	origFolder := agent.Session.Folder
+	origCount := len(agent.Session.Messages)
+	agent.Session.Folder = filepath.Join(blocker, "session")
+	if err := agent.deliverJobNotices(); err == nil {
+		t.Fatal("deliverJobNotices() with unwritable session folder = nil, want error")
+	}
+	agent.jobs.mu.Lock()
+	noticeCount := len(agent.jobs.notices)
+	_, jobPresent := agent.jobs.jobs[1]
+	agent.jobs.mu.Unlock()
+	if noticeCount != 1 || !jobPresent {
+		t.Fatalf("after failed Append: notices = %d present = %v, want 1 and true", noticeCount, jobPresent)
+	}
+
+	// Append appended in memory before its save failed; drop that unpersisted copy.
+	agent.Session.Folder = origFolder
+	agent.Session.Messages = agent.Session.Messages[:origCount]
+	if err := agent.deliverJobNotices(); err != nil {
+		t.Fatalf("second deliverJobNotices() error: %v", err)
+	}
+	agent.jobs.mu.Lock()
+	noticeCount = len(agent.jobs.notices)
+	_, jobPresent = agent.jobs.jobs[1]
+	agent.jobs.mu.Unlock()
+	if noticeCount != 0 || jobPresent {
+		t.Fatalf("after successful delivery: notices = %d present = %v, want 0 and false", noticeCount, jobPresent)
+	}
+	persisted := 0
+	for _, m := range agent.Session.Messages {
+		if text, ok := m.Content.(string); ok && m.Role == "user" && strings.HasPrefix(text, JobNotificationPrefix) {
+			persisted++
+		}
+	}
+	if persisted != 1 {
+		t.Fatalf("persisted job notices = %d, want exactly 1", persisted)
+	}
+	if !containsString(h.systemMsgs, "job #1 done: p") {
+		t.Fatalf("OnSystem = %q, want job #1 done", h.systemMsgs)
 	}
 }

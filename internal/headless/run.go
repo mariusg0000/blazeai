@@ -56,7 +56,7 @@ type Request struct {
 func Execute(ctx context.Context, env Env, req Request) int {
 	root := filepath.Join(env.AppHome, "exec")
 	workers := filepath.Join(root, "workers")
-	if err := PruneSessions(workers, maxRetainedSessions); err != nil {
+	if err := PruneSessions(workers, maxRetainedSessions, req.Args.SessionID); err != nil {
 		return fail(env.Stderr, err)
 	}
 	if id := req.Args.SessionID; id != "" {

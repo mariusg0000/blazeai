@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/tools"
 	"github.com/mariusg0000/blazeai/internal/workerdef"
@@ -145,6 +146,30 @@ func TestChildParentLoadedSkillsSnapshotEpoch(t *testing.T) {
 	agent.skillState.loaded["injected"] = true
 	if snap3.loadedSkills["injected"] {
 		t.Fatal("a.skillState mutation leaked into snapshot")
+	}
+}
+
+// TestChildParentConfigSnapshot checks each child gets its own Config copy, so replacing the
+// parent's catalogs after capture never mutates a snapshot already handed to a child.
+func TestChildParentConfigSnapshot(t *testing.T) {
+	agent, _, server := setupAgent(t, workerTestServer(new(string), new([]map[string]interface{}), new(sync.Mutex)))
+	defer server.Close()
+
+	origRemote := &config.RemoteModelCatalog{Revision: 1}
+	agent.Config.RemoteCatalog = origRemote
+	agent.Config.AdapterCatalog = config.ModelAdapterCatalog{Adapters: map[string]config.ModelDefinition{"m": {Protocol: "openai"}}}
+	snap := agent.childParent(nil, nil)
+	if snap.cfg == agent.Config {
+		t.Fatal("snapshot cfg aliases a.Config")
+	}
+
+	agent.Config.RemoteCatalog = &config.RemoteModelCatalog{Revision: 2}
+	agent.Config.AdapterCatalog = config.ModelAdapterCatalog{Adapters: map[string]config.ModelDefinition{"other": {Protocol: "anthropic"}}}
+	if snap.cfg.RemoteCatalog != origRemote || snap.cfg.RemoteCatalog.Revision != 1 {
+		t.Fatalf("snapshot RemoteCatalog = %+v, want revision 1 original", snap.cfg.RemoteCatalog)
+	}
+	if len(snap.cfg.AdapterCatalog.Adapters) != 1 || snap.cfg.AdapterCatalog.Adapters["m"].Protocol != "openai" {
+		t.Fatalf("snapshot AdapterCatalog = %+v, want original m/openai", snap.cfg.AdapterCatalog)
 	}
 }
 

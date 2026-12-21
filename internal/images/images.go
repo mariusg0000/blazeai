@@ -19,15 +19,33 @@ import (
 	"golang.org/x/image/draw"
 )
 
+const (
+	maxImageBytes  = 32 << 20
+	maxImagePixels = 50_000_000
+)
+
 // ResizeToJPEG decodes an image, downscales it so its longest side fits
 // maxLong (never upscaling), and always re-encodes as JPEG quality 80.
 //
 // WHAT:  Normalizes arbitrary JPEG/PNG/GIF bytes to bounded JPEG.
-// HOW:   Longest-side proportional scaling, rounded to nearest (min 1), CatmullRom.
-// RETURNS: JPEG bytes; error if maxLong < 1 or decoding fails.
+// HOW:   Rejects data over maxImageBytes and images declaring over
+// maxImagePixels pixels (via DecodeConfig) before full decode, then
+// longest-side proportional scaling, rounded to nearest (min 1), CatmullRom.
+// RETURNS: JPEG bytes; error if maxLong < 1, data or declared pixels exceed
+// the limits, or decoding fails.
 func ResizeToJPEG(data []byte, maxLong int) ([]byte, error) {
 	if maxLong < 1 {
 		return nil, errors.New("max image long size must be at least 1")
+	}
+	if len(data) > maxImageBytes {
+		return nil, fmt.Errorf("image data too large (%d bytes > %d bytes limit)", len(data), maxImageBytes)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("cannot decode image: %w", err)
+	}
+	if pixels := int64(cfg.Width) * int64(cfg.Height); pixels > maxImagePixels {
+		return nil, fmt.Errorf("image dimensions %dx%d too large (%d pixels > %d pixels limit)", cfg.Width, cfg.Height, pixels, maxImagePixels)
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

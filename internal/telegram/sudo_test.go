@@ -62,9 +62,13 @@ func awaitSudoResult(t *testing.T, ch chan sudoResult) sudoResult {
 }
 
 func sudoCallback(id string, messageID int, chatID int64, data string) *CallbackQuery {
+	return sudoCallbackFrom(id, messageID, chatID, 42, data)
+}
+
+func sudoCallbackFrom(id string, messageID int, chatID int64, fromID int64, data string) *CallbackQuery {
 	return &CallbackQuery{
 		ID:      id,
-		From:    CallbackQueryFrom{ID: 42},
+		From:    CallbackQueryFrom{ID: fromID},
 		Message: &Message{MessageID: messageID, Chat: Chat{ID: chatID}},
 		Data:    data,
 	}
@@ -235,6 +239,56 @@ func TestHandleCallbackQueryStaleWrongAndForeign(t *testing.T) {
 	r := awaitSudoResult(t, ch)
 	if !r.ok || r.pw != "s3cret-pw" {
 		t.Fatalf("result = %+v, want approved after correct callback", r)
+	}
+}
+
+func TestHandleCallbackQueryGroupChatRejected(t *testing.T) {
+	m := &mockMessenger{}
+	h := NewHandler(m, -100123)
+	h.ConfigureSudo("s3cret-pw", "/tmp/bridge.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := startSudoApproval(h, ctx, "sudo ls")
+	messageID := waitSudoPending(t, h, m)
+	// Owner tapping the button inside a group chat must not approve: group/supergroup chat IDs are negative.
+	h.HandleCallbackQuery(context.Background(), sudoCallbackFrom("cb-group", messageID, -100123, 42, "sudo:yes"))
+	answers := m.sudoAnswers()
+	if len(answers) != 1 || answers[0] != "cb-group:expired" {
+		t.Fatalf("answers = %v, want expired for group chat", answers)
+	}
+	select {
+	case r := <-ch:
+		t.Fatalf("approval resolved on group callback: %+v", r)
+	default:
+	}
+	cancel()
+	r := awaitSudoResult(t, ch)
+	if r.ok || !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("result after cancel = %+v, want context.Canceled", r)
+	}
+}
+
+func TestHandleCallbackQueryNonOwnerPrivateRejected(t *testing.T) {
+	m := &mockMessenger{}
+	h := newSudoHandler(m)
+	ch := startSudoApproval(h, context.Background(), "sudo ls")
+	messageID := waitSudoPending(t, h, m)
+	// Private chat 42, but tapper is another user (999999) or From is missing (0): fail closed.
+	h.HandleCallbackQuery(context.Background(), sudoCallbackFrom("cb-other", messageID, 42, 999999, "sudo:yes"))
+	h.HandleCallbackQuery(context.Background(), sudoCallbackFrom("cb-nofrom", messageID, 42, 0, "sudo:yes"))
+	answers := m.sudoAnswers()
+	if len(answers) != 2 || answers[0] != "cb-other:expired" || answers[1] != "cb-nofrom:expired" {
+		t.Fatalf("answers = %v, want expired for non-owner and missing From", answers)
+	}
+	select {
+	case r := <-ch:
+		t.Fatalf("approval resolved early on non-owner callback: %+v", r)
+	default:
+	}
+	// Owner in the private chat (From.ID == chatID) still approves.
+	h.HandleCallbackQuery(context.Background(), sudoCallbackFrom("cb-owner", messageID, 42, 42, "sudo:yes"))
+	r := awaitSudoResult(t, ch)
+	if !r.ok || r.pw != "s3cret-pw" || r.err != nil {
+		t.Fatalf("result = %+v, want approved after owner callback", r)
 	}
 }
 

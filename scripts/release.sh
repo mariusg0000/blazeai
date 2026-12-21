@@ -2,7 +2,7 @@
 # WHAT: Build and package the main BlazeAI executable for GitHub Releases.
 # HOW: Require a clean main branch and an unused tag, cross-compile without CGO
 # with the tag stamped into the binary, package public files and the Linux user
-# installer, write dist/ artifacts, then create the local tag.
+# installer, write and sign dist/ artifacts, then create the local tag.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -77,6 +77,11 @@ done
   cd -- "$artifacts_dir"
   sha256sum *.tar.gz > checksums.txt
 )
+if [[ -z "${BLAZEAI_RELEASE_KEY:-}" || ! -f "$BLAZEAI_RELEASE_KEY" ]]; then
+  printf 'Release requires BLAZEAI_RELEASE_KEY set to an existing private key file\n' >&2
+  exit 1
+fi
+go run ./scripts/release-sign sign "$BLAZEAI_RELEASE_KEY" "$artifacts_dir/checksums.txt"
 mkdir -p -- "$repo_root/dist"
 mv -- "$artifacts_dir" "$output_dir"
 git tag "$tag"

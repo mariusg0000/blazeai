@@ -5,12 +5,14 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,6 +24,25 @@ import (
 
 // DefaultRepoURL is the hardcoded release location tried first.
 const DefaultRepoURL = "https://github.com/mariusg0000/blazeai"
+
+// releasePublicKeyHex is the pinned Ed25519 public key that must sign checksums.txt.
+const releasePublicKeyHex = "f4a5512d9333af1648670899de5b045c4bf5a64d1139b2dc76f03ce647c1a178"
+
+// releasePublicKey is decoded from releasePublicKeyHex; same-package tests may substitute it.
+var releasePublicKey ed25519.PublicKey = func() ed25519.PublicKey {
+	key, err := hex.DecodeString(releasePublicKeyHex)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		panic("invalid pinned release public key")
+	}
+	return ed25519.PublicKey(key)
+}()
+
+// Size caps for auto-update downloads; same-package tests may substitute them.
+var (
+	maxAssetBytes     int64 = 100 << 20
+	maxExtractedBytes int64 = 100 << 20
+	maxChecksumsBytes int64 = 64 << 10
+)
 
 // Status is the outcome of an update check.
 type Status int
@@ -137,7 +158,26 @@ func (opts Options) client() *http.Client {
 	if opts.HTTPClient != nil {
 		return opts.HTTPClient
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect}
+}
+
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	host := req.URL.Host
+	if host == "github.com" || strings.HasSuffix(host, ".githubusercontent.com") {
+		return nil
+	}
+	return fmt.Errorf("redirect to disallowed host %q", host)
+}
+
+func validateLocation(loc string) error {
+	parsed, err := url.Parse(loc)
+	if err != nil {
+		return fmt.Errorf("invalid release location %q: %w", loc, err)
+	}
+	if parsed.Scheme != "https" || parsed.Host != "github.com" {
+		return fmt.Errorf("invalid release location %q: must be an https://github.com URL", loc)
+	}
+	return nil
 }
 
 // Check resolves the latest release across the location cascade and installs
@@ -178,6 +218,10 @@ func Check(ctx context.Context, opts Options) Result {
 	client := opts.client()
 	var lastErr error
 	for _, loc := range locations {
+		if err := validateLocation(loc); err != nil {
+			lastErr = err
+			continue
+		}
 		tag, tagVer, err := resolveLatest(ctx, client, loc)
 		if err != nil {
 			lastErr = err
@@ -283,7 +327,7 @@ func install(ctx context.Context, client *http.Client, loc, tag string, opts Opt
 		return fmt.Errorf("download asset: %w", err)
 	}
 
-	want, err := downloadChecksum(ctx, client, downloadBase+"checksums.txt", asset)
+	want, err := downloadChecksum(ctx, client, downloadBase+"checksums.txt", downloadBase+"checksums.txt.sig", asset)
 	if err != nil {
 		return err
 	}
@@ -324,9 +368,14 @@ func install(ctx context.Context, client *http.Client, loc, tag string, opts Opt
 			return fmt.Errorf("extract: %w", err)
 		}
 		binPath = out.Name()
-		if _, err := io.Copy(out, tr); err != nil {
+		written, err := io.Copy(out, io.LimitReader(tr, maxExtractedBytes+1))
+		if err != nil {
 			out.Close()
 			return fmt.Errorf("extract: %w", err)
+		}
+		if written > maxExtractedBytes {
+			out.Close()
+			return fmt.Errorf("extract: blazeai entry exceeds maximum size of %d bytes", maxExtractedBytes)
 		}
 		if err := out.Chmod(0755); err != nil {
 			out.Close()
@@ -367,29 +416,27 @@ func downloadToFile(ctx context.Context, client *http.Client, url string, dst *o
 		return "", fmt.Errorf("download asset: unexpected status %s", resp.Status)
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(dst, h), resp.Body); err != nil {
+	written, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(resp.Body, maxAssetBytes+1))
+	if err != nil {
 		return "", fmt.Errorf("download asset: %w", err)
+	}
+	if written > maxAssetBytes {
+		return "", fmt.Errorf("download asset: exceeds maximum size of %d bytes", maxAssetBytes)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func downloadChecksum(ctx context.Context, client *http.Client, url, asset string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func downloadChecksum(ctx context.Context, client *http.Client, checksumsURL, sigURL, asset string) (string, error) {
+	data, err := downloadBytes(ctx, client, checksumsURL)
 	if err != nil {
 		return "", fmt.Errorf("download checksums: %w", err)
 	}
-	resp, err := client.Do(req)
+	sigData, err := downloadBytes(ctx, client, sigURL)
 	if err != nil {
-		return "", fmt.Errorf("download checksums: %w", err)
+		return "", fmt.Errorf("download checksums signature: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return "", fmt.Errorf("download checksums: unexpected status %s", resp.Status)
-	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("download checksums: %w", err)
+	if err := verifyChecksumsSignature(data, sigData); err != nil {
+		return "", err
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
@@ -398,4 +445,45 @@ func downloadChecksum(ctx context.Context, client *http.Client, url, asset strin
 		}
 	}
 	return "", fmt.Errorf("checksum mismatch: no checksum for %s", asset)
+}
+
+func downloadBytes(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil, fmt.Errorf("unexpected status %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumsBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxChecksumsBytes {
+		return nil, fmt.Errorf("exceeds maximum size of %d bytes", maxChecksumsBytes)
+	}
+	return data, nil
+}
+
+func verifyChecksumsSignature(checksums, sigData []byte) error {
+	if len(releasePublicKey) != ed25519.PublicKeySize {
+		return fmt.Errorf("verify checksums signature: invalid public key length %d", len(releasePublicKey))
+	}
+	sig, err := hex.DecodeString(strings.TrimSpace(string(sigData)))
+	if err != nil {
+		return fmt.Errorf("verify checksums signature: %w", err)
+	}
+	if len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("verify checksums signature: invalid signature length %d", len(sig))
+	}
+	if !ed25519.Verify(releasePublicKey, checksums, sig) {
+		return fmt.Errorf("verify checksums signature: invalid signature")
+	}
+	return nil
 }

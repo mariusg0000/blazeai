@@ -285,7 +285,7 @@ func TestRunTurnDebugPromptGate(t *testing.T) {
 			agent, _, server := setupAgent(t, response)
 			defer server.Close()
 			agent.Config.DebugPrompt = tc.debug
-			if err := agent.RunTurn(context.Background(), "debug gate"); err != nil {
+			if err := agent.RunTurn(context.Background(), "debug gate\nsecond line"); err != nil {
 				t.Fatalf("RunTurn() error: %v", err)
 			}
 			path := filepath.Join(agent.Session.Folder, "prompt.json")
@@ -301,6 +301,10 @@ func TestRunTurnDebugPromptGate(t *testing.T) {
 			}
 			if len(data) == 0 {
 				t.Fatal("prompt.json is empty")
+			}
+			var decoded []json.RawMessage
+			if err := json.Unmarshal(data, &decoded); err != nil {
+				t.Fatalf("prompt.json is not valid JSON: %v", err)
 			}
 			if !strings.Contains(string(data), "debug gate") {
 				t.Fatalf("prompt.json does not contain built user message: %q", data)
@@ -1292,9 +1296,17 @@ func TestContainsSudo(t *testing.T) {
 		{"find . | xargs sudo rm", true},
 		{"bash -c 'sudo id'", true},
 		{"sh -c \"sudo id\"", true},
+		{"sudo;id", true},
+		{"sudo&&id", true},
+		{"(sudo)", true},
+		{"sudo|tee", true},
+		{"sudo>log", true},
+		{"sudofoo", false},
+		{"mysudo", false},
+		{"sudo_x", false},
 		{"grep sudo file", true},
 		{"cat /etc/sudoers", false},
-		{"ls sudo.conf", false},
+		{"ls sudo.conf", true},
 		{"sudoedit f", false},
 		{"", false},
 	} {

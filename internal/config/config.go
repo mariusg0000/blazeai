@@ -537,6 +537,9 @@ func (c *Config) Save() error {
 // PARAMS: path — the file path to write to.
 // RETURNS: error if marshaling or writing fails.
 func (c *Config) SaveTo(path string) error {
+	if err := c.validateModelReferences(); err != nil {
+		return fmt.Errorf("cannot save config: %w", err)
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("cannot create config directory %s: %w", dir, err)
@@ -580,7 +583,6 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
-	providerNames := providerNameSet(c.Providers)
 	providerUpstreams := providerUpstreamSet(c.Providers)
 	for pattern, definition := range c.AdapterCatalog.Adapters {
 		upstream, err := validateModelAdapterPattern(pattern, providerUpstreams)
@@ -592,8 +594,40 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
-	if err := validateModelReference(c.DefaultModel, "default model", providerNames, c); err != nil {
+	if err := c.validateModelReferences(); err != nil {
 		return err
+	}
+	if c.WorkerMaxTurns < 1 {
+		return fmt.Errorf("worker_max_turns must be at least 1")
+	}
+	if c.MaxImageLongSize < 1 {
+		return fmt.Errorf("max_image_long_size must be at least 1")
+	}
+	if c.TerminalWidth < 40 {
+		return fmt.Errorf("terminal_width must be at least 40")
+	}
+	if c.Compaction.MaxContextTokens < 1 {
+		return fmt.Errorf("compaction.maxContextTokens must be at least 1")
+	}
+	return c.Search.validate()
+}
+
+// validateModelReferences checks every persisted model reference resolves.
+//
+// WHAT:  Validates the default model (when set), the worker model (when set,
+//
+//	along with its reasoning level), and every favorite model.
+//
+// WHY:   shared by Validate and SaveTo so an unresolvable model can never be
+//
+//	persisted; an empty default model is allowed here because first-run
+//	saves happen before DefaultModel is assigned and Validate rejects it.
+func (c *Config) validateModelReferences() error {
+	providerNames := providerNameSet(c.Providers)
+	if c.DefaultModel != "" {
+		if err := validateModelReference(c.DefaultModel, "default model", providerNames, c); err != nil {
+			return err
+		}
 	}
 	if c.WorkerModel != "" {
 		if err := validateModelReference(c.WorkerModel, "worker model", providerNames, c); err != nil {
@@ -621,19 +655,7 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
-	if c.WorkerMaxTurns < 1 {
-		return fmt.Errorf("worker_max_turns must be at least 1")
-	}
-	if c.MaxImageLongSize < 1 {
-		return fmt.Errorf("max_image_long_size must be at least 1")
-	}
-	if c.TerminalWidth < 40 {
-		return fmt.Errorf("terminal_width must be at least 40")
-	}
-	if c.Compaction.MaxContextTokens < 1 {
-		return fmt.Errorf("compaction.maxContextTokens must be at least 1")
-	}
-	return c.Search.validate()
+	return nil
 }
 
 // validateUpdateRepoURL checks the optional update repository URL.
@@ -1249,23 +1271,19 @@ func SplitModelID(modelID string) (provider, model string) {
 
 // AddFavorite adds a model ID to the favorites list if not already present.
 //
-// WHAT:  Appends modelID to FavoriteModels after validating its format and provider.
+// WHAT:  Appends modelID to FavoriteModels after validating its format, provider, and adapter resolution.
 // WHY:   The favorite shortcut needs to persist a new favorite to config.
-// HOW:   Validates model format and provider, checks for duplicate, appends if new.
+// HOW:   Checks for duplicate, validates the model reference, appends if new.
 // PARAMS: modelID — provider/model_name to add.
-// RETURNS: error if the model format or provider is invalid.
+// RETURNS: error if the model format, provider, or adapter resolution is invalid.
 func (c *Config) AddFavorite(modelID string) error {
-	if err := validateModelFormat(modelID); err != nil {
-		return fmt.Errorf("invalid model format: %w", err)
-	}
-	providerNames := providerNameSet(c.Providers)
-	if err := validateModelProvider(modelID, providerNames); err != nil {
-		return err
-	}
 	for _, m := range c.FavoriteModels {
 		if m == modelID {
 			return nil // already present — no-op
 		}
+	}
+	if err := validateModelReference(modelID, "favorite model", providerNameSet(c.Providers), c); err != nil {
+		return err
 	}
 	c.FavoriteModels = append(c.FavoriteModels, modelID)
 	return nil

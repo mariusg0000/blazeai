@@ -324,7 +324,7 @@ func (s *skillSuggestState) scanMessages(messages []session.Message, keywords ma
 		for _, kw := range kws {
 			hit := false
 			for tok := range tokenSet {
-				if strings.HasPrefix(tok, kw) || (len(tok) >= 3 && strings.HasPrefix(kw, tok)) {
+				if strings.HasPrefix(tok, kw) {
 					hit = true
 					break
 				}

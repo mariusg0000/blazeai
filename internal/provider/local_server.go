@@ -24,6 +24,14 @@ import (
 
 const localProbeTimeout = 10 * time.Second
 
+// probeHTTPClient never follows redirects: a local probe must hit the
+// configured server directly, not an arbitrary redirect target.
+var probeHTTPClient = &http.Client{
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		return fmt.Errorf("redirect to %s not followed", req.URL)
+	},
+}
+
 // LocalServerRoot returns the endpoint without a trailing /v1 and trailing slash.
 func LocalServerRoot(endpoint string) string {
 	root := strings.TrimRight(endpoint, "/")
@@ -53,16 +61,19 @@ func probeJSON(ctx context.Context, method, url string, body []byte, out any) er
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := probeHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s: request failed: %w", url, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if err != nil {
+			return fmt.Errorf("%s: status %d: cannot read error response body: %w", url, resp.StatusCode, err)
+		}
 		return statusError{url: url, code: resp.StatusCode, body: strings.TrimSpace(string(data))}
 	}
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, providerModelsBodyLimit)).Decode(out); err != nil {
 		return fmt.Errorf("%s: cannot parse response: %w", url, err)
 	}
 	return nil

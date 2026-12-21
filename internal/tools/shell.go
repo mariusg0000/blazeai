@@ -435,3 +435,23 @@ func secretFrom(ctx context.Context) string {
 	value, _ := ctx.Value(secretKey{}).(string)
 	return value
 }
+
+// withoutSecretsContext hides the secret and sudo password values from a context.
+type withoutSecretsContext struct {
+	context.Context
+}
+
+// Value returns nil for the secret and sudo password keys, and delegates otherwise.
+func (c withoutSecretsContext) Value(key any) any {
+	switch key.(type) {
+	case secretKey, sudoPasswordKey:
+		return nil
+	}
+	return c.Context.Value(key)
+}
+
+// WithoutSecrets returns a context carrying no secret or sudo password value.
+// WHAT: Strips turn secret/sudo values so long-lived contexts (for example background jobs) never expose them.
+func WithoutSecrets(ctx context.Context) context.Context {
+	return withoutSecretsContext{ctx}
+}

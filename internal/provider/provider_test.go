@@ -629,6 +629,35 @@ func TestStreamRejectedErrorStatuses(t *testing.T) {
 	}
 }
 
+// TestStreamErrorBodyBounded verifies an oversized error body is capped at providerErrorBodyLimit.
+func TestStreamErrorBodyBounded(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, strings.Repeat("x", providerErrorBodyLimit+1000))
+	}))
+	defer server.Close()
+
+	cfg := mockProvider(t, server)
+	client, err := NewClient(cfg, "test/test-model")
+	if err != nil {
+		t.Fatalf("NewClient() error: %v", err)
+	}
+	_, err = client.Stream(context.Background(), []session.Message{{Role: "user", Content: "hi"}}, nil, nil, nil)
+	if err == nil {
+		t.Fatal("Stream() expected error, got nil")
+	}
+	var rejected *RequestRejectedError
+	if !errors.As(err, &rejected) {
+		t.Fatalf("Stream() error type = %T, want *RequestRejectedError", err)
+	}
+	if rejected.StatusCode != http.StatusBadRequest {
+		t.Errorf("StatusCode = %d, want %d", rejected.StatusCode, http.StatusBadRequest)
+	}
+	if len(rejected.Body) != providerErrorBodyLimit {
+		t.Errorf("Body len = %d, want %d", len(rejected.Body), providerErrorBodyLimit)
+	}
+}
+
 // TestStreamResponseHeaderTimeout verifies startup stalls fail with a header timeout.
 func TestStreamResponseHeaderTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1479,7 +1508,7 @@ func TestProviderLevelOpencodeEndpointUnchanged(t *testing.T) {
 	if client.Endpoint != server.URL {
 		t.Fatalf("Endpoint = %q, want provider endpoint %q", client.Endpoint, server.URL)
 	}
-	ids, err := client.ListModels()
+	ids, err := client.ListModels(context.Background())
 	if err != nil {
 		t.Fatalf("ListModels() error: %v", err)
 	}
@@ -1502,6 +1531,12 @@ func TestRetryableProviderErrorNetworkClassification(t *testing.T) {
 		{"connection aborted", fmt.Errorf("stream: %w", &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNABORTED}), true},
 		{"connection refused", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, false},
 		{"canceled", context.Canceled, false},
+		{"rejected 429", &RequestRejectedError{StatusCode: 429, Body: "slow down", displayPrefix: "API"}, true},
+		{"rejected 503", &RequestRejectedError{StatusCode: 503, Body: "unavailable", displayPrefix: "API"}, true},
+		{"rejected 400", &RequestRejectedError{StatusCode: 400, Body: "bad", displayPrefix: "API"}, false},
+		{"wrapped rejected 500", fmt.Errorf("wrap: %w", &RequestRejectedError{StatusCode: 500, Body: "boom", displayPrefix: "API"}), true},
+		{"oauth 503", &oauthStatusError{status: 503}, true},
+		{"oauth 400", &oauthStatusError{status: 400}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1509,6 +1544,28 @@ func TestRetryableProviderErrorNetworkClassification(t *testing.T) {
 				t.Fatalf("retryableProviderError(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResponseHasSemanticDataExtendedFields(t *testing.T) {
+	cases := []struct {
+		name string
+		resp *Response
+	}{
+		{"usage only", &Response{Usage: &Usage{PromptTokens: 1}}},
+		{"reasoning encrypted only", &Response{ReasoningEncrypted: "enc"}},
+		{"reasoning details only", &Response{ReasoningDetails: []json.RawMessage{json.RawMessage(`{}`)}}},
+		{"responses items only", &Response{ResponsesItems: []json.RawMessage{json.RawMessage(`{}`)}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !responseHasSemanticData(tc.resp) {
+				t.Fatalf("responseHasSemanticData(%+v) = false, want true", tc.resp)
+			}
+		})
+	}
+	if responseHasSemanticData(&Response{}) || responseHasSemanticData(nil) {
+		t.Fatal("empty/nil responseHasSemanticData = true, want false")
 	}
 }
 
@@ -1603,7 +1660,7 @@ func TestAuthHeaderByAuthType(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewClient() error: %v", err)
 		}
-		if _, err := client.ListModels(); err != nil {
+		if _, err := client.ListModels(context.Background()); err != nil {
 			t.Fatalf("ListModels() error: %v", err)
 		}
 		if _, err := client.Stream(context.Background(), []session.Message{{Role: "user", Content: "hi"}}, nil, nil, nil); err != nil {

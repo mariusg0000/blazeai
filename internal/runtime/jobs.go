@@ -24,6 +24,9 @@ const JobNotificationPrefix = "[job #"
 // maxBackgroundJobs caps the jobs running at once; launches beyond it are refused.
 const maxBackgroundJobs = 10
 
+// jobKillTimeout bounds how long KillJob and StopJobs wait for a cancelled job to stop.
+var jobKillTimeout = 10 * time.Second
+
 // JobInfo describes one job for transports.
 //
 // PARAMS: ID — job number n; Kind — job kind (shell or worker); Purpose — the call's purpose;
@@ -196,9 +199,9 @@ func isBackgroundCall(name string, args json.RawMessage) bool {
 // startBackgroundCall launches a shell or worker call as a background job and returns the tool result text.
 //
 // WHAT:  Refuses worker children, invalid worker calls, resumes of a running worker, and launches beyond the cap. Worker skill names are resolved synchronously before the job is registered, so an unknown skill creates no job and no session folder.
-// HOW:   Resolution reuses resolveWorkerSkills; its unknown-skill error becomes the exact "error: " tool result. The job context keeps the turn's values (sudo password, secret) but not its cancellation,
+// HOW:   Resolution reuses resolveWorkerSkills; its unknown-skill error becomes the exact "error: " tool result. The job context drops the turn's secret and sudo password values (tools.WithoutSecrets) and its cancellation,
 //
-//	so a turn abort never stops a job. Worker parent state is captured here, on the turn goroutine.
+//	so a turn abort never stops a job and no background call sees the turn secret. Worker parent state is captured here, on the turn goroutine.
 //
 // RETURNS: string — "job #n started" or the refusal error text.
 func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools.Tool, args json.RawMessage, secret string) string {
@@ -248,7 +251,7 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 		return fmt.Sprintf("error: %d background jobs running (max %d); wait for a result or kill one", running, maxBackgroundJobs)
 	}
 	reg.nextID++
-	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	jobCtx, cancel := context.WithCancel(tools.WithoutSecrets(context.WithoutCancel(ctx)))
 	j := &job{
 		id:         reg.nextID,
 		kind:       name,
@@ -269,7 +272,13 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 		emit, onText := jobActivityFeed(reg, j)
 		parent := a.childParent(emit, onText)
 		parsed, _ := tools.ParseToolCallArgs[tools.WorkerArgs](args)
-		run = func() string { return runWorkerTask(jobCtx, parent, parsed) }
+		run = func() string {
+			result := runWorkerTask(jobCtx, parent, parsed)
+			if secret != "" {
+				_, result = redactSecret(result, result, secret)
+			}
+			return result
+		}
 	} else {
 		run = func() string {
 			_, result := executeTool(tool, jobCtx, args)
@@ -315,15 +324,14 @@ func jobActivityFeed(reg *jobRegistry, j *job) (func(AgentActivity), func(string
 // deliverJobNotices appends all queued notices as one user message on the turn goroutine.
 //
 // WHAT:  Joins notices with a blank line; each result is bounded like a foreground result of its tool.
-// HOW:   Records of delivered jobs are removed; OnSystem reports each delivered job.
-// RETURNS: error if bounding or persisting fails.
+// HOW:   Snapshots notices without draining; only after Append succeeds are exactly the delivered
+//
+//	notices and their job records removed (notices queued meanwhile stay), then OnSystem reports each.
+//
+// RETURNS: error if bounding or persisting fails; notices and job records are retained for the next attempt.
 func (a *Agent) deliverJobNotices() error {
 	a.jobs.mu.Lock()
-	notices := a.jobs.notices
-	a.jobs.notices = nil
-	for _, n := range notices {
-		delete(a.jobs.jobs, n.id)
-	}
+	notices := append([]jobNotice(nil), a.jobs.notices...)
 	a.jobs.mu.Unlock()
 	if len(notices) == 0 {
 		return nil
@@ -348,6 +356,27 @@ func (a *Agent) deliverJobNotices() error {
 	if err := a.Session.Append(session.Message{Role: "user", Content: strings.Join(entries, "\n\n")}); err != nil {
 		return fmt.Errorf("cannot persist job notifications: %w", err)
 	}
+	// Remove exactly the delivered notices; ids are never reused, and notices queued
+	// while bounding/appending above stay queued. Count-based removal keeps any
+	// duplicate-id notice beyond the delivered count.
+	delivered := make(map[int]int, len(notices))
+	for _, n := range notices {
+		delivered[n.id]++
+	}
+	a.jobs.mu.Lock()
+	remaining := make([]jobNotice, 0, len(a.jobs.notices))
+	for _, n := range a.jobs.notices {
+		if delivered[n.id] > 0 {
+			delivered[n.id]--
+			continue
+		}
+		remaining = append(remaining, n)
+	}
+	a.jobs.notices = remaining
+	for _, n := range notices {
+		delete(a.jobs.jobs, n.id)
+	}
+	a.jobs.mu.Unlock()
 	for _, n := range notices {
 		if n.byUser {
 			a.Handler.OnSystem(fmt.Sprintf("job #%d killed by user: %s", n.id, n.purpose))
@@ -466,7 +495,11 @@ func (a *Agent) KillJob(id int, byUser bool) error {
 	a.jobs.mu.Unlock()
 
 	j.cancel()
-	<-j.done
+	select {
+	case <-j.done:
+	case <-time.After(jobKillTimeout):
+		return fmt.Errorf("job #%d did not stop within %s after cancel", id, jobKillTimeout)
+	}
 
 	a.jobs.mu.Lock()
 	defer a.jobs.mu.Unlock()
@@ -495,9 +528,10 @@ func (a *Agent) StopJobs() int {
 
 	for _, j := range running {
 		j.cancel()
-	}
-	for _, j := range running {
-		<-j.done
+		select {
+		case <-j.done:
+		case <-time.After(jobKillTimeout):
+		}
 	}
 
 	a.jobs.mu.Lock()

@@ -61,6 +61,7 @@ type Handler struct {
 	chatID int64
 
 	mu                sync.Mutex
+	flushMu           sync.Mutex
 	ctx               context.Context
 	content           strings.Builder
 	contentStart      int
@@ -272,7 +273,8 @@ func (h *Handler) RequestSudoApproval(ctx context.Context, command string) (bool
 //
 // WHAT:  A matching callback from the allowed chat is delivered to the waiter; anything else is answered expired.
 // WHY:   The polling goroutine owns callback updates while RequestSudoApproval blocks the turn goroutine.
-// HOW:   Match requires the pending message id and allowed chat; the waiter answers then edits the message.
+// HOW:   Match requires the pending message id, the allowed private chat (chatID > 0; group IDs are negative),
+// and cq.From.ID == chatID (Telegram private chat ID equals user ID); the waiter answers then edits the message.
 func (h *Handler) HandleCallbackQuery(ctx context.Context, cq *CallbackQuery) {
 	if cq == nil || h.client == nil {
 		return
@@ -285,6 +287,7 @@ func (h *Handler) HandleCallbackQuery(ctx context.Context, cq *CallbackQuery) {
 	chatID := h.chatID
 	h.mu.Unlock()
 	matched := pending != nil && cq.Message != nil && cq.Message.MessageID == pending.messageID && cq.Message.Chat.ID == chatID &&
+		chatID > 0 && cq.From.ID == chatID &&
 		(cq.Data == "sudo:yes" || cq.Data == "sudo:no" || cq.Data == "sudo:always")
 	if !matched {
 		_ = h.client.AnswerCallbackQuery(ctx, cq.ID, "expired")
@@ -315,11 +318,13 @@ func (h *Handler) OnContent(delta string) {
 
 // OnToolCall sends a short standalone notice for tool execution.
 func (h *Handler) OnToolCall(name string, args string) {
-	h.flushNow()
+	h.flushMu.Lock()
+	h.flushNowLocked()
 
 	h.mu.Lock()
 	if !h.active {
 		h.mu.Unlock()
+		h.flushMu.Unlock()
 		return
 	}
 	h.contentStart = h.content.Len()
@@ -329,6 +334,7 @@ func (h *Handler) OnToolCall(name string, args string) {
 	h.activityLines = append(h.activityLines, line)
 	h.activityPending = append(h.activityPending, pendingActivity{line: len(h.activityLines) - 1, name: name})
 	h.mu.Unlock()
+	h.flushMu.Unlock()
 
 	h.flushActivityNow()
 }
@@ -398,6 +404,13 @@ func (h *Handler) sendTypingNow() {
 }
 
 func (h *Handler) flushNow() {
+	h.flushMu.Lock()
+	defer h.flushMu.Unlock()
+	h.flushNowLocked()
+}
+
+// flushNowLocked assumes flushMu is held; h.mu is only taken inside it.
+func (h *Handler) flushNowLocked() {
 	h.mu.Lock()
 	if h.client == nil {
 		h.setErrLocked(fmt.Errorf("telegram handler client is nil"))

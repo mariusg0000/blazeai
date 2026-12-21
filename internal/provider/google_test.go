@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -160,6 +161,25 @@ func TestGoogleLowerAndTransport(t *testing.T) {
 	}
 }
 
+func TestGoogleModelNamePathEscaped(t *testing.T) {
+	var escapedPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		escapedPath = r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, googleSSE(googleFinishEvent))
+	}))
+	defer server.Close()
+
+	client := newGoogleTestClient(t, server.URL+"/v1beta/")
+	client.modelRef.Name = "test/model name"
+	if _, err := client.Stream(context.Background(), []session.Message{{Role: "user", Content: "hi"}}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "/v1beta/models/test%2Fmodel%20name:streamGenerateContent"; escapedPath != want {
+		t.Fatalf("escaped path = %q, want %q", escapedPath, want)
+	}
+}
+
 func TestGoogleSSEPartsAndMerging(t *testing.T) {
 	wire := googleSSE(
 		`{"candidates":[{"content":{"role":"model","parts":[{"text":"think ","thought":true}]}}]}`,
@@ -180,6 +200,9 @@ func TestGoogleSSEPartsAndMerging(t *testing.T) {
 	}
 	if result.Usage == nil || result.Usage.PromptTokens != 7 || result.Usage.CompletionTokens != 5 || result.Usage.TotalTokens != 12 || result.Usage.CachedTokens != 0 {
 		t.Fatalf("usage = %+v", result.Usage)
+	}
+	if want := googleFinishReason("STOP", true); result.FinishReason != want {
+		t.Fatalf("FinishReason = %q, want %q", result.FinishReason, want)
 	}
 	if result.Google == nil || len(result.Google.Parts) != 3 {
 		t.Fatalf("google parts = %+v", result.Google)
@@ -208,8 +231,15 @@ func TestGoogleGeneratedToolCallID(t *testing.T) {
 func TestGoogleBlockReasonFinishes(t *testing.T) {
 	wire := googleSSE(`{"promptFeedback":{"blockReason":"SAFETY"}}`)
 	result, err := parseGoogleSSE(context.Background(), io.NopCloser(strings.NewReader(wire)), nil, nil, nil, nil, providerStreamIdleTimeout)
-	if err != nil || result.Content != "" {
+	if result == nil || result.Content != "" {
 		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	var blocked *GooglePromptBlockedError
+	if !errors.As(err, &blocked) || blocked.Reason != "SAFETY" || !strings.Contains(err.Error(), "SAFETY") {
+		t.Fatalf("err=%v, want GooglePromptBlockedError SAFETY", err)
+	}
+	if result.FinishReason != "content_filter" {
+		t.Fatalf("FinishReason = %q, want content_filter", result.FinishReason)
 	}
 	if got := googleFinishReason("SAFETY", false); got != "content_filter" {
 		t.Fatalf("finish mapping = %q", got)
@@ -333,17 +363,40 @@ func TestGoogleLowerFailures(t *testing.T) {
 	}
 }
 
-func TestGoogleDefaultToolParameters(t *testing.T) {
+func TestGoogleStopFinishReason(t *testing.T) {
+	wire := googleSSE(`{"candidates":[{"content":{"parts":[{"text":"done"}]},"finishReason":"STOP"}]}`)
+	result, err := parseGoogleSSE(context.Background(), io.NopCloser(strings.NewReader(wire)), nil, nil, nil, nil, providerStreamIdleTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := googleFinishReason("STOP", false); result.FinishReason != want {
+		t.Fatalf("FinishReason = %q, want %q", result.FinishReason, want)
+	}
+}
+
+func TestGoogleSafetyCandidateFinishReason(t *testing.T) {
+	wire := googleSSE(`{"candidates":[{"content":{"parts":[{"text":"blocked"}]},"finishReason":"SAFETY"}]}`)
+	result, err := parseGoogleSSE(context.Background(), io.NopCloser(strings.NewReader(wire)), nil, nil, nil, nil, providerStreamIdleTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.FinishReason != "content_filter" {
+		t.Fatalf("FinishReason = %q, want content_filter", result.FinishReason)
+	}
+}
+
+func TestGoogleEmptyToolParameters(t *testing.T) {
 	req := googleTestRequest()
 	req.Tools = []tools.OpenAITool{{Type: "function", Function: tools.FunctionDef{Name: "fn"}}}
-	lowered, err := (googleGenerateContentProtocol{}).Lower(req)
+	_, err := (googleGenerateContentProtocol{}).Lower(req)
+	if err == nil || !strings.Contains(err.Error(), "fn") || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("err=%v, want empty-parameters error naming tool", err)
+	}
+	lowered, err := (googleGenerateContentProtocol{}).Lower(googleTestRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
 	native := lowered.(googleRequest)
-	if len(native.Tools) != 1 || string(native.Tools[0].FunctionDeclarations[0].ParametersJSONSchema) != `{"type":"object","properties":{}}` {
-		t.Fatalf("tools = %+v", native.Tools)
-	}
 	if native.GenerationConfig.ThinkingConfig.ThinkingLevel != "" || !native.GenerationConfig.ThinkingConfig.IncludeThoughts {
 		t.Fatalf("generationConfig = %+v", native.GenerationConfig)
 	}

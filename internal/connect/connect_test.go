@@ -337,11 +337,22 @@ func keyServer(t *testing.T, key string) *httptest.Server {
 	return srv
 }
 
+func catalogTestProvider(endpoint string) config.CatalogProvider {
+	return config.CatalogProvider{Endpoints: map[string]string{"openai-chat": endpoint}, DefaultProtocol: "openai-chat", AuthType: "api_key"}
+}
+
 func catalogConfig(endpoint string) *config.Config {
 	cfg := config.Default()
 	cfg.RemoteCatalog = &config.RemoteModelCatalog{Providers: map[string]config.CatalogProvider{
-		"acme": {Endpoints: map[string]string{"openai-chat": endpoint}, DefaultProtocol: "openai-chat", AuthType: "api_key"},
+		"acme": catalogTestProvider(endpoint),
 	}}
+	// httptest endpoints are http, so catalog resolution (https-only) cannot
+	// make listed models resolvable; a wildcard user adapter does instead.
+	cfg.AdapterCatalog.Adapters["acme/*"] = config.ModelDefinition{
+		Protocol:     config.ProtocolOpenAIChat,
+		Capabilities: config.ModelCapabilities{Tools: true},
+		OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: true},
+	}
 	return cfg
 }
 
@@ -370,7 +381,7 @@ func TestCatalogAPIKeyNewAndReplace(t *testing.T) {
 	// Accepted replacement stores the new key.
 	srv2 := keyServer(t, "k2")
 	cfg.ProviderByName("acme").Endpoint = srv2.URL + "/v1"
-	cfg.RemoteCatalog.Providers["acme"] = config.CatalogProvider{Endpoints: map[string]string{"openai-chat": srv2.URL + "/v1"}, DefaultProtocol: "openai-chat", AuthType: "api_key"}
+	cfg.RemoteCatalog.Providers["acme"] = catalogTestProvider(srv2.URL + "/v1")
 	if _, _, err = run(t, cfg, "1", "1", "y", "k2", "2"); err != nil {
 		t.Fatal(err)
 	}

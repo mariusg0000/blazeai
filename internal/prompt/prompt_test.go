@@ -416,8 +416,8 @@ func TestBuildRuntimePartRendersUserSources(t *testing.T) {
 		t.Fatalf("BuildRuntimePart() error: %v", err)
 	}
 
-	infoBlock := "[USER INFORMATION]\nAda Lovelace prefers concise answers.\nlimba: romana"
-	rulesBlock := "[USER RULES]\nAlways use metric units."
+	infoBlock := "[USER INFORMATION]\n--- BEGIN DATA: USER INFO ---\nAda Lovelace prefers concise answers.\nlimba: romana\n--- END DATA: USER INFO ---"
+	rulesBlock := "[USER RULES]\n--- BEGIN DATA: USER RULES ---\nAlways use metric units.\n--- END DATA: USER RULES ---"
 	if !strings.Contains(result, infoBlock) {
 		t.Fatalf("user information block missing or changed:\n%s", result)
 	}
@@ -458,7 +458,7 @@ func TestBuildRuntimePartOmitsAbsentUserSources(t *testing.T) {
 			if !strings.Contains(result, "[USER INFORMATION]\n\n[USER RULES]\n\n[PROJECT DIRECTIVES]") {
 				t.Fatalf("empty user source headings/content mismatch:\n%s", result)
 			}
-			for _, text := range []string{"source: user/user-info.md", "--- BEGIN", "authority:", "interpretation:"} {
+			for _, text := range []string{"source: user/user-info.md", "--- BEGIN DATA: USER INFO ---", "--- END DATA: USER INFO ---", "--- BEGIN DATA: USER RULES ---", "--- END DATA: USER RULES ---", "authority:", "interpretation:"} {
 				if strings.Contains(result, text) {
 					t.Fatalf("empty or absent user source rendered %q", text)
 				}
@@ -481,7 +481,7 @@ func TestBuildRuntimePartUserSourceReadError(t *testing.T) {
 
 	b := newTestBuilder(promptsFS, fstest.MapFS{}, workDir)
 	_, err = b.BuildRuntimePart()
-	want := fmt.Sprintf("cannot read %s: read %s: is a directory", infoPath, infoPath)
+	want := fmt.Sprintf("cannot read %s: not a regular file", infoPath)
 	if err == nil || err.Error() != want {
 		t.Fatalf("BuildRuntimePart() error = %v, want %q", err, want)
 	}
@@ -957,7 +957,7 @@ func TestBuildRuntimePartHelperAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildRuntimePart() error: %v", err)
 	}
-	for _, text := range []string{"--- BEGIN", "authority:", "source: host-helpers"} {
+	for _, text := range []string{"authority:", "source: host-helpers"} {
 		if strings.Contains(result, text) {
 			t.Errorf("runtime part contains generated label %q", text)
 		}
@@ -1114,8 +1114,8 @@ func TestProjectDirectivesAgentsPrecedence(t *testing.T) {
 	writeFile(t, filepath.Join(workDir, "CLAUDE.md"), "claude rules secret")
 
 	result := buildProjectDirectives(t, promptsFS, workDir)
-	if !strings.Contains(result, "agents rules secret") || strings.Contains(result, "claude rules secret") {
-		t.Fatalf("expected only AGENTS.md content, got: %s", result)
+	if !strings.Contains(result, "[PROJECT DIRECTIVES]\n--- BEGIN DATA: PROJECT DIRECTIVES ---\nagents rules secret\n--- END DATA: PROJECT DIRECTIVES ---") || strings.Contains(result, "claude rules secret") {
+		t.Fatalf("expected only AGENTS.md content in data block, got: %s", result)
 	}
 }
 
@@ -1135,8 +1135,8 @@ func TestProjectDirectivesClaudeFallback(t *testing.T) {
 func TestProjectDirectivesNone(t *testing.T) {
 	promptsFS, _ := setupTestDirs(t)
 	result := buildProjectDirectives(t, promptsFS, t.TempDir())
-	if !strings.Contains(result, "[PROJECT DIRECTIVES]\n\nUnknown var") {
-		t.Fatalf("expected empty project directives, got: %s", result)
+	if !strings.Contains(result, "[PROJECT DIRECTIVES]\n\nUnknown var") || strings.Contains(result, "--- BEGIN DATA: PROJECT DIRECTIVES ---") || strings.Contains(result, "--- END DATA: PROJECT DIRECTIVES ---") {
+		t.Fatalf("expected empty project directives without data markers, got: %s", result)
 	}
 }
 
@@ -1384,5 +1384,71 @@ func TestBuildRuntimePartWorkerBuiltinSkill(t *testing.T) {
 	}
 	if !strings.Contains(result, "[SKILLS]\n\nbskill\nBuiltin body.\n\n[REQUEST]") {
 		t.Fatalf("builtin worker skills section mismatch:\n%s", result)
+	}
+}
+
+// TestReadFileOptionalMissing verifies a missing file returns "", nil.
+func TestReadFileOptionalMissing(t *testing.T) {
+	got, err := readFileOptional(filepath.Join(t.TempDir(), "missing.md"))
+	if err != nil || got != "" {
+		t.Fatalf("readFileOptional(missing) = %q, %v; want \"\", nil", got, err)
+	}
+}
+
+// TestReadFileOptionalValid verifies a small regular file is read unchanged.
+func TestReadFileOptionalValid(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ok.md")
+	writeFile(t, path, "small content")
+	got, err := readFileOptional(path)
+	if err != nil || got != "small content" {
+		t.Fatalf("readFileOptional = %q, %v; want small content, nil", got, err)
+	}
+}
+
+// TestReadFileOptionalOversize verifies a file over maxPromptFileBytes errors without truncation acceptance.
+func TestReadFileOptionalOversize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.md")
+	if err := os.WriteFile(path, []byte(strings.Repeat("a", maxPromptFileBytes+1)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readFileOptional(path)
+	want := fmt.Sprintf("cannot read %s: file exceeds %d bytes limit", path, maxPromptFileBytes)
+	if err == nil || err.Error() != want {
+		t.Fatalf("readFileOptional(oversize) err = %v, want %q", err, want)
+	}
+}
+
+// TestReadFileOptionalSymlink verifies symlinks are rejected, including a symlink to /dev/zero.
+func TestReadFileOptionalSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.md")
+	writeFile(t, target, "target content")
+	link := filepath.Join(dir, "link.md")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFileOptional(link); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("readFileOptional(symlink) err = %v, want not a regular file", err)
+	}
+	zeroLink := filepath.Join(dir, "zero.md")
+	if err := os.Symlink("/dev/zero", zeroLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFileOptional(zeroLink); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("readFileOptional(/dev/zero symlink) err = %v, want not a regular file", err)
+	}
+}
+
+// TestProjectDirectivesSymlink verifies a symlinked AGENTS.md errors instead of falling back.
+func TestProjectDirectivesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.md")
+	writeFile(t, target, "target rules")
+	if err := os.Symlink(target, filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "CLAUDE.md"), "claude rules")
+	if _, err := readProjectDirectives(dir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("readProjectDirectives(symlink) err = %v, want not a regular file", err)
 	}
 }

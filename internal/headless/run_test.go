@@ -60,6 +60,25 @@ func TestPruneSessionsKeepsNewest(t *testing.T) {
 	}
 }
 
+func TestPruneSessionsExemptsOldestSession(t *testing.T) {
+	root := t.TempDir()
+	paths := makeSessions(t, root, 52)
+	if err := PruneSessions(root, maxRetainedSessions, "s000"); err != nil {
+		t.Fatalf("PruneSessions() error = %v", err)
+	}
+	if !exists(paths[0]) {
+		t.Fatal("exempt oldest session was deleted")
+	}
+	if exists(paths[1]) {
+		t.Fatal("non-exempt session beyond keep survived")
+	}
+	for i := 2; i < len(paths); i++ {
+		if !exists(paths[i]) {
+			t.Fatalf("session %d was deleted, want kept", i)
+		}
+	}
+}
+
 func TestPruneSessionsKeepsLockedOldSession(t *testing.T) {
 	root := t.TempDir()
 	paths := makeSessions(t, root, 52)
@@ -304,6 +323,46 @@ func TestExecuteSettingsSkillsUnionWithFlagSkills(t *testing.T) {
 				t.Fatalf("skills file = %q, want %q", data, "global/a\n")
 			}
 		})
+	}
+}
+
+func TestExecuteResumeBeyondRetentionKeepsRequestedSession(t *testing.T) {
+	env, appHome, stdout, stderr := executeEnv(t)
+	workers := filepath.Join(appHome, "exec", "workers")
+	if code := Execute(context.Background(), env, execRequest(t.TempDir(), nil)); code != 0 {
+		t.Fatalf("first Execute() = %d, want 0; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	var sessionID string
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		if strings.HasPrefix(line, "session: ") {
+			sessionID = strings.TrimSpace(strings.TrimPrefix(line, "session: "))
+		}
+	}
+	if sessionID == "" {
+		t.Fatalf("no session id in stdout %q", stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	dummies := makeSessions(t, workers, 51)
+	oldest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(-time.Second)
+	if err := os.Chtimes(filepath.Join(workers, sessionID, "session.json"), oldest, oldest); err != nil {
+		t.Fatal(err)
+	}
+	req := execRequest(t.TempDir(), nil)
+	req.Args.SessionID = sessionID
+	if code := Execute(context.Background(), env, req); code != 0 {
+		t.Fatalf("resume Execute() = %d, want 0; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if !exists(filepath.Join(workers, sessionID)) {
+		t.Fatal("requested session beyond retention was deleted")
+	}
+	if exists(dummies[0]) {
+		t.Fatal("non-exempt session beyond keep survived")
+	}
+	for _, path := range dummies[1:] {
+		if !exists(path) {
+			t.Fatalf("session %s was deleted, want kept", path)
+		}
 	}
 }
 

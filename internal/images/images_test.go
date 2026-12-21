@@ -4,6 +4,8 @@ package images
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -80,6 +82,76 @@ func TestResizeToJPEGFromPNG(t *testing.T) {
 	w, h, format := decodeDims(t, out)
 	if format != "jpeg" || w != 1024 || h != 512 {
 		t.Fatalf("resized = %s %dx%d, want jpeg 1024x512", format, w, h)
+	}
+}
+
+// pngIHDR builds a header-only PNG (signature + IHDR, no pixel data)
+// declaring width x height, so DecodeConfig succeeds without allocating
+// the declared image.
+func pngIHDR(width, height uint32) []byte {
+	ihdr := make([]byte, 0, 17)
+	ihdr = append(ihdr, "IHDR"...)
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], width)
+	ihdr = append(ihdr, b[:]...)
+	binary.BigEndian.PutUint32(b[:], height)
+	ihdr = append(ihdr, b[:]...)
+	ihdr = append(ihdr, 8, 2, 0, 0, 0)
+	out := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	binary.BigEndian.PutUint32(b[:], 13)
+	out = append(out, b[:]...)
+	out = append(out, ihdr...)
+	binary.BigEndian.PutUint32(b[:], crc32.ChecksumIEEE(ihdr))
+	out = append(out, b[:]...)
+	return out
+}
+
+func encodePNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, solidImage(width, height)); err != nil {
+		t.Fatalf("encode PNG fixture: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestResizeToJPEGRejectsOversizedData(t *testing.T) {
+	_, err := ResizeToJPEG(make([]byte, maxImageBytes+1), 1024)
+	want := "image data too large (33554433 bytes > 33554432 bytes limit)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("oversized data error = %v, want exact %q", err, want)
+	}
+}
+
+func TestResizeToJPEGPixelLimit(t *testing.T) {
+	_, err := ResizeToJPEG(pngIHDR(10000, 10000), 1024)
+	want := "image dimensions 10000x10000 too large (100000000 pixels > 50000000 pixels limit)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("pixel limit error = %v, want exact %q", err, want)
+	}
+}
+
+func TestResizeToJPEGTinyPNG(t *testing.T) {
+	out, err := ResizeToJPEG(encodePNG(t, 8, 6), 1024)
+	if err != nil {
+		t.Fatalf("ResizeToJPEG(tiny PNG) error: %v", err)
+	}
+	w, h, format := decodeDims(t, out)
+	if format != "jpeg" || w != 8 || h != 6 {
+		t.Fatalf("tiny PNG resized = %s %dx%d, want jpeg 8x6", format, w, h)
+	}
+}
+
+func TestResizeToJPEGTruncatedHeader(t *testing.T) {
+	cases := map[string][]byte{
+		"empty":           {},
+		"truncated PNG":   encodePNG(t, 8, 6)[:16],
+		"truncated magic": encodePNG(t, 8, 6)[:4],
+	}
+	for name, data := range cases {
+		if _, err := ResizeToJPEG(data, 1024); err == nil || !strings.Contains(err.Error(), "cannot decode image") {
+			t.Fatalf("%s error = %v, want containing %q", name, err, "cannot decode image")
+		}
 	}
 }
 

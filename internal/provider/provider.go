@@ -14,7 +14,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,18 +49,38 @@ func (e *RequestRejectedError) Error() string {
 	return fmt.Sprintf("%s returned status %d: %s", e.displayPrefix, e.StatusCode, e.Body)
 }
 
+// anthropicStreamError reports an Anthropic SSE error event with an unknown or empty error type.
+type anthropicStreamError struct {
+	eventType string
+	message   string
+}
+
+func (e *anthropicStreamError) Error() string {
+	return fmt.Sprintf("Anthropic SSE error %s: %s", e.eventType, e.message)
+}
+
 const (
 	providerConnectTimeout        = 10 * time.Second
 	providerTLSHandshakeTimeout   = 10 * time.Second
 	providerResponseHeaderTimeout = 60 * time.Second
+	providerErrorBodyLimit        = 4096
+	providerModelsBodyLimit       = 16 << 20
 )
+
+// readErrorExcerpt reads at most providerErrorBodyLimit bytes from an error
+// response body and returns the trimmed excerpt. Read errors are propagated.
+func readErrorExcerpt(body io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(body, providerErrorBodyLimit))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(data)), nil
+}
 
 // openCodeGoUserAgent identifies BlazeAI and its build version to the OpenCode Go API.
 var openCodeGoUserAgent = "blazeai/" + strings.TrimPrefix(buildinfo.Version, "v")
 
 var providerStreamIdleTimeout = 180 * time.Second
-
-var providerStatusPattern = regexp.MustCompile(`status (\d+)`)
 
 // Usage aliases the shared normalized usage record for existing provider callers.
 type Usage = usagepkg.Usage
@@ -72,8 +91,9 @@ type Usage = usagepkg.Usage
 // WHY:   The runtime needs the full assistant message, tool calls, and usage after streaming ends.
 // HOW:   Anthropic carries immutable, model-scoped native replay blocks separately
 // from portable scalar content and normalized tool calls.
-// PARAMS: Content — accumulated text; Reasoning — accumulated reasoning text; ToolCalls — parsed tool calls; Usage — token counts.
+// PARAMS: Content — accumulated text; Reasoning — accumulated reasoning text; ToolCalls — parsed tool calls; Usage — token counts; FinishReason — mapped reason the stream ended.
 type Response struct {
+	FinishReason       string
 	Content            string
 	Reasoning          string
 	ReasoningEncrypted string
@@ -388,12 +408,12 @@ type modelsResponse struct {
 // WHY:   First-run setup presents available models to the user for selection.
 // HOW:   GET {endpoint}/models with Authorization header, parse JSON response.
 // RETURNS: []string — sorted list of model IDs; error if the request or parse fails.
-func (c *Client) ListModels() ([]string, error) {
+func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 	if c.AuthType == config.OAuthAuthType {
-		return c.listChatGPTModels()
+		return c.listChatGPTModels(ctx)
 	}
 	url := strings.TrimRight(c.Endpoint, "/") + "/models"
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create request: %w", err)
 	}
@@ -406,12 +426,15 @@ func (c *Client) ListModels() ([]string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(body))
+		body, err := readErrorExcerpt(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("API returned status %d: cannot read error response body: %w", resp.StatusCode, err)
+		}
+		return nil, &RequestRejectedError{StatusCode: resp.StatusCode, Body: body, displayPrefix: "API"}
 	}
 
 	var result modelsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, providerModelsBodyLimit)).Decode(&result); err != nil {
 		return nil, fmt.Errorf("cannot parse models response: %w", err)
 	}
 
@@ -437,14 +460,14 @@ type chatGPTModelsResponse struct {
 // WHAT: Fetches model slugs from the ChatGPT Codex /models endpoint.
 // WHY: The account's entitlement, not a local catalog, determines which model IDs work.
 // HOW: Sends the OAuth bearer token and account ID, then parses models[].slug.
-func (c *Client) listChatGPTModels() ([]string, error) {
-	token, err := c.oauthAccessToken(context.Background())
+func (c *Client) listChatGPTModels(ctx context.Context) ([]string, error) {
+	token, err := c.oauthAccessToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	endpoint := chatGPTCodexBaseURL(c.Endpoint) + "/models?client_version=" + chatGPTCodexClientVersion
-	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create ChatGPT models request: %w", err)
 	}
@@ -462,12 +485,15 @@ func (c *Client) listChatGPTModels() ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("ChatGPT models returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		body, err := readErrorExcerpt(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("ChatGPT models returned status %d: cannot read error response body: %w", resp.StatusCode, err)
+		}
+		return nil, &RequestRejectedError{StatusCode: resp.StatusCode, Body: body, displayPrefix: "ChatGPT models"}
 	}
 
 	var result chatGPTModelsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, providerModelsBodyLimit)).Decode(&result); err != nil {
 		return nil, fmt.Errorf("cannot parse ChatGPT models response: %w", err)
 	}
 	models := make([]string, 0, len(result.Models))
@@ -665,10 +691,13 @@ func (c *Client) StreamWithPhase(ctx context.Context, messages []session.Message
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			respBody, _ := io.ReadAll(resp.Body)
+			respBody, err := readErrorExcerpt(resp.Body)
+			if err != nil {
+				return nil, fmt.Errorf("API returned status %d: cannot read error response body: %w", resp.StatusCode, err)
+			}
 			return nil, &RequestRejectedError{
 				StatusCode:    resp.StatusCode,
-				Body:          string(respBody),
+				Body:          respBody,
 				displayPrefix: "API",
 			}
 		}
@@ -701,7 +730,7 @@ func (c *Client) streamWithRetry(ctx context.Context, attempt func() (*Response,
 }
 
 func responseHasSemanticData(response *Response) bool {
-	return response != nil && (response.Content != "" || response.Reasoning != "" || len(response.ToolCalls) != 0 || response.anthropicSemantic || response.Google != nil)
+	return response != nil && (response.Content != "" || response.Reasoning != "" || response.ReasoningEncrypted != "" || len(response.ReasoningDetails) > 0 || len(response.ResponsesItems) > 0 || response.Usage != nil || len(response.ToolCalls) != 0 || response.anthropicSemantic || response.Google != nil)
 }
 
 func retryableProviderError(err error) bool {
@@ -727,11 +756,13 @@ func retryableProviderError(err error) bool {
 	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) {
 		return true
 	}
-	match := providerStatusPattern.FindStringSubmatch(err.Error())
-	if len(match) == 2 {
-		var status int
-		_, _ = fmt.Sscan(match[1], &status)
-		return status == 408 || status == 429 || status >= 500
+	var rejected *RequestRejectedError
+	if errors.As(err, &rejected) {
+		return rejected.StatusCode == 408 || rejected.StatusCode == 429 || rejected.StatusCode >= 500
+	}
+	var oauthErr *oauthStatusError
+	if errors.As(err, &oauthErr) {
+		return oauthErr.status == 408 || oauthErr.status == 429 || oauthErr.status >= 500
 	}
 	return false
 }
@@ -832,12 +863,10 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 		select {
 		case <-ctx.Done():
 			_ = reader.Close()
-			finalizeToolCalls(result, toolCallMap, toolCallOrder)
-			return result, ErrAborted
+			return result, errors.Join(ErrAborted, finalizeToolCalls(result, toolCallMap, toolCallOrder))
 		case <-idleTimer.C:
 			_ = reader.Close()
-			finalizeToolCalls(result, toolCallMap, toolCallOrder)
-			return result, fmt.Errorf("provider stream idle timeout after %s with no events", idleTimeout)
+			return result, errors.Join(fmt.Errorf("provider stream idle timeout after %s with no events", idleTimeout), finalizeToolCalls(result, toolCallMap, toolCallOrder))
 		case scan := <-scanCh:
 			if !idleTimer.Stop() {
 				select {
@@ -848,15 +877,12 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 			idleTimer.Reset(idleTimeout)
 			if scan.err != nil {
 				if ctx.Err() != nil {
-					finalizeToolCalls(result, toolCallMap, toolCallOrder)
-					return result, ErrAborted
+					return result, errors.Join(ErrAborted, finalizeToolCalls(result, toolCallMap, toolCallOrder))
 				}
-				finalizeToolCalls(result, toolCallMap, toolCallOrder)
-				return result, fmt.Errorf("error reading SSE stream: %w", scan.err)
+				return result, errors.Join(fmt.Errorf("error reading SSE stream: %w", scan.err), finalizeToolCalls(result, toolCallMap, toolCallOrder))
 			}
 			if scan.eof {
-				finalizeToolCalls(result, toolCallMap, toolCallOrder)
-				return result, fmt.Errorf("provider stream ended before completion")
+				return result, errors.Join(fmt.Errorf("provider stream ended before completion"), finalizeToolCalls(result, toolCallMap, toolCallOrder))
 			}
 			if scan.line == "" {
 				continue
@@ -867,17 +893,16 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 			}
 			data := strings.TrimPrefix(line, "data: ")
 			if data == "[DONE]" {
-				finalizeToolCalls(result, toolCallMap, toolCallOrder)
-				return result, nil
+				return result, finalizeToolCalls(result, toolCallMap, toolCallOrder)
 			}
 			if capture != nil {
+				// Raw capture is debug-only; an Append failure must not fail the turn.
 				_ = capture.Append([]byte(data))
 			}
 
 			var chunk streamChunk
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-				finalizeToolCalls(result, toolCallMap, toolCallOrder)
-				return result, fmt.Errorf("invalid SSE chunk: %w", err)
+				return result, errors.Join(fmt.Errorf("invalid SSE chunk: %w", err), finalizeToolCalls(result, toolCallMap, toolCallOrder))
 			}
 			if !seenFirstEvent {
 				seenFirstEvent = true
@@ -945,15 +970,28 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 }
 
 // finalizeToolCalls appends only complete tool calls assembled from the SSE stream.
-func finalizeToolCalls(result *Response, toolCallMap map[int]*tools.ToolCall, toolCallOrder []int) {
+//
+// WHAT:  Appends valid calls in order and reports every malformed call instead of dropping it silently.
+// RETURNS: joined error naming each dropped call's index and reason; nil when none dropped.
+func finalizeToolCalls(result *Response, toolCallMap map[int]*tools.ToolCall, toolCallOrder []int) error {
 	result.ToolCalls = result.ToolCalls[:0]
+	var errs []error
 	for _, idx := range toolCallOrder {
 		tc := toolCallMap[idx]
-		if tc == nil || tc.ID == "" || tc.Name == "" || len(tc.Arguments) == 0 || !json.Valid(tc.Arguments) {
-			continue
+		switch {
+		case tc == nil || tc.ID == "":
+			errs = append(errs, fmt.Errorf("malformed tool call at index %d: missing id", idx))
+		case tc.Name == "":
+			errs = append(errs, fmt.Errorf("malformed tool call at index %d: missing name", idx))
+		case len(tc.Arguments) == 0:
+			errs = append(errs, fmt.Errorf("malformed tool call at index %d: missing arguments", idx))
+		case !json.Valid(tc.Arguments):
+			errs = append(errs, fmt.Errorf("malformed tool call at index %d: invalid JSON arguments", idx))
+		default:
+			result.ToolCalls = append(result.ToolCalls, *tc)
 		}
-		result.ToolCalls = append(result.ToolCalls, *tc)
 	}
+	return errors.Join(errs...)
 }
 
 // appendRawJSON appends a string fragment to a raw JSON byte slice.

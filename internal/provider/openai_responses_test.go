@@ -324,6 +324,43 @@ func TestBuildChatGPTLiteRequestAddsAllTurnsReasoningAndStripsImageDetail(t *tes
 	}
 }
 
+func TestBuildResponseToolsRejectsEmptyParameters(t *testing.T) {
+	for _, params := range []json.RawMessage{nil, json.RawMessage("  \t\n "), json.RawMessage(`null`)} {
+		_, err := buildResponseTools([]tools.OpenAITool{{Type: "function", Function: tools.FunctionDef{Name: "lookup", Parameters: params}}})
+		if err == nil || !strings.Contains(err.Error(), "lookup") || !strings.Contains(err.Error(), "empty") {
+			t.Fatalf("buildResponseTools(params=%q) err=%v, want empty-parameters error naming tool", params, err)
+		}
+	}
+	got, err := buildResponseTools([]tools.OpenAITool{{Type: "function", Function: tools.FunctionDef{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}}})
+	if err != nil || len(got) != 1 || string(got[0].Parameters) != `{"type":"object"}` {
+		t.Fatalf("buildResponseTools(valid) = %+v err=%v", got, err)
+	}
+}
+
+func TestBuildChatGPTInputPreservesUserImageParts(t *testing.T) {
+	messages := []session.Message{{
+		Role: "user",
+		Content: []interface{}{
+			map[string]interface{}{"type": "text", "text": "describe"},
+			map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": "data:image/png;base64,abc", "detail": "high"}},
+		},
+	}}
+	input, _, err := buildChatGPTInput(messages, "gpt-5.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(input) != 1 {
+		t.Fatalf("input = %v, want 1 item", input)
+	}
+	encoded := string(input[0])
+	if !strings.Contains(encoded, `"type":"input_image"`) || !strings.Contains(encoded, `"image_url":"data:image/png;base64,abc"`) {
+		t.Fatalf("non-lite user input missing image part: %s", encoded)
+	}
+	if !strings.Contains(encoded, `"type":"input_text"`) || !strings.Contains(encoded, `"text":"describe"`) {
+		t.Fatalf("non-lite user input missing text part: %s", encoded)
+	}
+}
+
 func TestBuildChatGPTRequestNoSuffixOmitsReasoning(t *testing.T) {
 	request, err := buildChatGPTRequest(Request{
 		Model:    ModelReference{Name: "gpt-5.4"},

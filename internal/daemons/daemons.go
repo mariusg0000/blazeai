@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ const (
 	// so the run log footer is written by the run itself.
 	timeoutMargin = 30 * time.Second
 )
+
+var namePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Definition is one parsed daemon definition file.
 //
@@ -149,6 +152,9 @@ func parseDefinition(path, content string) (Definition, error) {
 		Path:       path,
 		Persistent: defaultPersistent,
 		Retain:     defaultRetain,
+	}
+	if !namePattern.MatchString(def.Name) {
+		return Definition{}, fmt.Errorf("invalid daemon name %q: must contain only letters, digits, '-', '_'", def.Name)
 	}
 
 	values := map[string]string{}

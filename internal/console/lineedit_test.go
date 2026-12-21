@@ -806,3 +806,38 @@ func TestWaitInputKeepsBytes(t *testing.T) {
 		t.Fatalf("readKey() = %+v, %v; want rune y", event, err)
 	}
 }
+
+// TestReadLineConcurrentRefreshLane verifies typing while another goroutine
+// refreshes the status lane is race-clean and still submits the typed line.
+func TestReadLineConcurrentRefreshLane(t *testing.T) {
+	out := &syncBuffer{}
+	e, master := ptyEditor(t, out)
+	done := startReadLine(e)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				e.RefreshLane()
+			}
+		}
+	}()
+	if _, err := master.Write([]byte("hello")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	waitOutput(t, out, "hello")
+	if _, err := master.Write([]byte("\r")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	r := awaitReadLine(t, done)
+	close(stop)
+	wg.Wait()
+	if r.err != nil || r.line != "hello" {
+		t.Fatalf("ReadLine = %+v, want line hello", r)
+	}
+}

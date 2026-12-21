@@ -491,3 +491,47 @@ func TestDiscoverAllNonCompatErrorFatal(t *testing.T) {
 		t.Fatal("expected fatal error for malformed builtin, got nil")
 	}
 }
+
+// TestDiscoverAllOversizeSkill verifies an oversize disk skill.md is a fatal discovery error naming the limit.
+func TestDiscoverAllOversizeSkill(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home, _ := platform.AppHome()
+	path := writeCustomSkill(t, filepath.Join(home, "skills"), "big-tool", strings.Repeat("a", maxSkillFileBytes+1))
+	_, _, err := DiscoverAll(t.TempDir(), fstest.MapFS{})
+	want := "file exceeds 1048576 bytes limit"
+	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), path) {
+		t.Fatalf("DiscoverAll(oversize) err = %v, want containing %q and %q", err, path, want)
+	}
+}
+
+// TestDiscoverAllValidSmallSkill verifies a small disk skill is still discovered unchanged.
+func TestDiscoverAllValidSmallSkill(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home, _ := platform.AppHome()
+	writeCustomSkill(t, filepath.Join(home, "skills"), "my-tool", "Small valid body.")
+	got, _, err := DiscoverAll(t.TempDir(), fstest.MapFS{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := got["global/my-tool"]
+	if s == nil || s.Name != "my-tool" || s.Body != "Small valid body." || s.Scope != ScopeGlobal {
+		t.Fatalf("global/my-tool = %#v, want name my-tool, body unchanged, global scope", s)
+	}
+}
+
+// TestDiscoverGlobalFromDirSymlinkSkill verifies a symlinked skill.md is rejected.
+func TestDiscoverGlobalFromDirSymlinkSkill(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	target := writeCustomSkill(t, outside, "target-tool", "Target body.")
+	skillDir := filepath.Join(root, "linked-tool")
+	if err := os.MkdirAll(skillDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(skillDir, "skill.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DiscoverGlobalFromDir(root); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("DiscoverGlobalFromDir(symlink) err = %v, want not a regular file", err)
+	}
+}

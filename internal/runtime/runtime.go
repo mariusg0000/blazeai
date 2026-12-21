@@ -40,6 +40,8 @@ const UserAbortMessage = "User requested an urgent abort. The previous assistant
 //
 // WHAT:  The only boundary between agent core and user-facing transport.
 // WHY:   Console and Telegram both implement this interface over the same core.
+// Implementations must be safe for concurrent calls; OnSystem may be called
+// from background goroutines (update check) concurrently with turn-time methods.
 type Handler interface {
 	// OnContent is called for each streaming text chunk from the LLM.
 	OnContent(delta string)
@@ -427,8 +429,7 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 			if err := enc.Encode(messages); err != nil {
 				return fmt.Errorf("cannot encode debug prompt: %w", err)
 			}
-			raw := strings.ReplaceAll(buf.String(), "\\n", "\n")
-			if err := os.WriteFile(promptPath, []byte(raw), 0600); err != nil {
+			if err := os.WriteFile(promptPath, buf.Bytes(), 0600); err != nil {
 				return fmt.Errorf("cannot write debug prompt %s: %w", promptPath, err)
 			}
 		}
@@ -1198,7 +1199,7 @@ func (a *Agent) ListProviderModels(providerName string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return client.ListModels()
+	return client.ListModels(context.Background())
 }
 
 // NextFavoriteModel cycles to the next model in FavoriteModels and applies it.
@@ -1470,7 +1471,7 @@ func isDir(path string) bool {
 
 // sudoInvocation matches sudo (optionally by path) as a standalone word anywhere: delimited by
 // start/end, whitespace, a separator or operator, a grouping character, a backtick, `$(`, or quotes.
-var sudoInvocation = regexp.MustCompile(`(^|[\s;&|(){}` + "`" + `'"]|\$\()(\S*/)?sudo(\s|$|['"])`)
+var sudoInvocation = regexp.MustCompile(`(^|[\s;&|(){}` + "`" + `'"]|\$\()(\S*/)?sudo([^A-Za-z0-9_]|$)`)
 
 // containsSudo reports whether a shell command string invokes sudo.
 //

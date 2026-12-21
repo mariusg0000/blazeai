@@ -1593,6 +1593,71 @@ func TestAddFavoriteMissingProvider(t *testing.T) {
 	}
 }
 
+// TestAddFavoriteUnresolvable verifies a model with an existing provider but
+// no adapter in the catalog or user adapters is rejected, list unchanged.
+func TestAddFavoriteUnresolvable(t *testing.T) {
+	cfg := validConfig()
+	before := append([]string(nil), cfg.FavoriteModels...)
+	err := cfg.AddFavorite("openrouter/model-absent")
+	if err == nil {
+		t.Fatal("AddFavorite() expected error for unresolvable model, got nil")
+	}
+	if !reflect.DeepEqual(cfg.FavoriteModels, before) {
+		t.Errorf("AddFavorite() FavoriteModels = %v, want unchanged %v", cfg.FavoriteModels, before)
+	}
+}
+
+// TestSaveToRejectsUnresolvableFavorite verifies SaveTo rejects a config whose
+// FavoriteModels contains an unresolvable model set directly, writing nothing.
+func TestSaveToRejectsUnresolvableFavorite(t *testing.T) {
+	cfg := validConfig()
+	cfg.FavoriteModels = append(cfg.FavoriteModels, "openrouter/model-absent")
+	path := filepath.Join(t.TempDir(), "config", "config.json")
+	if err := cfg.SaveTo(path); err == nil {
+		t.Fatal("SaveTo() expected error for unresolvable favorite model, got nil")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("SaveTo() target file stat error = %v, want not-exist", err)
+	}
+}
+
+// TestSaveToUnresolvablePreservesExistingFile verifies a rejected SaveTo leaves
+// a pre-existing valid config file and adapter catalog byte-identical.
+func TestSaveToUnresolvablePreservesExistingFile(t *testing.T) {
+	cfg := validConfig()
+	path := filepath.Join(t.TempDir(), "config", "config.json")
+	if err := cfg.SaveTo(path); err != nil {
+		t.Fatalf("SaveTo() seeding valid file error: %v", err)
+	}
+	configBefore, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(config) error: %v", err)
+	}
+	adaptersPath := filepath.Join(filepath.Dir(path), "model_adapters.json")
+	adaptersBefore, err := os.ReadFile(adaptersPath)
+	if err != nil {
+		t.Fatalf("ReadFile(model_adapters.json) error: %v", err)
+	}
+	cfg.FavoriteModels = append(cfg.FavoriteModels, "openrouter/model-absent")
+	if err := cfg.SaveTo(path); err == nil {
+		t.Fatal("SaveTo() expected error for unresolvable favorite model, got nil")
+	}
+	configAfter, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(config) after rejected SaveTo error: %v", err)
+	}
+	if string(configAfter) != string(configBefore) {
+		t.Errorf("SaveTo() overwrote existing config on error: got %q, want unchanged %q", configAfter, configBefore)
+	}
+	adaptersAfter, err := os.ReadFile(adaptersPath)
+	if err != nil {
+		t.Fatalf("ReadFile(model_adapters.json) after rejected SaveTo error: %v", err)
+	}
+	if string(adaptersAfter) != string(adaptersBefore) {
+		t.Errorf("SaveTo() overwrote model_adapters.json on error: got %q, want unchanged %q", adaptersAfter, adaptersBefore)
+	}
+}
+
 // TestRemoveFavorite verifies removing an existing model from favorites.
 func TestRemoveFavorite(t *testing.T) {
 	cfg := validConfig()

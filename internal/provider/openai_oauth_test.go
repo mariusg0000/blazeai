@@ -2,6 +2,7 @@
 package provider
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -107,7 +108,7 @@ func TestListChatGPTModelsUsesLiveAccountCatalog(t *testing.T) {
 		HTTP: server.Client(),
 	}
 
-	models, err := client.ListModels()
+	models, err := client.ListModels(context.Background())
 	if err != nil {
 		t.Fatalf("ListModels() error: %v", err)
 	}
@@ -219,6 +220,36 @@ func TestExchangeChatGPTCodeRejectsAPIKeyExchangeServerError(t *testing.T) {
 	_, err := exchangeChatGPTCodeAt(t.Context(), server.URL, "code", "http://localhost:1455/auth/callback", "verifier")
 	if err == nil || !strings.Contains(err.Error(), "API key exchange failed") {
 		t.Fatalf("exchangeChatGPTCodeAt() error = %v, want API key exchange failure", err)
+	}
+}
+
+func TestCredentialFromTokenRequiresExpiresIn(t *testing.T) {
+	if _, err := credentialFromToken(chatGPTTokenResponse{AccessToken: "access"}, ""); err == nil || !strings.Contains(err.Error(), "expires_in") {
+		t.Fatalf("credentialFromToken(missing expires_in) err=%v, want expires_in error", err)
+	}
+	before := time.Now().Add(1799 * time.Second).UnixMilli()
+	credential, err := credentialFromToken(chatGPTTokenResponse{AccessToken: "access", ExpiresIn: 1800}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now().Add(1801 * time.Second).UnixMilli()
+	if credential.ExpiresAt < before || credential.ExpiresAt > after {
+		t.Fatalf("ExpiresAt = %d, want within [%d,%d] from expires_in=1800", credential.ExpiresAt, before, after)
+	}
+}
+
+func TestOAuthCallbackWritesPageBeforeFinish(t *testing.T) {
+	manager := &OAuthManager{state: "state-1", status: OAuthFlowResult{Status: OAuthFlowPending}}
+	handler := manager.callbackHandler("verifier", "http://localhost:1455/auth/callback")
+	req := httptest.NewRequest(http.MethodGet, "/auth/callback?state=wrong", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if !strings.Contains(recorder.Body.String(), "Invalid OAuth state") {
+		t.Fatalf("body = %q, want Invalid OAuth state page", recorder.Body.String())
+	}
+	status := manager.Status()
+	if status.Status != OAuthFlowError || status.Error != "invalid OAuth state" {
+		t.Fatalf("status = %+v, want recorded invalid-state error", status)
 	}
 }
 
