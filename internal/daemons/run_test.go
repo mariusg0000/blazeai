@@ -176,6 +176,54 @@ func TestPruneRunLogsKeepsNewestAndIgnoresOthers(t *testing.T) {
 	}
 }
 
+func TestPruneWorkerSessionsKeepsNewest(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 4; i++ {
+		dir := filepath.Join(root, fmt.Sprintf("w%d", i))
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		sessionPath := filepath.Join(dir, "session.json")
+		if err := os.WriteFile(sessionPath, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mtime := base.Add(time.Duration(i) * time.Hour)
+		if err := os.Chtimes(sessionPath, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "w-no-session"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	regular := filepath.Join(root, "regular.txt")
+	if err := os.WriteFile(regular, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneWorkerSessions(root, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"w2", "w3"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Errorf("newest worker %s missing: %v", name, err)
+		}
+	}
+	for _, name := range []string{"w0", "w1", "w-no-session"} {
+		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Errorf("old worker %s still exists (err=%v)", name, err)
+		}
+	}
+	if _, err := os.Stat(regular); err != nil {
+		t.Errorf("regular file was pruned: %v", err)
+	}
+}
+
+func TestPruneWorkerSessionsMissingRootIsNoop(t *testing.T) {
+	if err := pruneWorkerSessions(filepath.Join(t.TempDir(), "absent"), 50); err != nil {
+		t.Fatalf("pruneWorkerSessions() = %v, want nil for missing root", err)
+	}
+}
+
 func TestRunOnceLockContention(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -231,6 +279,120 @@ func TestRunOnceMetaMismatch(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(stateDir, "session", "session.json")); !os.IsNotExist(statErr) {
 		t.Errorf("meta mismatch wrote session changes (stat err=%v)", statErr)
+	}
+}
+
+func TestRunOncePersistentPrunesWorkerSessions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, "blazeai", "daemons", "job")
+	workersRoot := filepath.Join(stateDir, "session", "workers")
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i <= 50; i++ {
+		dir := filepath.Join(workersRoot, fmt.Sprintf("w%02d", i))
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		sessionPath := filepath.Join(dir, "session.json")
+		if err := os.WriteFile(sessionPath, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mtime := base.Add(time.Duration(i) * time.Hour)
+		if err := os.Chtimes(sessionPath, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"Hello!"}}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	}))
+	defer server.Close()
+
+	cfg := daemonTestConfig()
+	cfg.DefaultModel = "prov/model-x"
+	cfg.Providers[0].Endpoint = server.URL
+	cfg.Providers[0].APIKey = "sk-test"
+	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{
+		Protocol:     config.ProtocolOpenAIChat,
+		Capabilities: config.ModelCapabilities{Tools: true},
+		OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+	}
+	def := Definition{
+		Name: "job", Path: filepath.Join(stateDir, "job.md"), Model: "prov/model-x",
+		Dir: home, Persistent: true, Retain: 5, Body: "work",
+		Timeout: time.Minute, MaxContextTokens: 100000,
+	}
+	if err := RunOnce(context.Background(), cfg, platform.Linux, daemonTestPrompts(), fstest.MapFS{}, def, time.Now()); err != nil {
+		t.Fatalf("RunOnce() error = %v, want nil", err)
+	}
+	if _, err := os.Stat(filepath.Join(workersRoot, "w00")); !os.IsNotExist(err) {
+		t.Errorf("oldest worker w00 still exists (err=%v)", err)
+	}
+	entries, err := os.ReadDir(workersRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 50 {
+		t.Errorf("worker sessions after prune = %d, want 50", len(entries))
+	}
+	for i := 1; i <= 50; i++ {
+		name := fmt.Sprintf("w%02d", i)
+		if _, err := os.Stat(filepath.Join(workersRoot, name)); err != nil {
+			t.Errorf("worker %s missing: %v", name, err)
+		}
+	}
+}
+
+func TestRunOnceMetaMismatchDoesNotPruneWorkers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, "blazeai", "daemons", "job")
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "meta.json"), []byte("{\"model\":\"prov/other\"}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workersRoot := filepath.Join(stateDir, "session", "workers")
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i <= 50; i++ {
+		dir := filepath.Join(workersRoot, fmt.Sprintf("w%02d", i))
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		sessionPath := filepath.Join(dir, "session.json")
+		if err := os.WriteFile(sessionPath, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mtime := base.Add(time.Duration(i) * time.Hour)
+		if err := os.Chtimes(sessionPath, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	def := Definition{
+		Name: "job", Path: filepath.Join(stateDir, "job.md"), Model: "prov/model-x",
+		Dir: home, Persistent: true, Retain: 5, Body: "work",
+		Timeout: time.Minute,
+	}
+	err := RunOnce(context.Background(), daemonTestConfig(), platform.Linux, fstest.MapFS{}, fstest.MapFS{}, def, time.Now())
+	if err == nil {
+		t.Fatal("RunOnce() = nil, want meta mismatch error")
+	}
+	if !strings.Contains(err.Error(), "prov/other") || !strings.Contains(err.Error(), "prov/model-x") {
+		t.Errorf("meta mismatch error must name both models, got: %v", err)
+	}
+	for i := 0; i <= 50; i++ {
+		name := fmt.Sprintf("w%02d", i)
+		if _, err := os.Stat(filepath.Join(workersRoot, name)); err != nil {
+			t.Errorf("worker %s was pruned on meta mismatch: %v", name, err)
+		}
 	}
 }
 

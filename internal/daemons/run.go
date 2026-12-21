@@ -21,6 +21,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -35,6 +36,9 @@ import (
 
 // tickFormat is the tick rendering used in the header and the user message line.
 const tickFormat = "2006-01-02 15:04 -07:00"
+
+// maxRetainedWorkerSessions is the number of newest persistent worker sub-sessions kept per run.
+const maxRetainedWorkerSessions = 50
 
 // buildUserMessage returns the exact single user message for a daemon run.
 func buildUserMessage(def Definition, tick time.Time) string {
@@ -84,7 +88,8 @@ func writeMetaModel(path, model string) error {
 //
 //	resumed session, then runs wake turns for background jobs until none is running
 //	or undelivered (or the deadline), stops all jobs, writes the run log footer, and
-//	prunes old run logs.
+//	prunes old run logs. Persistent runs prune worker sub-sessions to the newest 50
+//	before session load.
 //	Non-persistent runs sweep leftover transient-* folders, the persistent session/
 //	folder, and meta.json before validation, and remove their own
 //	<stateDir>/transient-<pid> folder before the footer.
@@ -192,6 +197,12 @@ func RunOnce(ctx context.Context, cfg *config.Config, osType platform.OS, prompt
 		}
 		if exists && recorded != def.Model {
 			return finish(fmt.Errorf("daemon %q model mismatch: session was last run with model %q, definition requires model %q", def.Name, recorded, def.Model))
+		}
+	}
+
+	if def.Persistent {
+		if err := pruneWorkerSessions(filepath.Join(sessionFolder, "workers"), maxRetainedWorkerSessions); err != nil {
+			return finish(err)
 		}
 	}
 
@@ -329,6 +340,60 @@ func removeNonPersistentLeftovers(stateDir string) error {
 		path := filepath.Join(stateDir, name)
 		if err := os.RemoveAll(path); err != nil {
 			return fmt.Errorf("cannot remove old persistent session %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// pruneWorkerSessions deletes worker sub-sessions beyond the keep newest.
+//
+// WHAT: Removes directories under root that are not among the keep newest
+//
+//	by session.json mtime; a directory without session.json ranks oldest.
+//	Regular files in root are untouched, and a missing root is not an error.
+//
+// HOW: Runs under the daemon run.lock after the previous run stopped its
+//
+//	jobs, so no worker runs at prune time and no per-worker lock is needed.
+func pruneWorkerSessions(root string, keep int) error {
+	if keep < 0 {
+		keep = 0
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("cannot read daemon worker sessions: %w", err)
+	}
+	type workerSession struct {
+		path  string
+		base  string
+		mtime time.Time
+	}
+	var sessions []workerSession
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		info, err := os.Stat(filepath.Join(path, "session.json"))
+		var mtime time.Time
+		switch {
+		case err == nil:
+			mtime = info.ModTime()
+		case os.IsNotExist(err):
+		default:
+			return fmt.Errorf("cannot stat daemon worker session %s: %w", entry.Name(), err)
+		}
+		sessions = append(sessions, workerSession{path: path, base: entry.Name(), mtime: mtime})
+	}
+	sort.SliceStable(sessions, func(i, j int) bool {
+		return sessions[i].mtime.After(sessions[j].mtime)
+	})
+	for i := keep; i < len(sessions); i++ {
+		if err := os.RemoveAll(sessions[i].path); err != nil {
+			return fmt.Errorf("cannot delete daemon worker session %s: %w", sessions[i].base, err)
 		}
 	}
 	return nil
