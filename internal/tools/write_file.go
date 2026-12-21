@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/mariusg0000/blazeai/internal/atomicfile"
 )
 
 // WriteFileArgs are the arguments for the write_file tool.
@@ -84,7 +86,8 @@ func (t *WriteFileTool) Parameters() json.RawMessage {
 //
 // WHAT:  Creates or overwrites a file, ensuring parent directories exist.
 // WHY:   The LLM must be able to create new files in arbitrary paths.
-// HOW:   Resolves relative paths against workDir, calls os.MkdirAll on the parent dir, then os.WriteFile.
+// HOW:   Resolves relative paths against workDir, calls os.MkdirAll on the parent dir, then atomicfile.Write (temp in same dir + rename),
+// preserving an existing target's permission bits and using 0644 for a new file.
 // PARAMS: ctx — turn cancellation context; args — raw JSON with file_path and content.
 // RETURNS: string — "ok" or error description.
 func (t *WriteFileTool) Execute(ctx context.Context, args json.RawMessage) string {
@@ -116,7 +119,13 @@ func (t *WriteFileTool) Execute(ctx context.Context, args json.RawMessage) strin
 		return fmt.Sprintf("error: cannot create directory %s: %v", dir, err)
 	}
 
-	if err := os.WriteFile(path, []byte(parsed.Content), 0644); err != nil {
+	perm := os.FileMode(0644)
+	if info, err := os.Stat(path); err == nil {
+		perm = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return fmt.Sprintf("error: cannot write file %s: %v", path, err)
+	}
+	if err := atomicfile.Write(path, []byte(parsed.Content), perm); err != nil {
 		return fmt.Sprintf("error: cannot write file %s: %v", path, err)
 	}
 	return "ok"

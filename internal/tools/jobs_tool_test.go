@@ -75,8 +75,8 @@ func TestJobsToolFormatArgsPurpose(t *testing.T) {
 	}
 }
 
-// TestJobsToolSchemaRequiresPurpose checks that purpose and kill are both required.
-func TestJobsToolSchemaRequiresPurpose(t *testing.T) {
+// TestJobsToolSchemaKillOptional checks that purpose is required and kill is optional.
+func TestJobsToolSchemaKillOptional(t *testing.T) {
 	var schema struct {
 		Required   []string `json:"required"`
 		Properties map[string]json.RawMessage
@@ -85,8 +85,13 @@ func TestJobsToolSchemaRequiresPurpose(t *testing.T) {
 	if err := json.Unmarshal(tool.Parameters(), &schema); err != nil {
 		t.Fatal(err)
 	}
-	if len(schema.Required) != 2 || schema.Required[0] != "purpose" || schema.Required[1] != "kill" {
-		t.Fatalf("required = %v, want [purpose kill]", schema.Required)
+	if len(schema.Required) != 1 || schema.Required[0] != "purpose" {
+		t.Fatalf("required = %v, want [purpose]", schema.Required)
+	}
+	for _, r := range schema.Required {
+		if r == "kill" {
+			t.Fatalf("required = %v, kill must be optional", schema.Required)
+		}
 	}
 	if _, ok := schema.Properties["kill"]; !ok {
 		t.Fatal("kill property missing")

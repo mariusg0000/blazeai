@@ -53,7 +53,7 @@ func (j *JobsTool) Parameters() json.RawMessage {
 				}
 			}
 		},
-		"required": ["purpose", "kill"]
+		"required": ["purpose"]
 	}`)
 }
 

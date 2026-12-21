@@ -4,6 +4,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/mariusg0000/blazeai/internal/atomicfile"
 )
 
 // ReplaceBlock is one exact text replacement requested for a file.
@@ -142,12 +145,28 @@ func countMatches(content, block string) []int {
 	return offsets
 }
 
+// checkFileUnchanged re-reads path and reports whether its bytes still equal original.
+//
+// WHAT:  Lost-update guard run immediately before the atomic write in Execute.
+// RETURNS: error wrapping the read failure, or a lost-update error on byte mismatch; nil when unchanged.
+func checkFileUnchanged(path string, original []byte) error {
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("cannot read file %s: %w", path, err)
+	}
+	if !bytes.Equal(current, original) {
+		return fmt.Errorf("lost update: %s changed since it was read; no changes written", path)
+	}
+	return nil
+}
+
 // Execute reads, validates, and applies all requested replacements.
 //
 // WHAT:  Validates every exact block against the original content before applying any replacement.
 // WHY:   Prevents partial edits when a block is missing, ambiguous, or overlapping.
 // HOW:   Offsets come from the original snapshot; replacements are spliced from the highest offset down so
-// earlier edits never see replacement text. One write, permission bits preserved.
+// earlier edits never see replacement text. Immediately before the one atomic write (temp in same dir + rename,
+// permission bits preserved) the target is re-read and compared with the original bytes; a mismatch is a lost update.
 // PARAMS: ctx — turn cancellation context; args — raw JSON with one file path and blocks.
 // RETURNS: string — "ok: N block(s) replaced" or a compact failure report.
 func (t *ReplaceBlockTool) Execute(ctx context.Context, args json.RawMessage) string {
@@ -236,7 +255,10 @@ func (t *ReplaceBlockTool) Execute(ctx context.Context, args json.RawMessage) st
 		block := blocks[index]
 		content = content[:starts[index]] + block.NewBlock + content[starts[index]+len(block.OldBlock):]
 	}
-	if err := os.WriteFile(path, []byte(content), originalInfo.Mode().Perm()); err != nil {
+	if err := checkFileUnchanged(path, data); err != nil {
+		return fmt.Sprintf("error: %v", err)
+	}
+	if err := atomicfile.Write(path, []byte(content), originalInfo.Mode().Perm()); err != nil {
 		return fmt.Sprintf("error: cannot write file %s: %v", path, err)
 	}
 	return fmt.Sprintf("ok: %d block(s) replaced", len(blocks))

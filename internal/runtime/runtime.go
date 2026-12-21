@@ -1471,6 +1471,10 @@ func isDir(path string) bool {
 
 // sudoInvocation matches sudo (optionally by path) as a standalone word anywhere: delimited by
 // start/end, whitespace, a separator or operator, a grouping character, a backtick, `$(`, or quotes.
+// Heuristic textual match only: misses su/doas/pkexec, quote-concatenated sudo, variable or
+// indirect expansion, and eval/decode pipelines. False positives: word sudo in heredocs or echo args.
+// A bypassed sudo gets no password on fd3 and the shell has no tty or stdin, so it fails auth itself;
+// no credential leak.
 var sudoInvocation = regexp.MustCompile(`(^|[\s;&|(){}` + "`" + `'"]|\$\()(\S*/)?sudo([^A-Za-z0-9_]|$)`)
 
 // containsSudo reports whether a shell command string invokes sudo.

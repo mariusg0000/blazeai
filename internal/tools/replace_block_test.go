@@ -204,6 +204,32 @@ func TestReplaceBlockPreservesPermissions(t *testing.T) {
 	}
 }
 
+func TestCheckFileUnchangedLostUpdate(t *testing.T) {
+	path := writeTestFile(t, "original content")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkFileUnchanged(path, original); err != nil {
+		t.Fatalf("checkFileUnchanged(unchanged) = %v, want nil", err)
+	}
+	// External change after the original read, as between Execute's read and its write.
+	if err := os.WriteFile(path, []byte("changed externally"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err = checkFileUnchanged(path, original)
+	if err == nil || !strings.Contains(err.Error(), "lost update") {
+		t.Fatalf("checkFileUnchanged(changed) = %v, want lost update error", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "changed externally" {
+		t.Errorf("target bytes = %q, want externally changed bytes untouched", got)
+	}
+}
+
 func TestReplaceBlockParameters(t *testing.T) {
 	params := NewReplaceBlockTool(nil).Parameters()
 	if !json.Valid(params) {

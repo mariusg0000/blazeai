@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -510,5 +511,71 @@ func TestReadFileRangeLargeFile(t *testing.T) {
 	}
 	if got := rangeRead(t, p, intp(1), intp(3500)); !strings.HasPrefix(got, "error: line range too large (") {
 		t.Errorf("big range = %q", got[:60])
+	}
+}
+
+func TestReadFileRangeLateSmallRange(t *testing.T) {
+	var sb strings.Builder
+	for i := 1; i <= 5000; i++ {
+		sb.WriteString("line-" + strconv.Itoa(i) + "\n")
+	}
+	p := writeTestFile(t, sb.String())
+	want := "<file_content " + p + " lines 4998\u20135000 of 5000>\nline-4998\nline-4999\nline-5000\n</file_content>"
+	if got := rangeRead(t, p, intp(4998), intp(3)); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestReadFileRangeLongLine(t *testing.T) {
+	longLine := strings.Repeat("x", 70000)
+	p := writeTestFile(t, "first\n"+longLine+"\nthird\n")
+	want := "<file_content " + p + " lines 2\u20132 of 3>\n" + longLine + "\n</file_content>"
+	if got := rangeRead(t, p, intp(2), intp(1)); got != want {
+		t.Errorf("long-line range: got %d bytes, want %d bytes", len(got), len(want))
+	}
+}
+
+func TestReadFileRangeSingleGiantLineOverCap(t *testing.T) {
+	lineLen := maxReadFileSize + 1
+	p := writeTestFile(t, strings.Repeat("x", lineLen)+"\n")
+	want := "error: line range too large (" + strconv.Itoa(lineLen) + " bytes > " + strconv.Itoa(maxReadFileSize) + " bytes limit). Read a smaller range."
+	if got := rangeRead(t, p, intp(1), nil); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestReadFileRangeGiantFirstLineSkipped(t *testing.T) {
+	giant := strings.Repeat("x", 1<<20)
+	p := writeTestFile(t, giant+"\nsecond\n")
+	want := "<file_content " + p + " lines 2\u20132 of 2>\nsecond\n</file_content>"
+	if got := rangeRead(t, p, intp(2), intp(1)); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestReadFileNonRegularRejected(t *testing.T) {
+	type nc struct {
+		name          string
+		path          string
+		offset, limit *int
+	}
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0644); err != nil {
+		t.Fatalf("Mkfifo: %v", err)
+	}
+	cases := []nc{
+		{"dev zero non-ranged", "/dev/zero", nil, nil},
+		{"dev zero ranged", "/dev/zero", intp(1), intp(1)},
+		{"fifo non-ranged", fifo, nil, nil},
+		{"fifo ranged", fifo, intp(1), intp(1)},
+		{"directory", dir, nil, nil},
+	}
+	for _, c := range cases {
+		got := rangeRead(t, c.path, c.offset, c.limit)
+		want := "error: not a regular file: " + c.path
+		if got != want {
+			t.Errorf("%s: got %q, want %q", c.name, got, want)
+		}
 	}
 }

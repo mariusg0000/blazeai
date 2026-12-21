@@ -40,6 +40,34 @@ func TestFetchHTML(t *testing.T) {
 	}
 }
 
+func TestFetchHiddenElements(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body>
+<div style="DISPLAY : none">DISPLAYNONE</div>
+<div style="color:red; visibility : hidden">VISIBILITYHIDDEN</div>
+<input type="hidden" value="INPUTHIDDENVALUE">
+<input type="HIDDEN" value="INPUTHIDDENVALUE2">
+<p>Visible <span style="display:none">INLINEHIDDEN</span> tail</p>
+<div style="display:block">VISIBLEBLOCK</div>
+<p style="color:red; visibility:visible">REDVISIBLE</p>
+<input type="text" value="x">AFTERINPUT
+</body></html>`)
+	}))
+	defer srv.Close()
+	out := runFetch(t, srv.URL+"/page")
+	for _, want := range []string{"Visible tail", "VISIBLEBLOCK", "REDVISIBLE", "AFTERINPUT"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"DISPLAYNONE", "VISIBILITYHIDDEN", "INPUTHIDDENVALUE", "INPUTHIDDENVALUE2", "INLINEHIDDEN"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("output contains %q:\n%s", bad, out)
+		}
+	}
+}
+
 func TestFetchTypesAndErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

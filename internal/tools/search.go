@@ -9,6 +9,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,8 @@ var (
 	duckduckgoMu   sync.Mutex
 	duckduckgoLast time.Time
 )
+
+var errSearchBodyTooLarge = errors.New("response body exceeds limit")
 
 // SearchResult is one search hit.
 type SearchResult struct {
@@ -80,9 +83,12 @@ func searchDo(backend string, req *http.Request) ([]byte, int, error) {
 		return nil, 0, fmt.Errorf("search %s: %w", backend, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, searchMaxBody))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, searchMaxBody+1))
 	if err != nil {
 		return nil, 0, fmt.Errorf("search %s: %w", backend, err)
+	}
+	if len(body) > searchMaxBody {
+		return nil, resp.StatusCode, fmt.Errorf("search %s: %w: %d bytes", backend, errSearchBodyTooLarge, searchMaxBody)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, resp.StatusCode, fmt.Errorf("search %s: HTTP %d", backend, resp.StatusCode)
@@ -111,6 +117,9 @@ func searchDuckDuckGo(ctx context.Context, query string) ([]SearchResult, error)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	body, status, err := searchDo("duckduckgo", req)
+	if errors.Is(err, errSearchBodyTooLarge) {
+		return nil, err
+	}
 	if status == http.StatusAccepted || status == http.StatusForbidden || status == http.StatusTooManyRequests {
 		return nil, blocked
 	}

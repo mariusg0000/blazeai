@@ -4,6 +4,7 @@
 package tools
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/mariusg0000/blazeai/internal/images"
 )
@@ -160,29 +162,32 @@ func (t *ReadFileTool) ExecuteContent(ctx context.Context, args json.RawMessage)
 		path = filepath.Join(wd, path)
 	}
 
-	info, err := os.Stat(path)
+	// O_NONBLOCK so opening a FIFO does not block before the handle Stat can reject it.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
 			r := fmt.Sprintf("error: file not found: %s", path)
 			return r, r
 		}
-		r := fmt.Sprintf("error: cannot stat file %s: %v", path, err)
-		return r, r
-	}
-
-	headerFile, err := os.Open(path)
-	if err != nil {
 		r := fmt.Sprintf("error: cannot read file %s: %v", path, err)
 		return r, r
 	}
-	header := make([]byte, 12)
-	n, readErr := io.ReadFull(headerFile, header)
-	headerFile.Close()
-	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
-		r := fmt.Sprintf("error: cannot read file %s: %v", path, readErr)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		r := fmt.Sprintf("error: cannot stat file %s: %v", path, err)
 		return r, r
 	}
-	header = header[:n]
+	if !info.Mode().IsRegular() {
+		r := fmt.Sprintf("error: not a regular file: %s", path)
+		return r, r
+	}
+	reader := bufio.NewReader(file)
+	header, peekErr := reader.Peek(12)
+	if peekErr != nil && peekErr != io.EOF && peekErr != bufio.ErrBufferFull {
+		r := fmt.Sprintf("error: cannot read file %s: %v", path, peekErr)
+		return r, r
+	}
 
 	if isImageHeader(header) {
 		if ranged {
@@ -193,13 +198,13 @@ func (t *ReadFileTool) ExecuteContent(ctx context.Context, args json.RawMessage)
 			r := fmt.Sprintf("error: image file too large (%d bytes > %d bytes limit)", info.Size(), maxImageFileSize)
 			return r, r
 		}
-		data, err := os.ReadFile(path)
+		data, err := io.ReadAll(io.LimitReader(reader, maxImageFileSize+1))
 		if err != nil {
-			if os.IsNotExist(err) {
-				r := fmt.Sprintf("error: file not found: %s", path)
-				return r, r
-			}
 			r := fmt.Sprintf("error: cannot read file %s: %v", path, err)
+			return r, r
+		}
+		if len(data) > maxImageFileSize {
+			r := fmt.Sprintf("error: image file too large (%d bytes > %d bytes limit)", len(data), maxImageFileSize)
 			return r, r
 		}
 		if t.maxImageLongSize == nil {
@@ -224,7 +229,12 @@ func (t *ReadFileTool) ExecuteContent(ctx context.Context, args json.RawMessage)
 		return parts, display
 	}
 
-	if !ranged && info.Size() > maxReadFileSize {
+	if ranged {
+		r := readLineRange(parsed, reader, path)
+		return r, r
+	}
+
+	if info.Size() > maxReadFileSize {
 		r := fmt.Sprintf(
 			"error: file too large (%d bytes > %d bytes limit). Read a line range with offset/limit, or use rg for targeted searches.",
 			info.Size(), maxReadFileSize,
@@ -232,48 +242,105 @@ func (t *ReadFileTool) ExecuteContent(ctx context.Context, args json.RawMessage)
 		return r, r
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(reader, maxReadFileSize+1))
 	if err != nil {
-		if os.IsNotExist(err) {
-			r := fmt.Sprintf("error: file not found: %s", path)
-			return r, r
-		}
 		r := fmt.Sprintf("error: cannot read file %s: %v", path, err)
 		return r, r
 	}
-	content := string(data)
-	if ranged {
-		r := readLineRange(parsed, content)
+	if len(data) > maxReadFileSize {
+		r := fmt.Sprintf(
+			"error: file too large (%d bytes > %d bytes limit). Read a line range with offset/limit, or use rg for targeted searches.",
+			len(data), maxReadFileSize,
+		)
 		return r, r
 	}
-	r := fmt.Sprintf("<file_content %s>\n%s\n</file_content>", parsed.FilePath, content)
+	r := fmt.Sprintf("<file_content %s>\n%s\n</file_content>", parsed.FilePath, string(data))
 	return r, r
 }
 
-// readLineRange returns the requested line range of content, wrapped with its bounds, or an error text.
+// readLineRange streams reader line by line and returns the requested range, wrapped with its bounds, or an error text.
 //
-// WHAT:  Lines are content split on "\n"; a final trailing newline adds no line.
-// HOW:   The range is clipped to the line count; the returned text is capped at maxReadFileSize.
-func readLineRange(parsed ReadFileArgs, content string) string {
-	var lines []string
-	if content != "" {
-		lines = strings.Split(strings.TrimSuffix(content, "\n"), "\n")
-	}
-	total := len(lines)
+// WHAT:  Lines are segments split on "\n"; a final trailing newline adds no line, matching the former whole-content split.
+// HOW:   Only lines in the requested range are retained (bounded by maxReadFileSize); lines outside it are counted and discarded.
+// Lines are consumed as ReadSlice fragments, so a single gigantic line is never materialized: out-of-range fragments are
+// dropped immediately, in-range fragments are retained only while the joined byte count stays within the cap.
+// The header reports the total line count, so the stream is counted to EOF but never loaded whole.
+func readLineRange(parsed ReadFileArgs, reader *bufio.Reader, path string) string {
 	offset := 1
 	if parsed.Offset != nil {
 		offset = *parsed.Offset
 	}
+	wantEnd := 0 // 0 means unbounded: to EOF
+	if parsed.Limit != nil {
+		wantEnd = offset + *parsed.Limit - 1
+	}
+	var collected []string
+	collectedBytes := 0 // joined length of in-range lines
+	overCap := false
+	total := 0
+	// Per-current-line state: fragments arrive before the line is complete, so in-range is decided at its first fragment.
+	lineStarted := false
+	inRange := false
+	var cur []byte // retained fragments of the current in-range line, only while collectedBytes <= maxReadFileSize
+	for {
+		frag, err := reader.ReadSlice('\n')
+		if len(frag) > 0 {
+			if !lineStarted {
+				lineStarted = true
+				lineNo := total + 1
+				inRange = lineNo >= offset && (wantEnd == 0 || lineNo <= wantEnd)
+				if inRange && lineNo > offset {
+					collectedBytes++ // separator before this line in the joined text
+				}
+			}
+			content := frag
+			endsLine := err != bufio.ErrBufferFull // a fragment ends its line unless the buffer filled first
+			if endsLine && len(content) > 0 && content[len(content)-1] == '\n' {
+				content = content[:len(content)-1]
+			}
+			if inRange {
+				collectedBytes += len(content)
+				if !overCap && collectedBytes > maxReadFileSize {
+					overCap = true
+					collected = nil // drop retained lines; keep counting joined length for the exact error
+					cur = nil
+				} else if !overCap {
+					cur = append(cur, content...)
+				}
+			}
+			if endsLine {
+				total++
+				if inRange && !overCap {
+					collected = append(collected, string(cur))
+				}
+				lineStarted = false
+				inRange = false
+				cur = nil
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			if err == bufio.ErrBufferFull {
+				continue // fragment of a longer line; keep streaming it
+			}
+			return fmt.Sprintf("error: cannot read file %s: %v", path, err)
+		}
+		if len(frag) == 0 {
+			break
+		}
+	}
 	if offset > total {
 		return fmt.Sprintf("error: offset %d is past the end of the file (%d lines)", offset, total)
 	}
+	if overCap {
+		return fmt.Sprintf("error: line range too large (%d bytes > %d bytes limit). Read a smaller range.", collectedBytes, maxReadFileSize)
+	}
 	end := total
-	if parsed.Limit != nil && *parsed.Limit < total-offset+1 {
-		end = offset + *parsed.Limit - 1
+	if wantEnd != 0 && wantEnd < end {
+		end = wantEnd
 	}
-	text := strings.Join(lines[offset-1:end], "\n")
-	if len(text) > maxReadFileSize {
-		return fmt.Sprintf("error: line range too large (%d bytes > %d bytes limit). Read a smaller range.", len(text), maxReadFileSize)
-	}
+	text := strings.Join(collected, "\n")
 	return fmt.Sprintf("<file_content %s lines %d\u2013%d of %d>\n%s\n</file_content>", parsed.FilePath, offset, end, total, text)
 }

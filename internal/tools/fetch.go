@@ -192,9 +192,20 @@ func rawText(n *html.Node) string {
 func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func isHidden(n *html.Node) bool {
+	if n.Data == "input" && strings.EqualFold(attr(n, "type"), "hidden") {
+		return true
+	}
 	for _, a := range n.Attr {
-		if a.Key == "hidden" || (a.Key == "aria-hidden" && a.Val == "true") {
+		switch {
+		case a.Key == "hidden":
 			return true
+		case a.Key == "aria-hidden" && a.Val == "true":
+			return true
+		case a.Key == "style":
+			style := strings.ToLower(strings.Join(strings.Fields(a.Val), ""))
+			if strings.Contains(style, "display:none") || strings.Contains(style, "visibility:hidden") {
+				return true
+			}
 		}
 	}
 	return false

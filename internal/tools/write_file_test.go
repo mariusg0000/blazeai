@@ -238,6 +238,84 @@ func TestWriteFileInvalidArgs(t *testing.T) {
 	}
 }
 
+func TestWriteFilePreservesExistingMode(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "secret.txt")
+	if err := os.WriteFile(target, []byte("old longer content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0600); err != nil {
+		t.Fatal(err)
+	}
+	tool := NewWriteFileTool(func() string { return dir })
+	args, _ := json.Marshal(map[string]string{"file_path": target, "content": "new"})
+	if result := tool.Execute(context.Background(), args); result != "ok" {
+		t.Fatalf("Execute() = %q, want ok", result)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "new" {
+		t.Errorf("content = %q, want %q (wholly replaced)", data, "new")
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Errorf("mode = %o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestWriteFileNewFileMode(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "fresh.txt")
+	tool := NewWriteFileTool(func() string { return dir })
+	args, _ := json.Marshal(map[string]string{"file_path": target, "content": "hello"})
+	if result := tool.Execute(context.Background(), args); result != "ok" {
+		t.Fatalf("Execute() = %q, want ok", result)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0644 {
+		t.Errorf("mode = %o, want 0644", info.Mode().Perm())
+	}
+}
+
+func TestWriteFileFailedWriteLeavesOriginalIntact(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.Mkdir(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(target, "keep.txt")
+	if err := os.WriteFile(inner, []byte("original"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	tool := NewWriteFileTool(func() string { return dir })
+	args, _ := json.Marshal(map[string]string{"file_path": target, "content": "replacement"})
+	if result := tool.Execute(context.Background(), args); !strings.Contains(result, "error") {
+		t.Fatalf("Execute() = %q, want error", result)
+	}
+	data, err := os.ReadFile(inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "original" {
+		t.Errorf("inner content = %q, want original", data)
+	}
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		t.Errorf("target = %v, %v; want intact directory", info, err)
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(dir, "*.tmp"))
+	if len(leftovers) != 0 {
+		t.Errorf("temporary files left behind: %v", leftovers)
+	}
+}
+
 func TestWriteFilePermissionDeniedDir(t *testing.T) {
 	dir := t.TempDir()
 	locked := filepath.Join(dir, "locked")

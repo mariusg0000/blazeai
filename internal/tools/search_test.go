@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -129,6 +130,37 @@ func TestSearchHTTP401NamesBackend(t *testing.T) {
 			t.Fatalf("%s err = %v", b, err)
 		}
 	}
+}
+
+func TestSearchOverCapBody(t *testing.T) {
+	big := strings.Repeat("x", searchMaxBody+1)
+	limit := fmt.Sprint(searchMaxBody)
+	check := func(backend string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), backend) || !strings.Contains(err.Error(), limit) {
+			t.Fatalf("%s err = %v, want backend %q and limit %s", backend, err, backend, limit)
+		}
+		if strings.Contains(err.Error(), "invalid response") || strings.Contains(err.Error(), "blocked") {
+			t.Fatalf("%s err = %v, want explicit over-cap error, not generic parse/blocked", backend, err)
+		}
+	}
+	t.Run("brave", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, big) }))
+		defer srv.Close()
+		old := braveURL
+		braveURL = srv.URL
+		defer func() { braveURL = old }()
+		_, err := Search(context.Background(), "brave", "k", "q", 1)
+		check("brave", err)
+	})
+	t.Run("duckduckgo", func(t *testing.T) {
+		withDDG(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, big)
+		})
+		_, err := Search(context.Background(), "duckduckgo", "", "q", 1)
+		check("duckduckgo", err)
+	})
 }
 
 func serperTool(t *testing.T, body string) *SearchTool {
