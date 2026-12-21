@@ -1026,7 +1026,10 @@ func (c *Console) replaySession() {
 	defer c.resetTurnState()
 
 	if c.Agent.Compactor != nil {
-		if text := c.Agent.Compactor.LoadSummaryText(sess.Folder); text != "" {
+		text, err := c.Agent.Compactor.LoadSummaryText(sess.Folder)
+		if err != nil {
+			c.OnSystem(err.Error())
+		} else if text != "" {
 			c.sectionLabel("Session summary", colorCyan)
 			c.summaryRows = true
 			for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {

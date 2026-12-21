@@ -111,6 +111,52 @@ func TestLoadFromMalformed(t *testing.T) {
 	}
 }
 
+// TestLoadRawFromUnknownField verifies strict decoding rejects unknown fields
+// in config.json at top level and nested in providers.
+func TestLoadRawFromUnknownField(t *testing.T) {
+	for name, configJSON := range map[string]string{
+		"top level":        `{"bogus_field":1}`,
+		"provider":         `{"providers":[{"name":"x","endpoint":"https://example.com","api_key":"k","auth_typee":"api_key"}]}`,
+		"oauth credential": `{"providers":[{"name":"x","endpoint":"https://example.com","auth_type":"oauth","oauth":{"refresh_token":"r","bogus":1}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(configJSON), 0600); err != nil {
+				t.Fatalf("cannot write config: %v", err)
+			}
+			_, err := loadRawFrom(path)
+			if err == nil || !strings.Contains(err.Error(), "unknown field") {
+				t.Fatalf("loadRawFrom() error = %v, want unknown field error", err)
+			}
+		})
+	}
+}
+
+// TestLoadModelAdapterCatalogUnknownField verifies strict decoding rejects
+// unknown fields in model_adapters.json.
+func TestLoadModelAdapterCatalogUnknownField(t *testing.T) {
+	for name, catalogJSON := range map[string]string{
+		"top level":    `{"adapters":{},"bogus":1}`,
+		"definition":   `{"adapters":{"prov/model":{"protocol":"openai-chat","capabilities":{"tools":true,"reasoning":false},"bogus":1}}}`,
+		"capabilities": `{"adapters":{"prov/model":{"protocol":"openai-chat","capabilities":{"tools":true,"reasoning":false,"bogus":1}}}}`,
+		"trailing":     `{"adapters":{}} {}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "model_adapters.json")
+			if err := os.WriteFile(path, []byte(catalogJSON), 0600); err != nil {
+				t.Fatalf("cannot write catalog: %v", err)
+			}
+			_, err := loadModelAdapterCatalog(path)
+			if err == nil {
+				t.Fatal("loadModelAdapterCatalog() succeeded, want error")
+			}
+			if name != "trailing" && !strings.Contains(err.Error(), "unknown field") {
+				t.Fatalf("loadModelAdapterCatalog() error = %v, want unknown field error", err)
+			}
+		})
+	}
+}
+
 // TestLoadRawFromCatalogURL verifies catalog_url defaulting, acceptance, and
 // rejection in loadRawFrom, plus acceptance of the obsolete models_dev_provider
 // provider key that is dropped on marshal.
@@ -951,6 +997,34 @@ func TestLoadFromMissingAdapterCatalog(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "model adapter catalog missing") {
 		t.Fatalf("LoadFrom() error = %v, want missing catalog not reported", err)
+	}
+}
+
+// TestLoadFromCorruptCatalogCache verifies an invalid catalog cache is treated
+// like a missing cache: user-adapter configs load offline, catalog-dependent
+// configs still fail via Validate with ErrModelCatalogUnavailable.
+func TestLoadFromCorruptCatalogCache(t *testing.T) {
+	path := writeConfigToTemp(t, validConfig())
+	if err := os.WriteFile(modelCatalogCachePath(path), []byte("{corrupt"), 0600); err != nil {
+		t.Fatalf("cannot write corrupt cache: %v", err)
+	}
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom() with corrupt cache error: %v", err)
+	}
+	if loaded.RemoteCatalog != nil {
+		t.Fatal("RemoteCatalog attached from corrupt cache, want nil")
+	}
+
+	cfg := validConfig()
+	cfg.AdapterCatalog = ModelAdapterCatalog{}
+	catalogPath := writeConfigToTemp(t, cfg)
+	if err := os.WriteFile(modelCatalogCachePath(catalogPath), []byte("{corrupt"), 0600); err != nil {
+		t.Fatalf("cannot write corrupt cache: %v", err)
+	}
+	_, err = LoadFrom(catalogPath)
+	if !errors.Is(err, ErrModelCatalogUnavailable) {
+		t.Fatalf("LoadFrom() catalog-dependent with corrupt cache error = %v, want ErrModelCatalogUnavailable", err)
 	}
 }
 
@@ -1852,6 +1926,11 @@ func TestValidateNoAuthType(t *testing.T) {
 	cfg.Providers[0].APIKey = ""
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("api_key + empty key: want error")
+	}
+	cfg = validConfig()
+	cfg.Providers[0].AuthType = "token"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "unknown auth_type") {
+		t.Fatalf("unknown auth_type: err = %v, want unknown auth_type error", err)
 	}
 }
 

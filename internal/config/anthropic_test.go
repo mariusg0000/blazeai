@@ -40,6 +40,30 @@ func TestAnthropicModelValidation(t *testing.T) {
 	}
 }
 
+func TestGoogleModelValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, auth, want string
+	}{
+		{"api_key", "api_key", ""},
+		{"implicit api key", "", ""},
+		{"oauth", "oauth", "api_key"},
+		{"none", "none", "api_key"},
+		{"unknown", "token", "api_key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := ModelDefinition{Protocol: ProtocolGoogleGenerateContent, Capabilities: ModelCapabilities{Tools: true, Reasoning: true}}
+			err := validateModelAdapterDefinition("native/model", d, &Provider{Name: "native", AuthType: tc.auth})
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestAnthropicLocalUnknownControlsFail(t *testing.T) {
 	for _, raw := range []string{
 		`{"protocol":"anthropic-messages","anthropic":{"max_tokens":8192,"thinking":{}}}`,

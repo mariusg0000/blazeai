@@ -197,13 +197,13 @@ func (m *Manager) replayAssistantMessage(resp *provider.Response) session.Messag
 	}
 	if len(resp.ReasoningDetails) > 0 {
 		msg.ChatReasoning = &session.ChatReasoningDetails{
-			ModelID: m.Config.DefaultModel,
+			ModelID: m.Provider.Model,
 			Items:   append([]json.RawMessage(nil), resp.ReasoningDetails...),
 		}
 	}
 	if len(resp.ResponsesItems) > 0 {
 		msg.ResponsesReplay = &session.ResponsesReplay{
-			ModelID: m.Config.DefaultModel,
+			ModelID: m.Provider.Model,
 			Items:   append([]json.RawMessage(nil), resp.ResponsesItems...),
 		}
 	}
@@ -234,7 +234,11 @@ func (m *Manager) Compact(ctx context.Context, payload []session.Message, toolDe
 	}
 	limit := m.SummaryMaxBytes()
 	initial := strings.NewReplacer("{WORD_LIMIT}", strconv.Itoa(limit/9)).Replace(initialTemplate)
-	if prev := loadSummaryText(sess.Folder); len(prev) > 2*limit {
+	prev, err := loadSummaryText(sess.Folder)
+	if err != nil {
+		return false, err
+	}
+	if len(prev) > 2*limit {
 		words := len(strings.Fields(prev))
 		initial += "\n\n" + strings.NewReplacer("{PREV_WORDS}", strconv.Itoa(words), "{HALF_WORDS}", strconv.Itoa(words/2)).Replace(oversizedTemplate)
 	}
@@ -455,21 +459,25 @@ func summaryPath(folder string) string {
 	return filepath.Join(folder, "summary.md")
 }
 
-func loadSummaryText(folder string) string {
+func loadSummaryText(folder string) (string, error) {
 	data, err := os.ReadFile(summaryPath(folder))
-	if err != nil {
-		return ""
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	return string(data)
+	if err != nil {
+		return "", fmt.Errorf("cannot read summary file: %w", err)
+	}
+	return string(data), nil
 }
 
 // LoadSummaryText returns the stored rolling summary, or empty when none exists.
-func (m *Manager) LoadSummaryText(folder string) string {
+// WHAT:  A summary read error other than not-exist is returned wrapped, never empty with nil error.
+func (m *Manager) LoadSummaryText(folder string) (string, error) {
 	return loadSummaryText(folder)
 }
 
 // LoadSummaryForResume returns the synthetic message rebuilt from summary.md and the current memory files list.
-// WHAT:  Returns nil without error when no summary exists; a memory listing error is returned.
+// WHAT:  Returns nil without error when no summary exists; summary read and memory listing errors are returned.
 // HOW:   The listings are read at resume time, so memory files and notes written after compaction are included.
 // The loaded skills line is not known here and is omitted; RebuildForResume carries it over.
 func (m *Manager) LoadSummaryForResume(folder string) (*session.Message, error) {
@@ -480,7 +488,10 @@ func (m *Manager) LoadSummaryForResume(folder string) (*session.Message, error) 
 // WHAT:  Same as LoadSummaryForResume, with skillsLine placed after the orientation line when non-empty.
 // HOW:   skillsLine is passed through unchanged; it is not validated.
 func (m *Manager) loadSummaryForResume(folder, skillsLine string) (*session.Message, error) {
-	text := loadSummaryText(folder)
+	text, err := loadSummaryText(folder)
+	if err != nil {
+		return nil, err
+	}
 	if text == "" {
 		return nil, nil
 	}

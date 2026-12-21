@@ -5,9 +5,11 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -384,15 +386,11 @@ func LoadFrom(path string) (*Config, error) {
 		return nil, err
 	}
 	snapshot, snapshotErr := loadModelCatalogSnapshot(modelCatalogCachePath(path))
-	switch {
-	case snapshotErr == nil:
+	if snapshotErr == nil {
 		cfg.RemoteCatalog = &snapshot.Catalog
-	case errors.Is(snapshotErr, os.ErrNotExist):
-		// No cache: start without a catalog; resolving a catalog-only model
-		// fails with ErrModelCatalogUnavailable.
-	default:
-		return nil, snapshotErr
 	}
+	// Missing or invalid cache: start without a catalog; resolving a
+	// catalog-only model fails with ErrModelCatalogUnavailable.
 	adapterPath := modelAdapterCatalogPath(path)
 	_, statErr := os.Stat(adapterPath)
 	switch {
@@ -430,9 +428,38 @@ func loadRawFrom(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("cannot parse config file: %w", err)
 	}
-	cfg := Default()
-	if err := json.Unmarshal(data, cfg); err != nil {
+	// Strict decoding rejects unknown fields. The legacy "roles" key (migrated
+	// below) and the obsolete provider "models_dev_provider" key (dropped on
+	// save) are removed from the copy decoded into Config; both stay in raw
+	// for the explicit checks below.
+	strictRaw := make(map[string]json.RawMessage, len(raw))
+	for key, value := range raw {
+		strictRaw[key] = value
+	}
+	delete(strictRaw, "roles")
+	if value, ok := strictRaw["providers"]; ok {
+		var providers []map[string]json.RawMessage
+		if err := json.Unmarshal(value, &providers); err == nil {
+			for i := range providers {
+				delete(providers[i], "models_dev_provider")
+			}
+			if stripped, err := json.Marshal(providers); err == nil {
+				strictRaw["providers"] = stripped
+			}
+		}
+	}
+	strictData, err := json.Marshal(strictRaw)
+	if err != nil {
 		return nil, fmt.Errorf("cannot parse config file: %w", err)
+	}
+	cfg := Default()
+	decoder := json.NewDecoder(strings.NewReader(string(strictData)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(cfg); err != nil {
+		return nil, fmt.Errorf("cannot parse config file: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("cannot parse config file: %w", errors.New("config file contains multiple JSON values"))
 	}
 	if value, ok := raw["catalog_url"]; ok {
 		var explicit *string
@@ -478,7 +505,9 @@ func loadRawFrom(path string) (*Config, error) {
 			Default string `json:"default"`
 			Worker  string `json:"worker"`
 		}
-		if err := json.Unmarshal(value, &legacy); err != nil {
+		legacyDecoder := json.NewDecoder(strings.NewReader(string(value)))
+		legacyDecoder.DisallowUnknownFields()
+		if err := legacyDecoder.Decode(&legacy); err != nil {
 			return nil, fmt.Errorf("cannot parse config file: %w", err)
 		}
 		if strings.TrimSpace(legacy.Worker) != "" {
@@ -495,8 +524,13 @@ func loadModelAdapterCatalog(path string) (ModelAdapterCatalog, error) {
 		return ModelAdapterCatalog{}, fmt.Errorf("cannot read model adapter catalog: %w", err)
 	}
 	var catalog ModelAdapterCatalog
-	if err := json.Unmarshal(data, &catalog); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&catalog); err != nil {
 		return ModelAdapterCatalog{}, fmt.Errorf("cannot parse model adapter catalog: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return ModelAdapterCatalog{}, fmt.Errorf("cannot parse model adapter catalog: %w", errors.New("model adapter catalog contains multiple JSON values"))
 	}
 	return catalog, nil
 }
@@ -875,8 +909,8 @@ func validateModelAdapterDefinition(pattern string, definition ModelDefinition, 
 			return fmt.Errorf("model adapter %q: anthropic-messages requires positive anthropic max_tokens", pattern)
 		}
 	case ProtocolGoogleGenerateContent:
-		if provider != nil && provider.AuthType == OAuthAuthType {
-			return fmt.Errorf("model adapter %q: google-generate-content requires non-oauth provider %q", pattern, providerName)
+		if provider != nil && provider.AuthType != "" && provider.AuthType != "api_key" {
+			return fmt.Errorf("model adapter %q: google-generate-content requires api_key provider %q", pattern, providerName)
 		}
 		if definition.OpenAIChat != nil || definition.Responses != nil || definition.Anthropic != nil {
 			return fmt.Errorf("model adapter %q: google-generate-content prohibits openai_chat, responses and anthropic variants", pattern)
@@ -1036,6 +1070,11 @@ func validateProviders(providers []Provider) error {
 		}
 		if p.Endpoint == "" {
 			return fmt.Errorf("provider %q: endpoint is empty", p.Name)
+		}
+		switch p.AuthType {
+		case "", "api_key", OAuthAuthType, NoAuthType:
+		default:
+			return fmt.Errorf("provider %q: unknown auth_type %q", p.Name, p.AuthType)
 		}
 		if seen[p.Name] {
 			return fmt.Errorf("%w: %s", ErrDuplicateProvider, p.Name)

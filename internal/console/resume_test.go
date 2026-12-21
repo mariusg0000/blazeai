@@ -238,6 +238,32 @@ func TestReplayUserTextGreen(t *testing.T) {
 	}
 }
 
+// TestReplayUnreadableSummary verifies an unreadable summary.md is reported as a system notice,
+// the summary block is skipped, and replay of stored messages continues.
+func TestReplayUnreadableSummary(t *testing.T) {
+	agent := mockAgent(t)
+	if err := os.Mkdir(filepath.Join(agent.Session.Folder, "summary.md"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	agent.Session.Messages = []session.Message{
+		{Role: "user", Content: "hi"},
+		{Role: "assistant", Content: "hello"},
+	}
+	out := &bytes.Buffer{}
+	c := &Console{Out: out, Agent: agent}
+	c.replaySession()
+	text := stripANSICodes(out.String())
+	if !strings.Contains(text, "! cannot read summary file") {
+		t.Errorf("missing summary read notice:\n%s", text)
+	}
+	if strings.Contains(text, "Session summary") {
+		t.Errorf("summary block printed for unreadable summary:\n%s", text)
+	}
+	if !strings.Contains(text, "hi") || !strings.Contains(text, "hello") {
+		t.Errorf("replay did not continue after summary error:\n%s", text)
+	}
+}
+
 func TestReplayToolError(t *testing.T) {
 	out := stripANSICodes(replayFixture(t, "", []session.Message{
 		{Role: "assistant", ToolCalls: readCall("c1")},

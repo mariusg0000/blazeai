@@ -739,8 +739,8 @@ func TestLoadSummaryForResumeAndRebuild(t *testing.T) {
 	if content != want {
 		t.Errorf("content = %q, want %q", content, want)
 	}
-	if got := m.LoadSummaryText(dir); got != summary {
-		t.Errorf("LoadSummaryText = %q, want %q", got, summary)
+	if got, err := m.LoadSummaryText(dir); err != nil || got != summary {
+		t.Errorf("LoadSummaryText = %q, %v, want %q, nil", got, err, summary)
 	}
 	// Rebuild replaces stale synthetic.
 	sess := makeSession(t, []session.Message{
@@ -1458,5 +1458,96 @@ func TestRebuildForResumeLoadedSkillsLine(t *testing.T) {
 	content, _ = without.Messages[0].Content.(string)
 	if strings.Contains(content, skillsLinePrefix) {
 		t.Errorf("rebuilt content without previous line has a skills line: %q", content)
+	}
+}
+
+// TestReplayAssistantMessageModelID verifies replay items are stamped with the request model
+// (Provider.Model), not Config.DefaultModel, and unchanged when both are equal.
+func TestReplayAssistantMessageModelID(t *testing.T) {
+	resp := &provider.Response{
+		Content:          "answer",
+		ReasoningDetails: []json.RawMessage{json.RawMessage(`{"type":"reasoning"}`)},
+		ResponsesItems:   []json.RawMessage{json.RawMessage(`{"type":"item"}`)},
+	}
+	m := &Manager{
+		Config:   &config.Config{DefaultModel: "config/model"},
+		Provider: &provider.Client{Model: "request/model"},
+	}
+	msg := m.replayAssistantMessage(resp)
+	if msg.ChatReasoning == nil || msg.ChatReasoning.ModelID != "request/model" {
+		t.Errorf("ChatReasoning.ModelID = %+v, want request/model", msg.ChatReasoning)
+	}
+	if msg.ResponsesReplay == nil || msg.ResponsesReplay.ModelID != "request/model" {
+		t.Errorf("ResponsesReplay.ModelID = %+v, want request/model", msg.ResponsesReplay)
+	}
+	m.Provider.Model = "config/model"
+	msg = m.replayAssistantMessage(resp)
+	if msg.ChatReasoning == nil || msg.ChatReasoning.ModelID != "config/model" {
+		t.Errorf("equal ChatReasoning.ModelID = %+v, want config/model", msg.ChatReasoning)
+	}
+	if msg.ResponsesReplay == nil || msg.ResponsesReplay.ModelID != "config/model" {
+		t.Errorf("equal ResponsesReplay.ModelID = %+v, want config/model", msg.ResponsesReplay)
+	}
+}
+
+// TestUnreadableSummaryErrors verifies an unreadable summary.md (a directory in its place) errors
+// explicitly instead of being treated as absent: LoadSummaryForResume, RebuildForResume and Compact
+// return the read error and leave the session unchanged. Missing and valid files keep prior behavior.
+func TestUnreadableSummaryErrors(t *testing.T) {
+	m, server := setupManager(t, func(w http.ResponseWriter, r *http.Request) {
+		writeSSE(w, validSummary("compact task"))
+	})
+	defer server.Close()
+
+	missing := t.TempDir()
+	if text, err := loadSummaryText(missing); text != "" || err != nil {
+		t.Errorf("loadSummaryText missing = %q, %v, want \"\", nil", text, err)
+	}
+	if got, err := m.LoadSummaryText(missing); got != "" || err != nil {
+		t.Errorf("LoadSummaryText missing = %q, %v, want empty, nil", got, err)
+	}
+	if got, err := m.LoadSummaryForResume(missing); got != nil || err != nil {
+		t.Errorf("LoadSummaryForResume missing = %+v, %v, want nil, nil", got, err)
+	}
+	valid := t.TempDir()
+	summary := validSummary("valid task")
+	if err := os.WriteFile(filepath.Join(valid, "summary.md"), []byte(summary), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := loadSummaryText(valid); text != summary || err != nil {
+		t.Errorf("loadSummaryText valid = %q, %v, want summary, nil", text, err)
+	}
+	if got, err := m.LoadSummaryText(valid); got != summary || err != nil {
+		t.Errorf("LoadSummaryText valid = %q, %v, want summary, nil", got, err)
+	}
+
+	sess := makeSession(t, []session.Message{
+		{Role: "system", Content: syntheticPrefix + "\nstale\n" + syntheticSuffix},
+		{Role: "user", Content: "hello"},
+	})
+	if err := os.Mkdir(filepath.Join(sess.Folder, "summary.md"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	before := append([]session.Message(nil), sess.Messages...)
+	if _, err := loadSummaryText(sess.Folder); err == nil || !strings.Contains(err.Error(), "cannot read summary file") {
+		t.Fatalf("loadSummaryText unreadable err = %v, want cannot read summary file", err)
+	}
+	if got, err := m.LoadSummaryText(sess.Folder); got != "" || err == nil || !strings.Contains(err.Error(), "cannot read summary file") {
+		t.Fatalf("LoadSummaryText unreadable = %q, %v, want empty, cannot read summary file error", got, err)
+	}
+	if got, err := m.LoadSummaryForResume(sess.Folder); got != nil || err == nil || !strings.Contains(err.Error(), "cannot read summary file") {
+		t.Fatalf("LoadSummaryForResume unreadable = %+v, %v, want nil, read error", got, err)
+	}
+	if err := m.RebuildForResume(sess); err == nil || !strings.Contains(err.Error(), "cannot read summary file") {
+		t.Fatalf("RebuildForResume unreadable err = %v, want cannot read summary file", err)
+	}
+	if !reflect.DeepEqual(sess.Messages, before) {
+		t.Error("session messages changed on unreadable summary")
+	}
+	if ok, err := m.Compact(context.Background(), []session.Message{{Role: "user", Content: "hello"}}, testToolDefs(), sess, nil); ok || err == nil || !strings.Contains(err.Error(), "cannot read summary file") {
+		t.Fatalf("Compact unreadable = %v, %v, want false, summary read error", ok, err)
+	}
+	if !reflect.DeepEqual(sess.Messages, before) {
+		t.Error("session messages changed on Compact unreadable summary")
 	}
 }
