@@ -163,6 +163,50 @@ func TestMaskedInputCore(t *testing.T) {
 	}
 }
 
+// TestReadLineCoreBracketedPasteSingleLine verifies multi-line bracketed paste
+// in single-line/masked prompts concatenates without submitting at embedded
+// CR/LF, submits only at Enter after the paste end marker, and leaks nothing
+// to the next prompt.
+func TestReadLineCoreBracketedPasteSingleLine(t *testing.T) {
+	run := func(b []byte, echo bool) (string, string, error) {
+		var emitted strings.Builder
+		v, err := readLineCore(scriptSource(b), func(s string) { emitted.WriteString(s) }, echo)
+		return v, emitted.String(), err
+	}
+	paste := []byte("\x1b[200~line1\nline2\r\nline3\x1b[201~\r")
+	for _, echo := range []bool{true, false} {
+		v, out, err := run(paste, echo)
+		if err != nil || v != "line1line2line3" {
+			t.Fatalf("echo=%v paste = %q err %v, want concatenated single line", echo, v, err)
+		}
+		if echo && out != "line1line2line3" {
+			t.Fatalf("echo paste emitted = %q, want no embedded newlines", out)
+		}
+		if !echo && strings.Count(out, "\u2022") != len("line1line2line3") {
+			t.Fatalf("masked paste bullets = %q, want one per pasted rune", out)
+		}
+		v, _, err = run([]byte("\x1b[200~ab\x1b[201~cd\r"), echo)
+		if err != nil || v != "abcd" {
+			t.Fatalf("echo=%v paste-end-no-submit = %q err %v, want abcd submitted at Enter after paste", echo, v, err)
+		}
+		v, _, err = run([]byte("plain\n"), echo)
+		if err != nil || v != "plain" {
+			t.Fatalf("echo=%v plain Enter = %q err %v, want plain", echo, v, err)
+		}
+	}
+	// Injected-reader seam: paste remainder must not leak to the next prompt.
+	r := NewReader(strings.NewReader("\x1b[200~a\nb\r\nc\x1b[201~\rnext\r"), false)
+	r.out = &bytes.Buffer{}
+	v, err := r.ReadApprovalLine(context.Background())
+	if err != nil || v != "abc" {
+		t.Fatalf("injected paste = %q err %v, want abc", v, err)
+	}
+	v, err = r.ReadApprovalLine(context.Background())
+	if err != nil || v != "next" {
+		t.Fatalf("injected next prompt = %q err %v, want next (no paste leak)", v, err)
+	}
+}
+
 func TestSudoAlwaysCacheAndClear(t *testing.T) {
 	out := &bytes.Buffer{}
 	c := blockConsole(t, out)

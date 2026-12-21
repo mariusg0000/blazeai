@@ -31,8 +31,11 @@ const startupDrainTimeoutSeconds = 0
 const pollingTimeoutSeconds = 30
 const pollingRetryDelay = 2 * time.Second
 
+// getUpdatesLimit is the explicit per-call update cap for the startup drain; Telegram's default is also 100.
+const getUpdatesLimit = 100
+
 type telegramClient interface {
-	GetUpdates(ctx context.Context, offset int, timeoutSeconds int) ([]Update, error)
+	GetUpdates(ctx context.Context, offset int, timeoutSeconds int, limit int) ([]Update, error)
 	SendMessage(ctx context.Context, chatID int64, text string) (int, error)
 	SendMessageWithKeyboard(ctx context.Context, chatID int64, text string, keyboard [][]InlineKeyboardButton) (int, error)
 	EditMessage(ctx context.Context, chatID int64, messageID int, text string) error
@@ -194,7 +197,7 @@ func runPolling(ctx context.Context, client telegramClient, bridgeCfg *BridgeCon
 
 func (l *turnLoop) run(offset int) error {
 	for {
-		updates, err := getUpdatesWithRetry(l.ctx, l.client, offset, pollingTimeoutSeconds, pollingRetryDelay)
+		updates, err := getUpdatesWithRetry(l.ctx, l.client, offset, pollingTimeoutSeconds, pollingRetryDelay, 0)
 		if err != nil {
 			return fmt.Errorf("telegram polling failed: %w", err)
 		}
@@ -379,11 +382,21 @@ func (l *turnLoop) runTurn(ctx context.Context, turn *activeTurn, run func(conte
 }
 
 func drainPendingUpdates(ctx context.Context, client telegramClient) (int, error) {
-	updates, err := getUpdatesWithRetry(ctx, client, 0, startupDrainTimeoutSeconds, pollingRetryDelay)
-	if err != nil {
-		return 0, err
+	offset := 0
+	for {
+		updates, err := getUpdatesWithRetry(ctx, client, offset, startupDrainTimeoutSeconds, pollingRetryDelay, getUpdatesLimit)
+		if err != nil {
+			return 0, err
+		}
+		if len(updates) == 0 {
+			return offset, nil
+		}
+		nextOffset := nextOffsetFromUpdates(updates, offset)
+		if nextOffset == offset {
+			return offset, nil
+		}
+		offset = nextOffset
 	}
-	return nextOffsetFromUpdates(updates, 0), nil
 }
 
 // httpStatusError is a non-200 Telegram API response carrying its status and Retry-After.
@@ -405,9 +418,9 @@ func pollingRetryWait(err error, base time.Duration) time.Duration {
 	return base
 }
 
-func getUpdatesWithRetry(ctx context.Context, client telegramClient, offset int, timeoutSeconds int, retryDelay time.Duration) ([]Update, error) {
+func getUpdatesWithRetry(ctx context.Context, client telegramClient, offset int, timeoutSeconds int, retryDelay time.Duration, limit int) ([]Update, error) {
 	for {
-		updates, err := client.GetUpdates(ctx, offset, timeoutSeconds)
+		updates, err := client.GetUpdates(ctx, offset, timeoutSeconds, limit)
 		if err == nil {
 			return updates, nil
 		}
@@ -570,10 +583,13 @@ type TelegramFile struct {
 }
 
 // GetUpdates fetches long-poll updates from Telegram.
-func (c *BotClient) GetUpdates(ctx context.Context, offset int, timeoutSeconds int) ([]Update, error) {
+func (c *BotClient) GetUpdates(ctx context.Context, offset int, timeoutSeconds int, limit int) ([]Update, error) {
 	values := url.Values{}
 	values.Set("offset", fmt.Sprintf("%d", offset))
 	values.Set("timeout", fmt.Sprintf("%d", timeoutSeconds))
+	if limit > 0 {
+		values.Set("limit", fmt.Sprintf("%d", limit))
+	}
 	values.Set("allowed_updates", `["message","channel_post","callback_query"]`)
 	body, err := c.doJSONRequest(ctx, "getUpdates", values)
 	if err != nil {
@@ -759,6 +775,14 @@ func (c *BotClient) GetFile(ctx context.Context, fileID string) (*TelegramFile, 
 
 const maxTelegramFileSize = 20 * 1024 * 1024
 
+// maxTelegramJSONResponseSize bounds every Bot API JSON response read. getUpdates batches are
+// the largest payload (at most 100 updates); 4 MiB leaves generous headroom over expected
+// sizes while stopping a broken or hostile response from exhausting memory.
+const maxTelegramJSONResponseSize = 4 * 1024 * 1024
+
+// maxTelegramErrorBodySize bounds error-body bytes kept for display in error messages.
+const maxTelegramErrorBodySize = 64 * 1024
+
 // Download downloads a Telegram-hosted file into memory.
 func (c *BotClient) Download(ctx context.Context, filePath string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.fileBaseURL+"/"+strings.TrimPrefix(filePath, "/"), nil)
@@ -771,7 +795,7 @@ func (c *BotClient) Download(ctx context.Context, filePath string) ([]byte, erro
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxTelegramErrorBodySize))
 		return nil, fmt.Errorf("telegram file download returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTelegramFileSize+1))
@@ -795,16 +819,23 @@ func (c *BotClient) doJSONRequest(ctx context.Context, method string, values url
 		return nil, fmt.Errorf("telegram %s request failed: %w", method, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTelegramJSONResponseSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("cannot read telegram %s response: %w", method, err)
 	}
 	if resp.StatusCode != http.StatusOK {
+		errBody := body
+		if len(errBody) > maxTelegramErrorBodySize {
+			errBody = errBody[:maxTelegramErrorBodySize]
+		}
 		return nil, &httpStatusError{
 			statusCode: resp.StatusCode,
 			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
-			message:    fmt.Sprintf("telegram %s returned status %d: %s", method, resp.StatusCode, strings.TrimSpace(string(body))),
+			message:    fmt.Sprintf("telegram %s returned status %d: %s", method, resp.StatusCode, strings.TrimSpace(string(errBody))),
 		}
+	}
+	if len(body) > maxTelegramJSONResponseSize {
+		return nil, fmt.Errorf("telegram %s response exceeds %d byte limit", method, maxTelegramJSONResponseSize)
 	}
 	return body, nil
 }

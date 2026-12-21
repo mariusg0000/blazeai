@@ -247,6 +247,33 @@ func TestOnContentItalic(t *testing.T) {
 	}
 }
 
+// TestRenderInlineUnderscoreItalic verifies _italic_ stripping keeps boundary whitespace.
+func TestRenderInlineUnderscoreItalic(t *testing.T) {
+	c := &Console{}
+	cases := []struct{ in, want string }{
+		{" _text_ ", " text "},
+		{"a _b_ c", "a b c"},
+		{"_x_", "x"},
+		{"_emphasis_ text", "emphasis text"},
+		{"say _hello world_ now", "say hello world now"},
+		{"a _b_ c _d_ e", "a b c d e"},
+		// Negatives: pattern semantics unchanged.
+		{"read_file", "read_file"},
+		{"a_b_c", "a_b_c"},
+		{"snake_case_name", "snake_case_name"},
+		{"_unclosed", "_unclosed"},
+		{"_x_!", "_x_!"},
+	}
+	for _, tc := range cases {
+		if got := stripANSICodes(c.renderInline(tc.in)); got != tc.want {
+			t.Errorf("renderInline(%q) plain = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if got, want := c.renderInline(" _text_ "), " "+colorItalic+"text"+colorReset+" "; got != want {
+		t.Errorf("renderInline leading-space raw = %q, want %q", got, want)
+	}
+}
+
 // TestOnContentItalicAsterisk verifies *italic* markers are stripped.
 func TestOnContentItalicAsterisk(t *testing.T) {
 	c, out := newConsole(mockAgent(t))

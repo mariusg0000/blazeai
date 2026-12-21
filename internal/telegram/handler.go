@@ -345,6 +345,10 @@ func (h *Handler) OnToolResult(name string, result string) {
 	badge, detail := parseTelegramToolResult(result)
 
 	h.mu.Lock()
+	if !h.active {
+		h.mu.Unlock()
+		return
+	}
 	if len(h.activityPending) == 0 {
 		h.activityLines = append(h.activityLines, formatCompletedToolLine(name, "", badge, detail))
 	} else {

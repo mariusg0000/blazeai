@@ -4,6 +4,7 @@
 package console
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -114,15 +115,40 @@ func readPickLine(out io.Writer, readLine func() (string, error)) (string, error
 		return "", fmt.Errorf("cannot enter raw mode: %w", err)
 	}
 	defer term.Restore(fd, state)
+	src := byteSource{
+		next: func() (byte, error) {
+			one := make([]byte, 1)
+			n, err := os.Stdin.Read(one)
+			if err != nil {
+				return 0, err
+			}
+			if n == 0 {
+				return 0, io.EOF
+			}
+			return one[0], nil
+		},
+		try: ttyByteSource(context.Background(), os.Stdin).try,
+	}
+	return readPickFromSource(src, out)
+}
+
+// readPickFromSource reads one raw pick line from src.
+//
+// WHAT:  ESC cancels after consuming any pending escape sequence (via
+// readEscapeSequence, same semantics as the line core), so CSI tail bytes
+// such as "[A" never leak into the next prompt. Enter submits; Ctrl+C and
+// Ctrl+D on empty input cancel; Backspace drops the whole last rune.
+// RETURNS: trimmed input (may be empty); ErrPickCancelled on cancel or read failure.
+func readPickFromSource(src byteSource, out io.Writer) (string, error) {
 	var buf []byte
-	one := make([]byte, 1)
 	for {
-		n, readErr := os.Stdin.Read(one)
-		if readErr != nil || n == 0 {
+		b, err := src.next()
+		if err != nil {
 			return "", ErrPickCancelled
 		}
-		switch b := one[0]; {
+		switch {
 		case b == 0x1b:
+			_, _, _ = readEscapeSequence(src)
 			fmt.Fprint(out, "\r\n")
 			return "", ErrPickCancelled
 		case b == '\r' || b == '\n':
@@ -138,12 +164,12 @@ func readPickLine(out io.Writer, readLine func() (string, error)) (string, error
 			}
 		case b == 0x7f || b == 0x08:
 			if len(buf) > 0 {
-				buf = buf[:len(buf)-1]
+				buf = dropLastRune(buf)
 				fmt.Fprint(out, "\b \b")
 			}
 		case b >= 0x20:
 			buf = append(buf, b)
-			_, _ = out.Write(one)
+			_, _ = out.Write([]byte{b})
 		}
 	}
 }

@@ -146,6 +146,49 @@ func TestToolActivityUsesSingleEditableBubble(t *testing.T) {
 	}
 }
 
+func TestOnToolResultIgnoredWhenInactive(t *testing.T) {
+	m := &mockMessenger{}
+	h := NewHandler(m, 42)
+	h.BeginTurn(context.Background())
+	h.OnToolCall("shell", "Run environment check")
+	h.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
+	if err := h.FinishTurn(); err != nil {
+		t.Fatalf("FinishTurn() error: %v", err)
+	}
+	sentBefore, editsBefore := len(m.sent), len(m.edits)
+	h.mu.Lock()
+	linesBefore := append([]string(nil), h.activityLines...)
+	h.mu.Unlock()
+
+	h.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
+
+	if len(m.sent) != sentBefore || len(m.edits) != editsBefore {
+		t.Fatalf("inactive OnToolResult sent/edited: sent %d -> %d, edits %d -> %d", sentBefore, len(m.sent), editsBefore, len(m.edits))
+	}
+	h.mu.Lock()
+	if len(h.activityLines) != len(linesBefore) {
+		t.Fatalf("activityLines = %v, want unchanged %v", h.activityLines, linesBefore)
+	}
+	for i := range linesBefore {
+		if h.activityLines[i] != linesBefore[i] {
+			t.Fatalf("activityLines[%d] = %q, want %q", i, h.activityLines[i], linesBefore[i])
+		}
+	}
+	h.mu.Unlock()
+
+	m2 := &mockMessenger{}
+	h2 := NewHandler(m2, 42)
+	h2.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
+	if len(m2.sent) != 0 || len(m2.edits) != 0 {
+		t.Fatalf("never-active OnToolResult sent/edited: sent = %v, edits = %v", m2.sent, m2.edits)
+	}
+	h2.mu.Lock()
+	defer h2.mu.Unlock()
+	if len(h2.activityLines) != 0 {
+		t.Fatalf("never-active activityLines = %v, want none", h2.activityLines)
+	}
+}
+
 func TestContentAfterToolUsesNewLowerBubble(t *testing.T) {
 	m := &mockMessenger{}
 	h := NewHandler(m, 42)

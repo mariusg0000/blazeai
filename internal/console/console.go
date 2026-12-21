@@ -2471,8 +2471,9 @@ func (c *Console) contentLead() string {
 var reLink = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 
 // reUnderscoreItalic matches _text_ only at word boundaries (space or line edge before/after _).
+// Groups: 1=prefix whitespace (or empty), 2=inner text, 3=suffix whitespace (or empty).
 // Prevents false positives in code identifiers like read_file.
-var reUnderscoreItalic = regexp.MustCompile(`(?:^|\s)_([^_]+)_(?:\s|$)`)
+var reUnderscoreItalic = regexp.MustCompile(`(^|\s)_([^_]+)_(\s|$)`)
 
 // renderInline strips or styles simple inline Markdown markers within a rendered line.
 func (c *Console) renderInline(text string) string {
@@ -2480,8 +2481,11 @@ func (c *Console) renderInline(text string) string {
 		return c.bold(s)
 	})
 	text = reUnderscoreItalic.ReplaceAllStringFunc(text, func(match string) string {
-		inner := match[1 : len(match)-1]
-		return c.color(colorItalic, inner)
+		parts := reUnderscoreItalic.FindStringSubmatch(match)
+		if len(parts) < 4 {
+			return match
+		}
+		return parts[1] + c.color(colorItalic, parts[2]) + parts[3]
 	})
 	text = c.toggleDelimited(text, "*", func(s string) string {
 		return c.color(colorItalic, s)

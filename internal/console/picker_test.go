@@ -100,6 +100,69 @@ func TestPickReadFailureCancels(t *testing.T) {
 	}
 }
 
+func TestDropLastRune(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", ""}, {"a", ""}, {"ab", "a"}, {"\u0103", ""}, {"\u0103\u0219", "\u0103"},
+	}
+	for _, tc := range cases {
+		if got := string(dropLastRune([]byte(tc.in))); got != tc.want {
+			t.Errorf("dropLastRune(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestReadPickFromSourceBackspaceMultibyte(t *testing.T) {
+	var out bytes.Buffer
+	got, err := readPickFromSource(scriptSource(append([]byte("\u0103"), 0x7f, '2', '\r')), &out)
+	if err != nil || got != "2" {
+		t.Fatalf("backspace multibyte = %q err %v, want 2 (whole rune removed)", got, err)
+	}
+	got, err = readPickFromSource(scriptSource(append([]byte("1\u0103"), 0x08, '\r')), &out)
+	if err != nil || got != "1" {
+		t.Fatalf("backspace after digit = %q err %v, want 1", got, err)
+	}
+}
+
+func TestReadPickFromSourceEscConsumesSequence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want int // bytes consumed incl. ESC
+	}{
+		{"csi", "\x1b[A1\r", 3},
+		{"ss3", "\x1bOH1\r", 3},
+		{"lone", "\x1b", 1},
+	} {
+		data := []byte(tc.in)
+		i := 0
+		src := byteSource{
+			next: func() (byte, error) {
+				if i >= len(data) {
+					return 0, io.EOF
+				}
+				v := data[i]
+				i++
+				return v, nil
+			},
+			try: func() (byte, bool, error) {
+				if i >= len(data) {
+					return 0, false, nil
+				}
+				v := data[i]
+				i++
+				return v, true, nil
+			},
+		}
+		var out bytes.Buffer
+		if _, err := readPickFromSource(src, &out); !errors.Is(err, ErrPickCancelled) {
+			t.Errorf("%s err = %v, want ErrPickCancelled", tc.name, err)
+		}
+		if i != tc.want {
+			t.Errorf("%s consumed = %d bytes, want %d", tc.name, i, tc.want)
+		}
+	}
+}
+
 // TestPickPaletteInvariant verifies the picker uses only the console palette:
 // no 256/true colors, no backgrounds, and no 30/37/90-97 foregrounds.
 func TestPickPaletteInvariant(t *testing.T) {

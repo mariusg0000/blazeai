@@ -90,16 +90,17 @@ func (r *Reader) injected() bool { return !r.isTTY && r.in != nil }
 
 // injectedSource binds the injected reader to a byteSource for the line core.
 //
-// WHAT:  try peeks one byte without consuming it, so a trailing lone Esc is detected at EOF.
+// WHAT:  try consumes one byte when present, matching the tty/script sources,
+// so a trailing lone Esc is detected at EOF (try reports none).
 func (r *Reader) injectedSource() byteSource {
 	return byteSource{
 		next: func() (byte, error) { return r.in.ReadByte() },
 		try: func() (byte, bool, error) {
-			b, err := r.in.Peek(1)
-			if err != nil || len(b) == 0 {
+			b, err := r.in.ReadByte()
+			if err != nil {
 				return 0, false, nil
 			}
-			return b[0], true, nil
+			return b, true, nil
 		},
 	}
 }
@@ -323,16 +324,33 @@ func readEscapeSequence(src byteSource) (seq []byte, lone bool, err error) {
 	}
 }
 
+// dropLastRune removes the whole last rune: lead byte plus continuation bytes.
+func dropLastRune(buf []byte) []byte {
+	n := len(buf)
+	for n > 0 && buf[n-1] >= 0x80 && buf[n-1] <= 0xbf {
+		n--
+	}
+	if n > 0 {
+		n--
+	}
+	return buf[:n]
+}
+
 // readLineCore reads one raw input line from src, echoing visibly or as masked bullets.
 //
 // WHAT:  Enter submits; Ctrl+C and lone Esc cancel; Ctrl+D on empty input is EOF.
 // Masked mode echoes one dim bullet per rune (UTF-8 continuation bytes get no mark),
 // Backspace removes the whole last rune and one mark, bracketed-paste markers
 // ESC[200~ / ESC[201~ are stripped (pasted text is accepted, masked), and other
-// escape sequences are ignored. No trailing newline is emitted: callers own the line.
+// escape sequences are ignored. All readLineCore callers are single-line
+// approval/masked prompts (the LineEditor handles paste separately), so while
+// inside bracketed paste embedded CR/LF are dropped — neither submit nor
+// insert — and ESC[201~ only exits paste mode; Enter outside paste submits.
+// No trailing newline is emitted: callers own the line.
 // PARAMS: echo — true echoes typed bytes unchanged; false masks.
 func readLineCore(src byteSource, emit func(string), echo bool) (string, error) {
 	var buf []byte
+	inPaste := false
 	for {
 		one, err := src.next()
 		if err != nil {
@@ -351,9 +369,17 @@ func readLineCore(src byteSource, emit func(string), echo bool) (string, error) 
 			}
 			// Bracketed paste markers and all other sequences are dropped;
 			// pasted characters arrive as ordinary bytes and are accepted.
-			_ = seq
+			switch string(seq) {
+			case "[200~":
+				inPaste = true
+			case "[201~":
+				inPaste = false
+			}
 			continue
 		case 0x0a, 0x0d:
+			if inPaste {
+				continue
+			}
 			return string(buf), nil
 		case 0x04:
 			if len(buf) == 0 {
@@ -361,15 +387,7 @@ func readLineCore(src byteSource, emit func(string), echo bool) (string, error) 
 			}
 		case 0x7f, 0x08:
 			if len(buf) > 0 {
-				// Remove the whole last rune: lead byte plus continuation bytes.
-				n := len(buf)
-				for n > 0 && buf[n-1] >= 0x80 && buf[n-1] <= 0xbf {
-					n--
-				}
-				if n > 0 {
-					n--
-				}
-				buf = buf[:n]
+				buf = dropLastRune(buf)
 				emit("\b \b")
 			}
 		default:

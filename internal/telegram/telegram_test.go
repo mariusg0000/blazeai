@@ -28,6 +28,7 @@ type mockUpdateClient struct {
 	updatesCalls []struct {
 		offset  int
 		timeout int
+		limit   int
 	}
 	updates    []Update
 	errs       []error
@@ -42,11 +43,12 @@ type mockUpdateClient struct {
 	downloadPaths []string
 }
 
-func (m *mockUpdateClient) GetUpdates(_ context.Context, offset int, timeoutSeconds int) ([]Update, error) {
+func (m *mockUpdateClient) GetUpdates(_ context.Context, offset int, timeoutSeconds int, limit int) ([]Update, error) {
 	m.updatesCalls = append(m.updatesCalls, struct {
 		offset  int
 		timeout int
-	}{offset: offset, timeout: timeoutSeconds})
+		limit   int
+	}{offset: offset, timeout: timeoutSeconds, limit: limit})
 	if len(m.errs) > 0 {
 		err := m.errs[0]
 		m.errs = m.errs[1:]
@@ -109,8 +111,41 @@ func (m *mockUpdateClient) Download(_ context.Context, filePath string) ([]byte,
 	return m.downloadData, nil
 }
 
+// drainTestClient paginates pending updates by offset/limit like Telegram: updates below offset are confirmed.
+type drainTestClient struct {
+	mockUpdateClient
+	pending []Update
+	calls   []struct {
+		offset  int
+		timeout int
+		limit   int
+	}
+}
+
+func (c *drainTestClient) GetUpdates(_ context.Context, offset int, timeoutSeconds int, limit int) ([]Update, error) {
+	c.calls = append(c.calls, struct {
+		offset  int
+		timeout int
+		limit   int
+	}{offset: offset, timeout: timeoutSeconds, limit: limit})
+	if limit <= 0 {
+		limit = getUpdatesLimit
+	}
+	var out []Update
+	for _, update := range c.pending {
+		if update.UpdateID < offset {
+			continue
+		}
+		out = append(out, update)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 func TestDrainPendingUpdatesUsesLatestUpdateID(t *testing.T) {
-	client := &mockUpdateClient{updates: []Update{{UpdateID: 41}, {UpdateID: 44}, {UpdateID: 43}}}
+	client := &drainTestClient{pending: []Update{{UpdateID: 41}, {UpdateID: 44}, {UpdateID: 43}}}
 	offset, err := drainPendingUpdates(context.Background(), client)
 	if err != nil {
 		t.Fatalf("drainPendingUpdates() error: %v", err)
@@ -118,22 +153,74 @@ func TestDrainPendingUpdatesUsesLatestUpdateID(t *testing.T) {
 	if offset != 45 {
 		t.Fatalf("offset = %d, want 45", offset)
 	}
-	if len(client.updatesCalls) != 1 {
-		t.Fatalf("GetUpdates calls = %d, want 1", len(client.updatesCalls))
+	if len(client.calls) != 2 {
+		t.Fatalf("GetUpdates calls = %d, want 2 (batch then empty)", len(client.calls))
 	}
-	if client.updatesCalls[0].offset != 0 || client.updatesCalls[0].timeout != startupDrainTimeoutSeconds {
-		t.Fatalf("GetUpdates args = (%d,%d), want (0,%d)", client.updatesCalls[0].offset, client.updatesCalls[0].timeout, startupDrainTimeoutSeconds)
+	wantOffsets := []int{0, 45}
+	for i, call := range client.calls {
+		if call.offset != wantOffsets[i] || call.timeout != startupDrainTimeoutSeconds || call.limit != getUpdatesLimit {
+			t.Fatalf("GetUpdates call %d args = (%d,%d,%d), want (%d,%d,%d)", i, call.offset, call.timeout, call.limit, wantOffsets[i], startupDrainTimeoutSeconds, getUpdatesLimit)
+		}
 	}
 }
 
 func TestDrainPendingUpdatesWithNoUpdatesStartsAtZero(t *testing.T) {
-	client := &mockUpdateClient{}
+	client := &drainTestClient{}
 	offset, err := drainPendingUpdates(context.Background(), client)
 	if err != nil {
 		t.Fatalf("drainPendingUpdates() error: %v", err)
 	}
 	if offset != 0 {
 		t.Fatalf("offset = %d, want 0", offset)
+	}
+	if len(client.calls) != 1 {
+		t.Fatalf("GetUpdates calls = %d, want 1 (no loop on empty batch)", len(client.calls))
+	}
+}
+
+func TestDrainPendingUpdatesConsumesMultipleBatches(t *testing.T) {
+	var pending []Update
+	for id := 1; id <= 250; id++ {
+		pending = append(pending, Update{UpdateID: id})
+	}
+	client := &drainTestClient{pending: pending}
+	offset, err := drainPendingUpdates(context.Background(), client)
+	if err != nil {
+		t.Fatalf("drainPendingUpdates() error: %v", err)
+	}
+	if offset != 251 {
+		t.Fatalf("offset = %d, want 251", offset)
+	}
+	wantOffsets := []int{0, 101, 201, 251}
+	if len(client.calls) != len(wantOffsets) {
+		t.Fatalf("GetUpdates calls = %d, want %d", len(client.calls), len(wantOffsets))
+	}
+	for i, call := range client.calls {
+		if call.offset != wantOffsets[i] || call.timeout != startupDrainTimeoutSeconds || call.limit != getUpdatesLimit {
+			t.Fatalf("GetUpdates call %d args = (%d,%d,%d), want (%d,%d,%d)", i, call.offset, call.timeout, call.limit, wantOffsets[i], startupDrainTimeoutSeconds, getUpdatesLimit)
+		}
+	}
+}
+
+func TestDrainPendingUpdatesStopsWhenBatchMakesNoProgress(t *testing.T) {
+	// mockUpdateClient returns the same batch regardless of offset, so the second
+	// batch (ids 41,44 at offset 45) advances nothing and must end the drain.
+	client := &mockUpdateClient{updates: []Update{{UpdateID: 41}, {UpdateID: 44}}}
+	offset, err := drainPendingUpdates(context.Background(), client)
+	if err != nil {
+		t.Fatalf("drainPendingUpdates() error: %v", err)
+	}
+	if offset != 45 {
+		t.Fatalf("offset = %d, want 45", offset)
+	}
+	if len(client.updatesCalls) != 2 {
+		t.Fatalf("GetUpdates calls = %d, want 2 (progress batch then no-progress stop)", len(client.updatesCalls))
+	}
+	wantOffsets := []int{0, 45}
+	for i, call := range client.updatesCalls {
+		if call.offset != wantOffsets[i] || call.timeout != startupDrainTimeoutSeconds || call.limit != getUpdatesLimit {
+			t.Fatalf("GetUpdates call %d args = (%d,%d,%d), want (%d,%d,%d)", i, call.offset, call.timeout, call.limit, wantOffsets[i], startupDrainTimeoutSeconds, getUpdatesLimit)
+		}
 	}
 }
 
@@ -254,7 +341,7 @@ func TestGetUpdatesWithRetryRetriesTransientError(t *testing.T) {
 		updates: []Update{{UpdateID: 7}},
 	}
 
-	updates, err := getUpdatesWithRetry(context.Background(), client, 15, pollingTimeoutSeconds, 0)
+	updates, err := getUpdatesWithRetry(context.Background(), client, 15, pollingTimeoutSeconds, 0, getUpdatesLimit)
 	if err != nil {
 		t.Fatalf("getUpdatesWithRetry() error: %v", err)
 	}
@@ -267,12 +354,15 @@ func TestGetUpdatesWithRetryRetriesTransientError(t *testing.T) {
 	if client.updatesCalls[0].offset != 15 || client.updatesCalls[0].timeout != pollingTimeoutSeconds {
 		t.Fatalf("first GetUpdates args = (%d,%d), want (15,%d)", client.updatesCalls[0].offset, client.updatesCalls[0].timeout, pollingTimeoutSeconds)
 	}
+	if client.updatesCalls[0].limit != getUpdatesLimit {
+		t.Fatalf("first GetUpdates limit = %d, want %d", client.updatesCalls[0].limit, getUpdatesLimit)
+	}
 }
 
 func TestGetUpdatesWithRetryStopsOnNonRetryableError(t *testing.T) {
 	client := &mockUpdateClient{defaultErr: errors.New("telegram getUpdates failed: unauthorized")}
 
-	_, err := getUpdatesWithRetry(context.Background(), client, 3, pollingTimeoutSeconds, 0)
+	_, err := getUpdatesWithRetry(context.Background(), client, 3, pollingTimeoutSeconds, 0, getUpdatesLimit)
 	if err == nil {
 		t.Fatal("getUpdatesWithRetry() error = nil, want non-retryable error")
 	}
@@ -345,7 +435,7 @@ func TestGetUpdatesWithRetryRetries429ThenSucceeds(t *testing.T) {
 		errs:    []error{&httpStatusError{statusCode: http.StatusTooManyRequests, retryAfter: time.Millisecond}, nil},
 		updates: []Update{{UpdateID: 9}},
 	}
-	updates, err := getUpdatesWithRetry(context.Background(), client, 3, pollingTimeoutSeconds, 0)
+	updates, err := getUpdatesWithRetry(context.Background(), client, 3, pollingTimeoutSeconds, 0, getUpdatesLimit)
 	if err != nil {
 		t.Fatalf("getUpdatesWithRetry() error: %v", err)
 	}
@@ -398,6 +488,89 @@ func TestDoJSONRequestReturnsTypedStatusError(t *testing.T) {
 	}
 }
 
+func TestDoJSONRequestRejectsOversizedResponseBody(t *testing.T) {
+	payload := `{"ok":true,"result":[]}`
+	payload += strings.Repeat(" ", maxTelegramJSONResponseSize+1-len(payload))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer server.Close()
+	client := &BotClient{baseURL: server.URL, httpClient: server.Client()}
+	_, err := client.GetUpdates(context.Background(), 0, 0, getUpdatesLimit)
+	if err == nil {
+		t.Fatal("GetUpdates() error = nil, want oversized response error")
+	}
+	want := fmt.Sprintf("telegram getUpdates response exceeds %d byte limit", maxTelegramJSONResponseSize)
+	if err.Error() != want {
+		t.Fatalf("GetUpdates() error = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestDoJSONRequestBoundsErrorBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(strings.Repeat("a", maxTelegramJSONResponseSize+1)))
+	}))
+	defer server.Close()
+	client := &BotClient{baseURL: server.URL, httpClient: server.Client()}
+	_, err := client.doJSONRequest(context.Background(), "getUpdates", nil)
+	if err == nil {
+		t.Fatal("doJSONRequest() error = nil, want typed status error")
+	}
+	var statusErr *httpStatusError
+	if !errors.As(err, &statusErr) {
+		t.Fatalf("doJSONRequest() error = %T, want *httpStatusError", err)
+	}
+	if statusErr.statusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", statusErr.statusCode, http.StatusInternalServerError)
+	}
+	prefix := "telegram getUpdates returned status 500: "
+	if len(err.Error()) > len(prefix)+maxTelegramErrorBodySize {
+		t.Fatalf("error length = %d, want <= %d", len(err.Error()), len(prefix)+maxTelegramErrorBodySize)
+	}
+}
+
+func TestDownloadBoundsErrorBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(strings.Repeat("a", maxTelegramErrorBodySize+4096)))
+	}))
+	defer server.Close()
+	client := &BotClient{fileBaseURL: server.URL, httpClient: server.Client()}
+	_, err := client.Download(context.Background(), "photos/x.jpg")
+	if err == nil {
+		t.Fatal("Download() error = nil, want status error")
+	}
+	prefix := "telegram file download returned status 500: "
+	if !strings.HasPrefix(err.Error(), prefix) {
+		t.Fatalf("Download() error = %q, want prefix %q", err.Error(), prefix)
+	}
+	if len(err.Error()) > len(prefix)+maxTelegramErrorBodySize {
+		t.Fatalf("error length = %d, want <= %d", len(err.Error()), len(prefix)+maxTelegramErrorBodySize)
+	}
+}
+
+func TestBotClientGetUpdatesSendsLimit(t *testing.T) {
+	limitCh := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		limitCh <- r.Form.Get("limit")
+		_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+	}))
+	defer server.Close()
+	client := &BotClient{baseURL: server.URL, httpClient: server.Client()}
+	updates, err := client.GetUpdates(context.Background(), 7, 3, getUpdatesLimit)
+	if err != nil {
+		t.Fatalf("GetUpdates() error: %v", err)
+	}
+	if len(updates) != 0 {
+		t.Fatalf("updates = %+v, want none", updates)
+	}
+	if got := <-limitCh; got != fmt.Sprintf("%d", getUpdatesLimit) {
+		t.Fatalf("limit form value = %q, want %d", got, getUpdatesLimit)
+	}
+}
+
 func TestGetUpdatesWithRetryRetriesReal429Response(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -411,7 +584,7 @@ func TestGetUpdatesWithRetryRetriesReal429Response(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &BotClient{baseURL: server.URL, httpClient: server.Client()}
-	updates, err := getUpdatesWithRetry(context.Background(), client, 5, pollingTimeoutSeconds, 0)
+	updates, err := getUpdatesWithRetry(context.Background(), client, 5, pollingTimeoutSeconds, 0, getUpdatesLimit)
 	if err != nil {
 		t.Fatalf("getUpdatesWithRetry() error: %v", err)
 	}
@@ -449,7 +622,7 @@ func newTurnTestClient(stopped chan<- struct{}, steps ...pollStep) *turnTestClie
 	return &turnTestClient{steps: append([]pollStep{{}}, steps...), stopped: stopped}
 }
 
-func (c *turnTestClient) GetUpdates(ctx context.Context, _ int, _ int) ([]Update, error) {
+func (c *turnTestClient) GetUpdates(ctx context.Context, _ int, _ int, _ int) ([]Update, error) {
 	if c.next >= len(c.steps) {
 		<-ctx.Done()
 		return nil, ctx.Err()
