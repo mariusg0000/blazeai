@@ -7,6 +7,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +19,9 @@ import (
 )
 
 const (
-	messageFlushInterval = 500 * time.Millisecond
-	maxTelegramTextSize  = 3500
+	messageFlushInterval    = 500 * time.Millisecond
+	maxTelegramTextSize     = 3500
+	maxTelegramMessageRunes = 4096
 )
 
 var typingActionInterval = 4 * time.Second
@@ -492,9 +494,7 @@ func (h *Handler) flushActivityNow() {
 		return
 	}
 	if client == nil {
-		h.mu.Lock()
-		h.setErrLocked(fmt.Errorf("telegram handler client is nil"))
-		h.mu.Unlock()
+		log.Printf("telegram handler: dropping activity message: nil client")
 		return
 	}
 	if ctx == nil {
@@ -513,9 +513,7 @@ func (h *Handler) flushActivityNow() {
 	}
 	newMessageID, err := client.SendMessage(ctx, chatID, text)
 	if err != nil {
-		h.mu.Lock()
-		h.setErrLocked(fmt.Errorf("cannot send telegram activity message: %w", err))
-		h.mu.Unlock()
+		log.Printf("telegram handler: dropping activity message: activity send failure: %v", err)
 		return
 	}
 	h.mu.Lock()
@@ -531,18 +529,15 @@ func (h *Handler) sendNotice(text string) {
 	ctx := h.ctx
 	h.mu.Unlock()
 	if client == nil {
-		h.mu.Lock()
-		h.setErrLocked(fmt.Errorf("telegram handler client is nil"))
-		h.mu.Unlock()
+		log.Printf("telegram handler: dropping notice: nil client")
 		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, err := client.SendMessage(ctx, chatID, text); err != nil {
-		h.mu.Lock()
-		h.setErrLocked(fmt.Errorf("cannot send telegram notice: %w", err))
-		h.mu.Unlock()
+	if _, err := client.SendMessage(ctx, chatID, truncateTelegramMessage(text)); err != nil {
+		log.Printf("telegram handler: dropping notice: notice send failure: %v", err)
+		return
 	}
 }
 
@@ -592,7 +587,64 @@ func buildActivityMessage(lines []string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "🛠 Activity\n" + strings.Join(lines, "\n")
+	header := "🛠 Activity\n"
+	full := header + strings.Join(lines, "\n")
+	if utf8.RuneCountInString(full) <= maxTelegramMessageRunes {
+		return full
+	}
+	markerFor := func(n int) string {
+		return fmt.Sprintf("\u2026 %d earlier lines omitted", n)
+	}
+	// Reserve worst-case marker space (count=len(lines) has max digits), keep tail lines fitting remaining budget.
+	reserve := utf8.RuneCountInString(markerFor(len(lines))) + 1
+	budget := maxTelegramMessageRunes - utf8.RuneCountInString(header) - reserve
+	if budget < 0 {
+		budget = 0
+	}
+	used := 0
+	start := len(lines)
+	for start > 0 {
+		need := utf8.RuneCountInString(lines[start-1])
+		if start < len(lines) {
+			need++
+		}
+		if used+need > budget {
+			break
+		}
+		used += need
+		start--
+	}
+	marker := markerFor(start)
+	if start == len(lines) {
+		avail := maxTelegramMessageRunes - utf8.RuneCountInString(header) - utf8.RuneCountInString(marker) - 1
+		if avail < 0 {
+			avail = 0
+		}
+		return header + marker + "\n" + lastRunes(lines[len(lines)-1], avail)
+	}
+	return header + marker + "\n" + strings.Join(lines[start:], "\n")
+}
+
+// truncateTelegramMessage caps text at the Bot API limit, keeping the head and marking truncation at the tail.
+func truncateTelegramMessage(text string) string {
+	if utf8.RuneCountInString(text) <= maxTelegramMessageRunes {
+		return text
+	}
+	marker := "\n\u2026 truncated"
+	runes := []rune(text)
+	keep := maxTelegramMessageRunes - utf8.RuneCountInString(marker)
+	return string(runes[:keep]) + marker
+}
+
+func lastRunes(text string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) <= n {
+		return text
+	}
+	return string(runes[len(runes)-n:])
 }
 
 func formatPendingToolLine(name string, args string) string {

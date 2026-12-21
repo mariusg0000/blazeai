@@ -4,6 +4,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,6 +16,8 @@ import (
 
 type mockMessenger struct {
 	mu          sync.Mutex
+	sendErr     error
+	editErr     error
 	nextID      int
 	sent        []string
 	edits       []string
@@ -29,6 +32,9 @@ type mockMessenger struct {
 func (m *mockMessenger) SendMessage(_ context.Context, _ int64, text string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.sendErr != nil {
+		return 0, m.sendErr
+	}
 	m.nextID++
 	m.sent = append(m.sent, text)
 	m.ids = append(m.ids, m.nextID)
@@ -38,6 +44,9 @@ func (m *mockMessenger) SendMessage(_ context.Context, _ int64, text string) (in
 func (m *mockMessenger) EditMessage(_ context.Context, _ int64, messageID int, text string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.editErr != nil {
+		return m.editErr
+	}
 	m.edits = append(m.edits, fmt.Sprintf("%d:%s", messageID, text))
 	return nil
 }
@@ -446,5 +455,75 @@ func TestSummarizeToolArgsMultibyte(t *testing.T) {
 	}
 	if got := summarizeToolArgs(strings.Repeat("a", 90)); got != strings.Repeat("a", 90) {
 		t.Fatalf("summarizeToolArgs 90 ASCII = %q, want unchanged", got)
+	}
+}
+
+func TestBuildActivityMessageExceedingLimitKeepsTailWithMarker(t *testing.T) {
+	lines := make([]string, 100)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line-%03d %s", i, strings.Repeat("a", 80))
+	}
+	out := buildActivityMessage(lines)
+	if got := utf8.RuneCountInString(out); got > 4096 {
+		t.Fatalf("activity runes = %d, want <= 4096", got)
+	}
+	if !utf8.ValidString(out) {
+		t.Fatalf("activity invalid UTF-8: %q", out[:80])
+	}
+	if !strings.Contains(out, lines[99]) {
+		t.Fatalf("activity missing tail line %q", lines[99])
+	}
+	var dropped int
+	if _, err := fmt.Sscanf(out, "🛠 Activity\n… %d earlier lines omitted", &dropped); err != nil || dropped <= 0 {
+		t.Fatalf("marker dropped = %d err = %v, want positive marker", dropped, err)
+	}
+	if !strings.Contains(out, lines[dropped]) {
+		t.Fatalf("first kept line %q missing (dropped=%d)", lines[dropped], dropped)
+	}
+	if dropped > 0 && strings.Contains(out, lines[dropped-1]) {
+		t.Fatalf("dropped tail boundary line %q present (dropped=%d)", lines[dropped-1], dropped)
+	}
+	if strings.Contains(out, lines[0]) {
+		t.Fatalf("activity contains dropped first line %q", lines[0])
+	}
+}
+
+func TestBuildActivityMessageSingleLongLineKeepsTail(t *testing.T) {
+	line := strings.Repeat("é", 5000) + "END"
+	out := buildActivityMessage([]string{line})
+	if got := utf8.RuneCountInString(out); got > 4096 {
+		t.Fatalf("activity runes = %d, want <= 4096", got)
+	}
+	if !utf8.ValidString(out) {
+		t.Fatalf("activity invalid UTF-8")
+	}
+	if !strings.HasSuffix(out, "END") {
+		t.Fatalf("activity must keep end of long line, tail = %q", out[max(0, len(out)-40):])
+	}
+}
+
+func TestSendNoticeTruncatesToLimit(t *testing.T) {
+	m := &mockMessenger{}
+	h := NewHandler(m, 42)
+	h.OnSystem(strings.Repeat("b", 5000))
+	if len(m.sent) != 1 {
+		t.Fatalf("sent = %d, want 1 notice", len(m.sent))
+	}
+	if got := utf8.RuneCountInString(m.sent[0]); got > 4096 {
+		t.Fatalf("notice runes = %d, want <= 4096", got)
+	}
+	if !strings.HasPrefix(m.sent[0], "⚡ ") || !strings.HasSuffix(m.sent[0], "… truncated") {
+		t.Fatalf("notice head/tail marker wrong: prefix %q suffix %q", m.sent[0][:12], m.sent[0][len(m.sent[0])-24:])
+	}
+}
+
+func TestActivityAndNoticeSendFailureNotFatal(t *testing.T) {
+	m := &mockMessenger{sendErr: errors.New("send boom"), editErr: errors.New("edit boom")}
+	h := NewHandler(m, 42)
+	h.BeginTurn(context.Background())
+	h.OnToolCall("shell", "check")
+	h.OnSystem("job done")
+	if err := h.FinishTurn(); err != nil {
+		t.Fatalf("FinishTurn() error = %v, want nil (activity/notice transport failure drops message only)", err)
 	}
 }

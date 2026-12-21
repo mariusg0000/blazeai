@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -399,5 +402,49 @@ func TestShellArgsBackgroundFlag(t *testing.T) {
 	fg, err := ParseToolCallArgs[ShellArgs](json.RawMessage(`{"purpose":"p","command":"c"}`))
 	if err != nil || fg.Background {
 		t.Fatalf("foreground args = %+v, err %v", fg, err)
+	}
+}
+
+// TestShellExecuteTimeoutSetsidDescendantHoldingPipes verifies timeout returns promptly even when
+// a setsid descendant (outside the killed process group) keeps the stdout/stderr pipes open.
+func TestShellExecuteTimeoutSetsidDescendantHoldingPipes(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("setsid descendant test is Linux-specific")
+	}
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid not available")
+	}
+	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
+	t.Cleanup(func() {
+		data, err := os.ReadFile(pidFile)
+		if err != nil {
+			return
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil || pid <= 0 {
+			return
+		}
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	})
+	command := fmt.Sprintf("setsid sh -c 'echo $$ > %s; exec sleep 60' & echo started; sleep 30", pidFile)
+	start := time.Now()
+	resultCh := make(chan string, 1)
+	go func() {
+		resultCh <- executeShell(context.Background(), platform.Linux, command, "", nil, 1)
+	}()
+
+	select {
+	case result := <-resultCh:
+		if elapsed := time.Since(start); elapsed >= 15*time.Second {
+			t.Errorf("Execute() took %v, want < 15s despite setsid descendant holding pipes", elapsed)
+		}
+		if !strings.HasPrefix(result, "timeout 1s exceeded") {
+			t.Errorf("Execute() = %q, want timeout output", result)
+		}
+		if !strings.Contains(result, "started") {
+			t.Errorf("Execute() = %q, want partial stdout", result)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("Execute() hung with setsid descendant holding pipes after timeout")
 	}
 }

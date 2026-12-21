@@ -213,6 +213,10 @@ func executeShell(ctx context.Context, osName platform.OS, command, workDir stri
 	limiter := &shellOutputLimiter{maxBytes: MaxShellOutputBytes}
 	cmd.Stdout = &limitedStreamWriter{buffer: &stdout, limiter: limiter}
 	cmd.Stderr = &limitedStreamWriter{buffer: &stderr, limiter: limiter}
+	// A descendant that leaves the process group (setsid) escapes the group kill and can keep the
+	// stdout/stderr pipes open after the shell exits or is killed; WaitDelay bounds Wait so the
+	// call returns instead of blocking on pipe EOF from such a descendant.
+	cmd.WaitDelay = 2 * time.Second
 
 	if err := cmd.Start(); err != nil {
 		return formatShellError("%v", err) + fmt.Sprintf("\nstdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())

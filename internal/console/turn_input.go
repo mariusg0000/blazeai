@@ -3,7 +3,10 @@
 // Layer: console transport input boundary. Dependencies: time.
 package console
 
-import "time"
+import (
+	"sync/atomic"
+	"time"
+)
 
 // escWindow is how long a lone ESC byte must stay unfollowed to count as the ESC key.
 const escWindow = 50 * time.Millisecond
@@ -114,8 +117,17 @@ func (d *escDetector) Feed(data []byte, now time.Time) []turnKey {
 //
 // WHAT: Exposes an abort event, Ctrl+Up/Down key events (buffered; dropped when full), and a cleanup operation.
 // HOW: Platform-specific implementations put the terminal into a temporary input mode.
+// While paused (an approval/secret prompt owns the terminal) the read loop
+// performs zero reads from the input, so every typed byte reaches the prompt.
 type turnAbortWatcher struct {
 	aborted <-chan struct{}
 	keys    <-chan turnKey
 	stop    func() error
+	paused  atomic.Bool
 }
+
+// pause stops the watcher from reading input until resume is called.
+func (w *turnAbortWatcher) pause() { w.paused.Store(true) }
+
+// resume lets the watcher read input again after pause.
+func (w *turnAbortWatcher) resume() { w.paused.Store(false) }

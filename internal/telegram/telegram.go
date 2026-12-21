@@ -267,7 +267,7 @@ func (l *turnLoop) handleUpdate(update Update) error {
 	if strings.HasPrefix(text, "/") {
 		handled, response, err := HandleCommand(l.ctx, text, l.agent, l.cfg, l.state, l.statePath, l.bridgePath)
 		if err != nil {
-			if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, "error: "+err.Error()); sendErr != nil {
+			if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
 				return fmt.Errorf("telegram command failed: %v; cannot send error to chat: %w", err, sendErr)
 			}
 			return nil
@@ -284,7 +284,7 @@ func (l *turnLoop) handleUpdate(update Update) error {
 
 	handled, response, err := HandleModelSelection(text, l.agent, l.cfg, l.state, l.statePath)
 	if err != nil {
-		if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, "error: "+err.Error()); sendErr != nil {
+		if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
 			return fmt.Errorf("telegram model selection failed: %v; cannot send error to chat: %w", err, sendErr)
 		}
 		return nil
@@ -319,7 +319,7 @@ func (l *turnLoop) handleBusy(message *Message) error {
 func (l *turnLoop) handlePhoto(message *Message) error {
 	path, err := saveTelegramPhoto(l.ctx, l.client, l.agent.Session.Folder, message.Photo)
 	if err != nil {
-		if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, "error: "+err.Error()); sendErr != nil {
+		if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
 			return fmt.Errorf("telegram photo failed: %v; cannot send error to chat: %w", err, sendErr)
 		}
 		return nil
@@ -374,7 +374,7 @@ func (l *turnLoop) runTurn(ctx context.Context, turn *activeTurn, run func(conte
 	case errors.Is(turnErr, runtime.ErrTurnAborted):
 		reply = turnStoppedReply
 	default:
-		reply = "error: " + turnErr.Error()
+		reply = truncateTelegramMessage("error: " + turnErr.Error())
 	}
 	if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, reply); sendErr != nil {
 		l.fatal <- fmt.Errorf("cannot send telegram turn reply: %w", sendErr)

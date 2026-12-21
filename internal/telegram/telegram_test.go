@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/runtime"
@@ -958,5 +959,38 @@ func TestPollingBusyReplyDropsInputDuringTurn(t *testing.T) {
 	}
 	if n := client.photoLookups(); n != 0 {
 		t.Fatalf("photo downloads during turn = %d, want 0", n)
+	}
+}
+
+func TestRunTurnActivityFailureRepliesTruncatedErrorNotFatal(t *testing.T) {
+	client := &turnTestClient{stopped: make(chan struct{}, 1)}
+	h := NewHandler(&mockMessenger{sendErr: errors.New("send boom")}, 42)
+	loop := &turnLoop{
+		ctx:       context.Background(),
+		client:    client,
+		bridgeCfg: &BridgeConfig{AllowedChatID: 42},
+		handler:   h,
+		fatal:     make(chan error, 1),
+	}
+	turn := &activeTurn{cancel: func() {}, idle: make(chan struct{}), done: make(chan struct{})}
+	longErr := errors.New("provider failed: " + strings.Repeat("x", 5000))
+	loop.runTurn(context.Background(), turn, func(context.Context) error {
+		h.OnToolCall("shell", "check")
+		return longErr
+	})
+	select {
+	case err := <-loop.fatal:
+		t.Fatalf("fatal = %v, want none (activity failure must not propagate)", err)
+	default:
+	}
+	sent := client.sentTexts()
+	if len(sent) != 1 {
+		t.Fatalf("replies = %d %q, want 1 truncated turn-error reply", len(sent), sent)
+	}
+	if got := utf8.RuneCountInString(sent[0]); got > 4096 {
+		t.Fatalf("reply runes = %d, want <= 4096", got)
+	}
+	if !strings.HasPrefix(sent[0], "error: provider failed: ") || !strings.HasSuffix(sent[0], "… truncated") {
+		t.Fatalf("reply = %q..., want error head + truncation marker", sent[0][:40])
 	}
 }

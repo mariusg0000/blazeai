@@ -132,28 +132,32 @@ type Console struct {
 	lineOpen                 bool
 	toolsStarted             bool
 	turnAborting             atomic.Bool
-	lastToolArgs             string
-	openToolName             string
-	lastWorkerPurpose        string // purpose of the latest worker call; its row closes at call time, so a closed-row ERROR result reuses it
-	agentToolAgent           string
-	spinnerActive            bool
-	spinnerVisible           bool
-	spinnerFrame             int
-	spinnerWidth             int
-	spinnerInterval          time.Duration
-	spinnerLabel             string
-	spinnerStop              chan struct{}
-	spinnerDone              chan struct{}
-	statusPhase              string
-	statusTool               string
-	statusDeadline           time.Time
-	pendingRepairContext     string
-	barPinned                bool
-	barHeight                int
-	barRows                  int
-	plainBar                 bool
-	statusBarHeightFn        func() int
-	terminalWidthFn          func() int // test seam; nil reads the terminal
+	// escWatcher is the active turn's ESC watcher, nil outside a turn. Prompt
+	// code on the turn goroutine loads it to pause stdin reads while a prompt
+	// owns the terminal; atomic because the turn goroutine is not runAgentRun's.
+	escWatcher           atomic.Pointer[turnAbortWatcher]
+	lastToolArgs         string
+	openToolName         string
+	lastWorkerPurpose    string // purpose of the latest worker call; its row closes at call time, so a closed-row ERROR result reuses it
+	agentToolAgent       string
+	spinnerActive        bool
+	spinnerVisible       bool
+	spinnerFrame         int
+	spinnerWidth         int
+	spinnerInterval      time.Duration
+	spinnerLabel         string
+	spinnerStop          chan struct{}
+	spinnerDone          chan struct{}
+	statusPhase          string
+	statusTool           string
+	statusDeadline       time.Time
+	pendingRepairContext string
+	barPinned            bool
+	barHeight            int
+	barRows              int
+	plainBar             bool
+	statusBarHeightFn    func() int
+	terminalWidthFn      func() int // test seam; nil reads the terminal
 	// readApproval overrides the approval input for kill confirmations; nil uses Reader.
 	readApproval func(context.Context) (string, error)
 	// readApprovalLineFn overrides the typed sudo approval line read; nil uses Reader.ReadApprovalLine.
@@ -1817,6 +1821,10 @@ func (c *Console) RequestSudoApproval(ctx context.Context, command string) (appr
 		fmt.Fprintln(c.Out, c.sudoAutoLine(command, width))
 		return true, c.cachedSudoPassword, nil
 	}
+	// The prompt reads the terminal itself; pause the turn watcher so it cannot
+	// consume prompt bytes or turn a prompt ESC into a turn abort.
+	resume := c.pauseTurnWatcher()
+	defer resume()
 	fmt.Fprintln(c.Out, c.color(colorRed, "sudo ")+c.color(colorFgRed, strings.Repeat("─", max(width-5, 0))))
 	c.renderBlockCommand(command, "sudo")
 	fmt.Fprintln(c.Out, "  "+c.color(colorDim, strings.Repeat("┄", max(width-2, 0))))
@@ -1971,6 +1979,10 @@ func (c *Console) sudoAutoLine(command string, width int) string {
 func (c *Console) RequestSecret(ctx context.Context, command string) (value string, err error) {
 	c.lockOutput()
 	defer c.unlockOutput()
+	// Same terminal ownership as RequestSudoApproval: pause the turn watcher
+	// for the whole block so prompt bytes and ESC reach only this prompt.
+	resume := c.pauseTurnWatcher()
+	defer resume()
 	c.ensureLineBreakBeforeBlock()
 	width := c.proseWidth()
 	fmt.Fprintln(c.Out, c.color(colorOrange, "secret ")+c.color(colorFgYellow, strings.Repeat("─", max(width-7, 0))))
@@ -1998,6 +2010,20 @@ func (c *Console) RequestSecret(ctx context.Context, command string) (value stri
 		return "", err
 	}
 	return value, nil
+}
+
+// pauseTurnWatcher pauses the active turn's ESC watcher and returns its resume.
+//
+// WHAT: No-op (already-resumed func) when no turn watcher is active, e.g. a
+// prompt outside a turn; the watcher pointer is atomic because prompts run on
+// the turn goroutine while runAgentRun owns the watcher lifecycle.
+func (c *Console) pauseTurnWatcher() func() {
+	w := c.escWatcher.Load()
+	if w == nil {
+		return func() {}
+	}
+	w.pause()
+	return func() { w.resume() }
 }
 
 // readApprovalLine reads the typed sudo answer via the test seam or the Reader (visible echo, no trailing newline).
@@ -3010,7 +3036,9 @@ func (c *Console) runAgentRun(run func(context.Context) error, interrupts <-chan
 	if err != nil {
 		return err
 	}
+	c.escWatcher.Store(escWatcher)
 	defer func() {
+		c.escWatcher.Store(nil)
 		if stopErr := escWatcher.stop(); stopErr != nil && err == nil {
 			err = stopErr
 		}
