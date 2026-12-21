@@ -24,8 +24,11 @@ type sessionEntry struct {
 // PruneSessions deletes exec sessions beyond the keep most recent ones.
 //
 // WHAT: Removes sessions under root (exec/workers) that are not among the keep newest, are not running, and are not exempt. Exempt sessions survive beyond keep for this call only, so the retained count may exceed keep by the exempted ones.
-// HOW: A missing root is not an error. A session whose run.lock cannot be acquired is skipped; a removal failure is returned. Empty exempt names never match an entry.
+// HOW: A missing root is not an error. A negative keep is an error. A session whose run.lock cannot be acquired is skipped; a removal failure is returned. Empty exempt names never match an entry.
 func PruneSessions(root string, keep int, exempt ...string) error {
+	if keep < 0 {
+		return fmt.Errorf("keep must be non-negative: %d", keep)
+	}
 	exemptSet := make(map[string]bool, len(exempt))
 	for _, name := range exempt {
 		if name != "" {

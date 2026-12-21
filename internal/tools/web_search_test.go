@@ -171,6 +171,28 @@ func serperTool(t *testing.T, body string) *WebSearchTool {
 	return NewWebSearchTool(func() (string, string) { return "serper", "k" })
 }
 
+func TestWebSearchNilContext(t *testing.T) {
+	tool := NewWebSearchTool(func() (string, string) { return "duckduckgo", "" })
+	//lint:ignore SA1012 intentional nil context, audit LOW 22 regression test
+	if got := tool.Execute(nil, json.RawMessage(`{"purpose":"p","query":"q"}`)); got != "error: context is nil" {
+		t.Fatalf("Execute(nil ctx) = %q, want context error", got)
+	}
+	//lint:ignore SA1012 intentional nil context, audit LOW 22 regression test
+	if _, err := Search(nil, "duckduckgo", "", "q", 5); err == nil || !strings.Contains(err.Error(), "context is nil") {
+		t.Fatalf("Search(nil ctx) err = %v, want context error", err)
+	}
+}
+
+func TestSearchNegativeCountNoPanic(t *testing.T) {
+	withDDG(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<html><body><a class="result__a" href="https://example.com/">Example</a></body></html>`)
+	})
+	got, err := Search(context.Background(), "duckduckgo", "", "q", -1)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("Search(count=-1) = %v, %v, want empty results without panic", got, err)
+	}
+}
+
 func TestWebSearchToolCountOutOfRange(t *testing.T) {
 	tool := NewWebSearchTool(func() (string, string) { return "duckduckgo", "" })
 	for _, c := range []string{"0", "11", "-1"} {

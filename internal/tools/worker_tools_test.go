@@ -333,6 +333,29 @@ func TestWorkerArgsNameSchemaAndRoundTrip(t *testing.T) {
 	}
 }
 
+// TestValidateWorkerArgsPurposeRequired verifies empty and whitespace-only purpose are rejected before launch.
+func TestValidateWorkerArgsPurposeRequired(t *testing.T) {
+	want := "error: purpose is required; the worker was not started"
+	for _, purpose := range []string{"", "  "} {
+		if msg := ValidateWorkerArgs(WorkerArgs{Purpose: purpose, Task: "t", Name: "Generalist"}); msg != want {
+			t.Fatalf("purpose %q: ValidateWorkerArgs() = %q, want %q", purpose, msg, want)
+		}
+	}
+	called := false
+	tool := NewWorkerTool(func(context.Context, WorkerArgs) string { called = true; return "ok" })
+	if got := tool.Execute(context.Background(), json.RawMessage(`{"task":"t","name":"Generalist"}`)); got != want || called {
+		t.Fatalf("Execute() = %q called=%v, want purpose error without callback", got, called)
+	}
+}
+
+// TestWorkerDoneNilCallbackError verifies a nil completion callback returns an explicit error, not "completed".
+func TestWorkerDoneNilCallbackError(t *testing.T) {
+	tool := NewWorkerDoneTool(nil)
+	if got := tool.Execute(context.Background(), json.RawMessage(`{"status":"followup","answer":"x"}`)); got != "error: worker completion callback is not configured" {
+		t.Fatalf("Execute() = %q, want not-configured error", got)
+	}
+}
+
 // TestWorkerArgsBackgroundParsesAndValidates checks the background flag reaches the callback and
 // that ValidateWorkerArgs refuses an empty task or an out-of-range timeout before any launch.
 func TestWorkerArgsBackgroundParsesAndValidates(t *testing.T) {
@@ -351,17 +374,17 @@ func TestWorkerArgsBackgroundParsesAndValidates(t *testing.T) {
 		t.Fatalf("ValidateWorkerArgs(empty task) = %q", msg)
 	}
 	timeout := 4
-	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t", Name: "Generalist", Timeout: &timeout}); msg == "" {
+	if msg := ValidateWorkerArgs(WorkerArgs{Purpose: "p", Task: "t", Name: "Generalist", Timeout: &timeout}); msg == "" {
 		t.Fatal("ValidateWorkerArgs(timeout 4) = valid, want error")
 	}
 	wantNameErr := "error: name is required; pass a worker name from [WORKERS] (Generalist for the builtin worker); the worker was not started"
-	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t"}); msg != wantNameErr {
+	if msg := ValidateWorkerArgs(WorkerArgs{Purpose: "p", Task: "t"}); msg != wantNameErr {
 		t.Fatalf("ValidateWorkerArgs(empty name) = %q, want %q", msg, wantNameErr)
 	}
-	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t", Name: "  "}); msg != wantNameErr {
+	if msg := ValidateWorkerArgs(WorkerArgs{Purpose: "p", Task: "t", Name: "  "}); msg != wantNameErr {
 		t.Fatalf("ValidateWorkerArgs(blank name) = %q, want %q", msg, wantNameErr)
 	}
-	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t", Name: "Generalist"}); msg != "" {
+	if msg := ValidateWorkerArgs(WorkerArgs{Purpose: "p", Task: "t", Name: "Generalist"}); msg != "" {
 		t.Fatalf("ValidateWorkerArgs(valid) = %q, want empty", msg)
 	}
 }

@@ -39,6 +39,13 @@ func TestCompactToolFormatArgsFixedLabel(t *testing.T) {
 	}
 }
 
+func TestCompactToolNilRequestError(t *testing.T) {
+	tool := NewCompactTool(nil)
+	if got := tool.Execute(context.Background(), json.RawMessage(`{}`)); got != "error: compact request callback is not configured" {
+		t.Fatalf("Execute() = %q, want not-configured error", got)
+	}
+}
+
 func TestCompactToolExecuteSchedulesCompaction(t *testing.T) {
 	calls := 0
 	tool := NewCompactTool(func() { calls++ })

@@ -41,6 +41,16 @@ func TestJobsToolKillsInOrderAndReturnsCallbackErrors(t *testing.T) {
 	}
 }
 
+// TestJobsToolNilCallbacks checks nil list and kill callbacks return explicit errors instead of panicking.
+func TestJobsToolNilCallbacks(t *testing.T) {
+	if got := NewJobsTool(nil, func(int) error { return nil }).Execute(context.Background(), json.RawMessage(`{}`)); got != "error: job listing is not configured" {
+		t.Fatalf("nil list = %q, want listing error", got)
+	}
+	if got := NewJobsTool(func() string { return "" }, nil).Execute(context.Background(), json.RawMessage(`{"kill":[1]}`)); got != "error: job kill callback is not configured" {
+		t.Fatalf("nil kill = %q, want kill error", got)
+	}
+}
+
 // TestJobsToolInvalidArgsAndFormat checks invalid argument text, name, and the display summary.
 func TestJobsToolInvalidArgsAndFormat(t *testing.T) {
 	tool := NewJobsTool(func() string { return "" }, func(int) error { return nil })

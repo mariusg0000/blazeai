@@ -22,6 +22,23 @@ func TestToolEmojiMapping(t *testing.T) {
 	}
 }
 
+func TestExtractToolSectionAnchored(t *testing.T) {
+	text := "stdout:\nfoo stderr: bar\nbaz\nstderr:\nerr\n"
+	if got, want := ExtractToolSection(text, "stdout:"), "foo stderr: bar\nbaz"; got != want {
+		t.Errorf("ExtractToolSection(%q, %q) = %q, want %q", text, "stdout:", got, want)
+	}
+	if got, want := ExtractToolSection(text, "stderr:"), "err"; got != want {
+		t.Errorf("ExtractToolSection(%q, %q) = %q, want %q", text, "stderr:", got, want)
+	}
+	midLine := "stdout:\nfoo stderr: bar\n"
+	if got := ExtractToolSection(midLine, "stderr:"); got != "" {
+		t.Errorf("ExtractToolSection(%q, %q) = %q, want empty (label not at line start)", midLine, "stderr:", got)
+	}
+	if got := ExtractToolSection(midLine, "stdout:"); got != "foo stderr: bar" {
+		t.Errorf("ExtractToolSection(%q, %q) = %q, want %q", midLine, "stdout:", got, "foo stderr: bar")
+	}
+}
+
 func TestParseToolResult(t *testing.T) {
 	tests := []struct {
 		input      string
@@ -34,6 +51,7 @@ func TestParseToolResult(t *testing.T) {
 		{"exit_code: 1", "DONE", ""},
 		{"exit_code: 1\nstdout:\nout\nstderr:\nerr\n", "ERROR", "err"},
 		{"exit_code: 1\nstdout:\nout\n", "ERROR", "out"},
+		{"exit_code: 1\nstdout:\nfoo stderr: bar\n", "ERROR", "foo stderr: bar"},
 		{"exit_code: 2\nstdout:\n\n", "ERROR", "exit code 2"},
 		{"exit_code: 0\nstdout:\nok\n", "DONE", ""},
 		{"ok", "DONE", ""},

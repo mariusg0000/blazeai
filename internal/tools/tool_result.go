@@ -100,11 +100,11 @@ func largeDetail(afterPrefix, outcome string) string {
 
 // ExtractToolSection extracts the content of a labeled section such as "stdout:" or "stderr:".
 //
-// WHAT:  Pulls the text under a section label until the next known section label or EOF.
+// WHAT:  Pulls the text under a section label until the next known section label or EOF. Labels match only at a line beginning (start of string or after "\n"), so a label occurring mid-line inside section content does not split or start a section.
 // PARAMS: text — tool output after the exit_code line; label — section label to extract.
 // RETURNS: string — trimmed section content or empty if label not found.
 func ExtractToolSection(text, label string) string {
-	idx := strings.Index(text, label)
+	idx := indexAtLineStart(text, label)
 	if idx < 0 {
 		return ""
 	}
@@ -116,9 +116,22 @@ func ExtractToolSection(text, label string) string {
 		if other == label {
 			continue
 		}
-		if i := strings.Index(after, other); i >= 0 && i < end {
-			end = i
+		if i := indexAtLineStart(after, other); i > 0 && i < end {
+			end = i - 1
+		} else if i == 0 {
+			end = 0
 		}
 	}
 	return strings.TrimSpace(after[:end])
+}
+
+// indexAtLineStart returns the index of needle at the start of text or right after a "\n", or -1.
+func indexAtLineStart(text, needle string) int {
+	if strings.HasPrefix(text, needle) {
+		return 0
+	}
+	if i := strings.Index(text, "\n"+needle); i >= 0 {
+		return i + 1
+	}
+	return -1
 }

@@ -47,9 +47,12 @@ type finishEvent struct {
 	err error
 }
 
-// journalf writes one journal line to stderr.
+// journalf writes one journal line to stderr, flattening embedded newlines
+// (e.g. from errors.Join aggregates) so the journal stays one line per entry.
 func journalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "daemons: "+format+"\n", args...)
+	msg := fmt.Sprintf(format, args...)
+	msg = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(msg)
+	fmt.Fprintf(os.Stderr, "daemons: %s\n", msg)
 }
 
 // nextMinuteBoundary returns the start of the next local minute after t.
@@ -124,10 +127,45 @@ func findRunLogForPID(dir string, pid int) string {
 	return filepath.Join(dir, best)
 }
 
-// appendTimeoutFooter appends the timeout footer to the run's log unless a
-// footer already exists: only a `status:` line after the last
-// `--- footer ---` marker counts (the child finished on its own); a stray
-// `status:` line in the run content does not suppress the footer.
+// hasFinalFooter reports whether data ends with a real footer block: the
+// last `--- footer ---` marker is followed only by footer field lines
+// (status: first), allowing trailing newlines. A forged marker+status pair
+// in mid-content followed by ordinary content does not qualify.
+func hasFinalFooter(data []byte) bool {
+	lines := strings.Split(string(data), "\n")
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	lastFooter := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "--- footer ---" {
+			lastFooter = i
+		}
+	}
+	if lastFooter < 0 || lastFooter+1 >= len(lines) {
+		return false
+	}
+	if !strings.HasPrefix(lines[lastFooter+1], "status:") {
+		return false
+	}
+	for _, line := range lines[lastFooter+1:] {
+		switch {
+		case strings.HasPrefix(line, "status:"),
+			strings.HasPrefix(line, "error:"),
+			strings.HasPrefix(line, "duration:"),
+			strings.HasPrefix(line, "tokens:"),
+			strings.HasPrefix(line, "exit:"):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// appendTimeoutFooter appends the timeout footer to the run's log unless the
+// log already ends with the child's own footer block (see hasFinalFooter);
+// a stray `status:` line or a forged marker pair in the content does not
+// suppress it.
 func appendTimeoutFooter(logPath string, timeout, elapsed time.Duration) error {
 	if logPath == "" {
 		return nil
@@ -136,19 +174,8 @@ func appendTimeoutFooter(logPath string, timeout, elapsed time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("cannot read run log %s: %w", logPath, err)
 	}
-	lines := strings.Split(string(data), "\n")
-	lastFooter := -1
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "--- footer ---" {
-			lastFooter = i
-		}
-	}
-	if lastFooter >= 0 {
-		for _, line := range lines[lastFooter+1:] {
-			if strings.HasPrefix(line, "status:") {
-				return nil
-			}
-		}
+	if hasFinalFooter(data) {
+		return nil
 	}
 	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
@@ -159,7 +186,7 @@ func appendTimeoutFooter(logPath string, timeout, elapsed time.Duration) error {
 	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
 		prefix = "\n"
 	}
-	footer := fmt.Sprintf("%sstatus: timeout\nerror: exceeded timeout %s\nduration: %s\nexit: killed\n", prefix, timeout, elapsed)
+	footer := fmt.Sprintf("%s--- footer ---\nstatus: timeout\nerror: exceeded timeout %s\nduration: %s\nexit: killed\n", prefix, timeout, elapsed)
 	if _, err := f.WriteString(footer); err != nil {
 		return fmt.Errorf("cannot write timeout footer to %s: %w", logPath, err)
 	}
@@ -209,7 +236,14 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 
 	running := map[string]*runningRun{}
 	finishes := make(chan finishEvent)
-	timeouts := make(chan *runningRun)
+	// Buffer bounds queued timeouts to the definitions known at startup;
+	// the timeout goroutine also selects on run.done, so a later reload
+	// growing the run set cannot block it forever during shutdown.
+	timeoutCap := len(defs)
+	if timeoutCap < 1 {
+		timeoutCap = 1
+	}
+	timeouts := make(chan *runningRun, timeoutCap)
 
 	for {
 		tick := nextMinuteBoundary(time.Now())
@@ -231,7 +265,7 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 		case <-timer.C:
 			newDefs, err := loadValidatedDefinitions(dir, cfg)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "daemons: invalid definitions, keeping previous set: %s\n", err.Error())
+				journalf("invalid definitions, keeping previous set: %s", err)
 			} else {
 				defs = newDefs
 			}
@@ -253,12 +287,14 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 				journalf("%s started pid=%d", def.Name, run.pid)
 			}
 		case run := <-timeouts:
+			timer.Stop()
 			if running[run.def.Name] != run {
 				continue
 			}
 			run.timedOut = true
 			_ = syscall.Kill(-run.pid, syscall.SIGKILL)
 		case fin := <-finishes:
+			timer.Stop()
 			run := fin.run
 			if running[run.def.Name] == run {
 				delete(running, run.def.Name)
@@ -366,7 +402,12 @@ func spawnRun(def Definition, finishes chan<- finishEvent, timeouts chan<- *runn
 	go func() {
 		select {
 		case <-time.After(def.Timeout):
-			timeouts <- run
+			// Abandon the send once the run is reaped (e.g. during
+			// shutdown, when finishes are drained but timeouts are not).
+			select {
+			case timeouts <- run:
+			case <-run.done:
+			}
 		case <-run.done:
 		}
 	}()

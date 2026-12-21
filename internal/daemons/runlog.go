@@ -32,19 +32,25 @@ type runLogRenderer struct {
 	lastPrompt   int
 	lastCached   int
 	lastUncached int
+	writeErr     error
 }
 
 func newRunLogRenderer(f *os.File) *runLogRenderer {
 	return &runLogRenderer{f: f, atLineStart: true}
 }
 
-// writeLocked writes s and syncs. Caller holds mu.
+// writeLocked writes s and syncs, recording the first write/sync error.
+// Caller holds mu.
 func (r *runLogRenderer) writeLocked(s string) {
 	if s == "" || r.f == nil {
 		return
 	}
-	_, _ = r.f.WriteString(s)
-	_ = r.f.Sync()
+	if _, err := r.f.WriteString(s); err != nil && r.writeErr == nil {
+		r.writeErr = fmt.Errorf("cannot write run log: %w", err)
+	}
+	if err := r.f.Sync(); err != nil && r.writeErr == nil {
+		r.writeErr = fmt.Errorf("cannot sync run log: %w", err)
+	}
 	r.atLineStart = strings.HasSuffix(s, "\n")
 }
 
@@ -144,18 +150,24 @@ func (r *runLogRenderer) RequestSecret(_ context.Context, command string) (strin
 	return "", nil
 }
 
-// writeFooter appends the run footer. err == nil means status ok / exit 0.
-func (r *runLogRenderer) writeFooter(err error, duration time.Duration) {
+// writeFooter appends the run footer. err == nil means status ok / exit 0,
+// unless an earlier write/sync failed, in which case the footer reports
+// that error as failed. It returns the first recorded write/sync error.
+func (r *runLogRenderer) writeFooter(err error, duration time.Duration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	footerErr := err
+	if footerErr == nil {
+		footerErr = r.writeErr
+	}
 	var sb strings.Builder
 	if !r.atLineStart {
 		sb.WriteString("\n")
 	}
 	sb.WriteString("--- footer ---\n")
-	if err != nil {
+	if footerErr != nil {
 		sb.WriteString("status: failed\n")
-		sb.WriteString(fmt.Sprintf("error: %s\n", err.Error()))
+		sb.WriteString(fmt.Sprintf("error: %s\n", footerErr.Error()))
 		sb.WriteString(fmt.Sprintf("duration: %s\n", duration))
 		sb.WriteString(fmt.Sprintf("tokens: prompt=%d cached=%d uncached=%d\n", r.lastPrompt, r.lastCached, r.lastUncached))
 		sb.WriteString("exit: 1\n")
@@ -166,6 +178,7 @@ func (r *runLogRenderer) writeFooter(err error, duration time.Duration) {
 		sb.WriteString("exit: 0\n")
 	}
 	r.writeLocked(sb.String())
+	return r.writeErr
 }
 
 // pruneRunLogs deletes oldest run-*.log files in dir until retain remain.

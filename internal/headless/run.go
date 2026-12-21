@@ -111,7 +111,9 @@ func Execute(ctx context.Context, env Env, req Request) int {
 		}
 		return fail(env.Stderr, err)
 	}
-	fmt.Fprint(env.Stdout, formatResult(result))
+	if _, err := fmt.Fprint(env.Stdout, formatResult(result)); err != nil {
+		return fail(env.Stderr, fmt.Errorf("cannot write result: %w", err))
+	}
 	return exitCode(result.Status)
 }
 

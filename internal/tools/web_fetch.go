@@ -69,6 +69,9 @@ func (t *WebFetchTool) Parameters() json.RawMessage {
 
 // Execute fetches the URL and returns the formatted text or an "error: " string.
 func (t *WebFetchTool) Execute(ctx context.Context, args json.RawMessage) string {
+	if ctx == nil {
+		return "error: context is nil"
+	}
 	parsed, err := ParseToolCallArgs[WebFetchArgs](args)
 	if err != nil {
 		return "error: " + err.Error()

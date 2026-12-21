@@ -141,6 +141,123 @@ func TestRendererFooterFailed(t *testing.T) {
 	}
 }
 
+func TestRendererWriteFailureSurfacesInFooter(t *testing.T) {
+	// Closed-file seam: writes fail, the first error is recorded, and the
+	// footer (written after swapping in a good file) must not claim ok.
+	closedPath := filepath.Join(t.TempDir(), "closed.log")
+	closed, err := os.OpenFile(closedPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := newRunLogRenderer(closed)
+	r.OnContent("lost")
+
+	goodPath := filepath.Join(t.TempDir(), "run.log")
+	good, err := os.OpenFile(goodPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f = good // same-package seam: let the footer itself succeed
+	footerErr := r.writeFooter(nil, 100*time.Millisecond)
+	if err := good.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if footerErr == nil || !strings.Contains(footerErr.Error(), "cannot write run log") {
+		t.Fatalf("writeFooter() error = %v, want cannot-write error", footerErr)
+	}
+	data, _ := os.ReadFile(goodPath)
+	for _, want := range []string{"status: failed", "error: cannot write run log", "exit: 1"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("footer after write failure missing %q:\n%s", want, data)
+		}
+	}
+	if strings.Contains(string(data), "status: ok") {
+		t.Errorf("footer claims ok after write failure:\n%s", data)
+	}
+
+	if _, err := os.Stat("/dev/full"); err == nil {
+		full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = full.Close() }()
+		fr := newRunLogRenderer(full)
+		if err := fr.writeFooter(nil, time.Second); err == nil {
+			t.Error("writeFooter() on /dev/full = nil, want error")
+		}
+	}
+}
+
+func TestRunOncePruneFailureReflectedInFooter(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, "blazeai", "daemons", "job")
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"run-20200101T000000Z-100.log", "run-20200102T000000Z-100.log"} {
+		if err := os.WriteFile(filepath.Join(stateDir, name), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Make stateDir read-only during the turn so pruning the old logs in
+	// finish fails, while writes to the already-open run log still work.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = os.Chmod(stateDir, 0500)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"Hello!"}}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	}))
+	defer server.Close()
+
+	cfg := daemonTestConfig()
+	cfg.DefaultModel = "prov/model-x"
+	cfg.Providers[0].Endpoint = server.URL
+	cfg.Providers[0].APIKey = "sk-test"
+	cfg.AdapterCatalog.Adapters["prov/model-x"] = config.ModelDefinition{
+		Protocol:     config.ProtocolOpenAIChat,
+		Capabilities: config.ModelCapabilities{Tools: true},
+		OpenAIChat:   &config.OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+	}
+	def := Definition{
+		Name: "job", Path: filepath.Join(stateDir, "job.md"), Model: "prov/model-x",
+		Dir: home, Persistent: true, Retain: 1, Body: "work",
+		Timeout: time.Minute, MaxContextTokens: 100000,
+	}
+	err := RunOnce(context.Background(), cfg, platform.Linux, daemonTestPrompts(), fstest.MapFS{}, def, time.Now())
+	_ = os.Chmod(stateDir, 0700)
+	if err == nil || !strings.Contains(err.Error(), "cannot prune") {
+		t.Fatalf("RunOnce() = %v, want cannot-prune error", err)
+	}
+	logs, _ := filepath.Glob(filepath.Join(stateDir, "run-*.log"))
+	current := ""
+	for _, log := range logs {
+		if data, readErr := os.ReadFile(log); readErr == nil && strings.Contains(string(data), "daemon: job") {
+			current = string(data)
+		}
+	}
+	if current == "" {
+		t.Fatalf("current run log not found among %v", logs)
+	}
+	for _, want := range []string{"status: failed", "cannot prune"} {
+		if !strings.Contains(current, want) {
+			t.Errorf("run log missing %q after prune failure:\n%s", want, current)
+		}
+	}
+	if strings.Contains(current, "status: ok") {
+		t.Errorf("run log claims ok after prune failure:\n%s", current)
+	}
+}
+
 func TestPruneRunLogsKeepsNewestAndIgnoresOthers(t *testing.T) {
 	dir := t.TempDir()
 	for i := 1; i <= 5; i++ {

@@ -102,6 +102,32 @@ func TestShellExecuteUserAbort(t *testing.T) {
 	}
 }
 
+// TestShellParentDeadlineLabelDistinct verifies a parent deadline is not labeled as the shell timeout
+// and that partial stderr has the sudo password prompt stripped.
+func TestShellParentDeadlineLabelDistinct(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	result := executeShell(ctx, platform.Linux, "echo start; echo '[sudo] password for tester: ' >&2; sleep 30", "", nil, 60)
+	if !strings.HasPrefix(result, "aborted: parent deadline exceeded") {
+		t.Fatalf("Execute() = %q, want parent deadline label", result)
+	}
+	if strings.Contains(result, "timeout 60s exceeded") {
+		t.Fatalf("Execute() = %q, must not use shell timeout label", result)
+	}
+	if !strings.Contains(result, "start") || strings.Contains(result, "[sudo] password for") {
+		t.Fatalf("Execute() = %q, want partial stdout without sudo prompt", result)
+	}
+}
+
+// TestFormatAbortedToolOutputStripsSudo verifies the abort formatter strips sudo password prompts.
+func TestFormatAbortedToolOutputStripsSudo(t *testing.T) {
+	got := formatAbortedToolOutput("out", "[sudo] password for tester: \nreal error\n")
+	want := "aborted by user\nstdout:\nout\nstderr:\nreal error"
+	if got != want {
+		t.Fatalf("formatAbortedToolOutput() = %q, want %q", got, want)
+	}
+}
+
 // TestShellExecuteDefaultTimeout verifies default timeout is used when not specified.
 func TestShellExecuteDefaultTimeout(t *testing.T) {
 	tool := NewShellTool(platform.Linux, nil)

@@ -1,5 +1,6 @@
-// compact_tool.go — the compact tool that lets the main agent request compaction before its next call.
-// Registered for main agents only; worker children never receive it.
+// compact_tool.go — the compact tool that lets an agent request compaction before its next call.
+// Registered for main agents (runtime.NewAgent) and for worker children (runOneChild); each registration
+// sets the owning agent's compaction-request flag, so a worker child compacts its own session.
 // Layer: tool execution. Dependencies: standard library only.
 package tools
 
@@ -31,6 +32,9 @@ func (t *CompactTool) Parameters() json.RawMessage {
 
 // Execute schedules compaction for the next model call and reports the scheduling.
 func (t *CompactTool) Execute(_ context.Context, _ json.RawMessage) string {
+	if t.request == nil {
+		return "error: compact request callback is not configured"
+	}
 	t.request()
 	return "Compaction requested; it runs before your next call. Then continue with Next step; never stop or wait for it."
 }

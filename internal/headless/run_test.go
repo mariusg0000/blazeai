@@ -104,6 +104,33 @@ func TestPruneSessionsMissingRootIsNoop(t *testing.T) {
 	}
 }
 
+func TestPruneSessionsNegativeKeepErrors(t *testing.T) {
+	root := t.TempDir()
+	paths := makeSessions(t, root, 2)
+	err := PruneSessions(root, -1)
+	if err == nil || err.Error() != "keep must be non-negative: -1" {
+		t.Fatalf("PruneSessions(-1) error = %v, want keep must be non-negative: -1", err)
+	}
+	for _, path := range paths {
+		if !exists(path) {
+			t.Fatalf("session %s deleted on negative keep, want kept", path)
+		}
+	}
+}
+
+func TestPruneSessionsZeroKeepDeletesAll(t *testing.T) {
+	root := t.TempDir()
+	paths := makeSessions(t, root, 3)
+	if err := PruneSessions(root, 0); err != nil {
+		t.Fatalf("PruneSessions() error = %v", err)
+	}
+	for _, path := range paths {
+		if exists(path) {
+			t.Fatalf("session %s survived keep=0, want deleted", path)
+		}
+	}
+}
+
 func TestAcquireRunLockRejectsSecondHolder(t *testing.T) {
 	folder := t.TempDir()
 	first, err := acquireRunLock(folder, "abc")
@@ -363,6 +390,21 @@ func TestExecuteResumeBeyondRetentionKeepsRequestedSession(t *testing.T) {
 		if !exists(path) {
 			t.Fatalf("session %s was deleted, want kept", path)
 		}
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, fmt.Errorf("broken pipe") }
+
+func TestExecuteStdoutWriteError(t *testing.T) {
+	env, _, _, stderr := executeEnv(t)
+	env.Stdout = failingWriter{}
+	if code := Execute(context.Background(), env, execRequest(t.TempDir(), nil)); code != 1 {
+		t.Fatalf("Execute() = %d, want 1 on stdout write error; stderr=%q", code, stderr.String())
+	}
+	if want := "error: cannot write result: broken pipe"; !strings.Contains(stderr.String(), want) {
+		t.Fatalf("stderr = %q, want containing %q", stderr.String(), want)
 	}
 }
 

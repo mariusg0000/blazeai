@@ -51,6 +51,12 @@ type SearchResult struct {
 
 // Search runs query on the named backend and returns at most count results.
 func Search(ctx context.Context, backend, key, query string, count int) ([]SearchResult, error) {
+	if ctx == nil {
+		return nil, errors.New("search: context is nil")
+	}
+	if count < 0 {
+		count = 0
+	}
 	var (
 		results []SearchResult
 		err     error
@@ -283,6 +289,9 @@ func (t *WebSearchTool) Parameters() json.RawMessage {
 
 // Execute runs the search and returns numbered results or an "error: " string.
 func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) string {
+	if ctx == nil {
+		return "error: context is nil"
+	}
 	parsed, err := ParseToolCallArgs[WebSearchArgs](args)
 	if err != nil {
 		return "error: " + err.Error()

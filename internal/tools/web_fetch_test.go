@@ -16,6 +16,14 @@ func runWebFetch(t *testing.T, url string) string {
 	return NewWebFetchTool().Execute(context.Background(), args)
 }
 
+func TestWebFetchNilContext(t *testing.T) {
+	args, _ := json.Marshal(map[string]string{"purpose": "test", "url": "https://example.com/"})
+	//lint:ignore SA1012 intentional nil context, audit LOW 22 regression test
+	if got := NewWebFetchTool().Execute(nil, args); got != "error: context is nil" {
+		t.Fatalf("Execute(nil ctx) = %q, want context error", got)
+	}
+}
+
 func TestWebFetchHTML(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

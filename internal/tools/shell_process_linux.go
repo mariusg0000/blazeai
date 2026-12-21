@@ -27,6 +27,7 @@ func prepareShellCommand(cmd *exec.Cmd) {
 //
 // WHAT:  Sends SIGKILL to the whole process group when available.
 // WHY:   Timeout must clean up background descendants, not just the shell parent.
+// NOTE:  Descendants that call Setsid themselves leave the process group and escape this group kill.
 // PARAMS: cmd — started command to terminate.
 func killShellCommand(cmd *exec.Cmd) {
 	if cmd.Process == nil {

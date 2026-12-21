@@ -98,6 +98,65 @@ func TestAppendNoteKilobyteFigure(t *testing.T) {
 	}
 }
 
+func TestAppendNoteNilFolderError(t *testing.T) {
+	tool := NewAppendNoteTool(nil)
+	if got := tool.Execute(context.Background(), json.RawMessage(`{"text":"x","title":"t"}`)); got != "error: append_note folder is not configured" {
+		t.Fatalf("Execute() = %q, want folder error", got)
+	}
+}
+
+func TestAppendNoteNoTrailingNewline(t *testing.T) {
+	cases := []struct {
+		name        string
+		seed        string
+		text        string
+		title       string
+		wantContent string
+		wantResult  string
+	}{
+		{
+			name:        "number is last header plus one and header on own line",
+			seed:        "## N2 first\nbody\n\n## N5 second\ntail-no-newline",
+			text:        "note text",
+			title:       "new",
+			wantContent: "## N2 first\nbody\n\n## N5 second\ntail-no-newline\n## N6 new\nnote text\n\n",
+			wantResult:  "ok N6 lines 6–7 (0 KB total)",
+		},
+		{
+			name:        "glued-risk last header counted",
+			seed:        "## N9 last",
+			text:        "x",
+			title:       "next",
+			wantContent: "## N9 last\n## N10 next\nx\n\n",
+			wantResult:  "ok N10 lines 2–3 (0 KB total)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			folder := t.TempDir()
+			path := filepath.Join(folder, "notes.md")
+			if err := os.WriteFile(path, []byte(tc.seed), 0644); err != nil {
+				t.Fatal(err)
+			}
+			tool := NewAppendNoteTool(func() string { return folder })
+			args, err := json.Marshal(AppendNoteArgs{Text: tc.text, Title: tc.title})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := tool.Execute(context.Background(), args); got != tc.wantResult {
+				t.Fatalf("Execute() = %q, want %q", got, tc.wantResult)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tc.wantContent {
+				t.Fatalf("notes.md = %q, want %q", data, tc.wantContent)
+			}
+		})
+	}
+}
+
 func TestAppendNoteEmptyTextErrorWritesNothing(t *testing.T) {
 	folder := t.TempDir()
 	tool := NewAppendNoteTool(func() string { return folder })

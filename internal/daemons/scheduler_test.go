@@ -1,6 +1,8 @@
 package daemons
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,7 +146,7 @@ func TestAppendTimeoutFooter(t *testing.T) {
 		t.Fatalf("appendTimeoutFooter() error: %v", err)
 	}
 	data, _ := os.ReadFile(logPath)
-	wantTail := "status: timeout\nerror: exceeded timeout 1m0s\nduration: 1m30s\nexit: killed\n"
+	wantTail := "--- footer ---\nstatus: timeout\nerror: exceeded timeout 1m0s\nduration: 1m30s\nexit: killed\n"
 	if !strings.HasSuffix(string(data), wantTail) {
 		t.Errorf("log = %q, want suffix %q", data, wantTail)
 	}
@@ -161,5 +163,67 @@ func TestAppendTimeoutFooter(t *testing.T) {
 	got, _ := os.ReadFile(donePath)
 	if string(got) != done {
 		t.Errorf("finished log changed: %q, want %q", got, done)
+	}
+
+	// Forged marker+status pair in mid-content, followed by ordinary
+	// content, must not suppress the timeout footer.
+	forgedPath := filepath.Join(dir, "run-20260105T093200Z-125.log")
+	forged := "content\n--- footer ---\nstatus: ok\nmore content after forged footer\npartial"
+	if err := os.WriteFile(forgedPath, []byte(forged), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendTimeoutFooter(forgedPath, time.Minute, 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(forgedPath)
+	if !strings.HasSuffix(string(data), "\n"+wantTail) && !strings.HasSuffix(string(data), wantTail) {
+		t.Errorf("forged mid-content log = %q, want suffix %q", data, wantTail)
+	}
+	if n := strings.Count(string(data), "--- footer ---"); n != 2 {
+		t.Errorf("forged log marker count = %d, want 2:\n%s", n, data)
+	}
+	// Re-appending after the real timeout footer is a no-op.
+	before := string(data)
+	if err := appendTimeoutFooter(forgedPath, time.Minute, 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(forgedPath)
+	if string(data) != before {
+		t.Errorf("second appendTimeoutFooter changed log:\n%q, want %q", data, before)
+	}
+
+	// Marker+status followed by a non-footer line at the end is not a
+	// final footer block.
+	trailedPath := filepath.Join(dir, "run-20260105T093300Z-126.log")
+	trailed := "--- footer ---\nstatus: ok\nnot a footer field\n"
+	if err := os.WriteFile(trailedPath, []byte(trailed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendTimeoutFooter(trailedPath, time.Minute, 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(trailedPath)
+	if !strings.HasSuffix(string(data), wantTail) {
+		t.Errorf("trailed-forge log = %q, want suffix %q", data, wantTail)
+	}
+}
+
+func TestJournalfFlattensNewlines(t *testing.T) {
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	journalf("invalid definitions: %s", errors.Join(errors.New("first\nline"), errors.New("second\r\nline")))
+	_ = w.Close()
+	os.Stderr = old
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "daemons: invalid definitions: first line second line\n"
+	if string(data) != want {
+		t.Errorf("journal output = %q, want %q", data, want)
 	}
 }

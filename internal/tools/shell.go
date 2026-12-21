@@ -164,6 +164,7 @@ func executeShell(ctx context.Context, osName platform.OS, command, workDir stri
 		return formatShellError("cannot find shell: %v", err)
 	}
 
+	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 
@@ -231,6 +232,9 @@ func executeShell(ctx context.Context, osName platform.OS, command, workDir stri
 		killShellCommand(cmd)
 		<-done
 		if ctx.Err() == context.DeadlineExceeded {
+			if parentCtx.Err() == context.DeadlineExceeded {
+				return formatParentDeadlineOutput(stdout.String(), stderr.String())
+			}
 			return formatTimeoutOutput(timeoutSec, stdout.String(), stderr.String())
 		}
 		return formatAbortedToolOutput(stdout.String(), stderr.String())
@@ -393,15 +397,25 @@ func formatTimeoutOutput(timeoutSec int, stdout, stderr string) string {
 
 // formatAbortedToolOutput returns the partial output captured before user cancellation.
 func formatAbortedToolOutput(stdout, stderr string) string {
+	return formatAbortedWithLabel("aborted by user", stdout, stderr)
+}
+
+// formatParentDeadlineOutput returns the partial output captured when the parent context deadline expires.
+func formatParentDeadlineOutput(stdout, stderr string) string {
+	return formatAbortedWithLabel("aborted: parent deadline exceeded", stdout, stderr)
+}
+
+// formatAbortedWithLabel returns the label followed by the partial output captured before cancellation.
+func formatAbortedWithLabel(label, stdout, stderr string) string {
 	var sb strings.Builder
-	sb.WriteString("aborted by user")
+	sb.WriteString(label)
 	if stdout != "" {
 		sb.WriteString("\nstdout:\n")
 		sb.WriteString(stdout)
 	}
-	if stderr != "" {
+	if cleaned := stripSudoPasswordPrompt(stderr); cleaned != "" {
 		sb.WriteString("\nstderr:\n")
-		sb.WriteString(stderr)
+		sb.WriteString(cleaned)
 	}
 	return sb.String()
 }

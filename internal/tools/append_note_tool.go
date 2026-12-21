@@ -10,11 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 // NoteHeaderPattern matches a note header line ("## N<k> <title>"); shared by append_note and compaction.
 var NoteHeaderPattern = regexp.MustCompile(`^## N[0-9]+ `)
+
+var noteHeaderNumberPattern = regexp.MustCompile(`^## N([0-9]+) `)
 
 // AppendNoteArgs are the arguments for append_note.
 type AppendNoteArgs struct {
@@ -46,8 +49,8 @@ func (t *AppendNoteTool) Parameters() json.RawMessage {
 // Execute appends one titled, numbered note and reports its number and line range.
 //
 // WHAT:  Adds one note to <session folder>/notes.md.
-// HOW:   Validates text, title and header-like lines before touching the file; the note number is the count of
-// header lines already in the file plus one; the reported size is rounded to whole kilobytes.
+// HOW:   Validates text, title and header-like lines before touching the file; the note number is the last
+// existing header number plus one; the reported size is rounded to whole kilobytes.
 // RETURNS: string — "ok N<k> lines <a>–<b> (<N> KB total)" or an error description.
 func (t *AppendNoteTool) Execute(_ context.Context, args json.RawMessage) string {
 	parsed, err := ParseToolCallArgs[AppendNoteArgs](args)
@@ -70,24 +73,40 @@ func (t *AppendNoteTool) Execute(_ context.Context, args json.RawMessage) string
 			return "error: text contains a note header line"
 		}
 	}
+	if t.folder == nil {
+		return "error: append_note folder is not configured"
+	}
 	path := filepath.Join(t.folder(), "notes.md")
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Sprintf("error: cannot append note: %v", err)
 	}
+	prefix := ""
+	if len(existing) > 0 && !strings.HasSuffix(string(existing), "\n") {
+		prefix = "\n"
+	}
 	number := 1
 	for _, line := range strings.Split(string(existing), "\n") {
-		if NoteHeaderPattern.MatchString(line) {
-			number++
+		if m := noteHeaderNumberPattern.FindStringSubmatch(line); m != nil {
+			if n, convErr := strconv.Atoi(m[1]); convErr == nil {
+				number = n + 1
+			}
 		}
 	}
 	first := strings.Count(string(existing), "\n") + 1
+	if prefix != "" {
+		first++
+	}
 	last := first + strings.Count(text, "\n") + 1
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		return fmt.Sprintf("error: cannot append note: %v", err)
 	}
-	_, err = file.WriteString(fmt.Sprintf("## N%d %s\n%s\n\n", number, title, text))
+	block := prefix + fmt.Sprintf("## N%d %s\n%s\n\n", number, title, text)
+	n, err := file.WriteString(block)
+	if err == nil && n < len(block) {
+		err = fmt.Errorf("short write: wrote %d of %d bytes", n, len(block))
+	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}

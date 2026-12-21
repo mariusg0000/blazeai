@@ -151,10 +151,16 @@ func RunOnce(ctx context.Context, cfg *config.Config, osType platform.OS, prompt
 				runErr = errors.Join(runErr, fmt.Errorf("cannot remove transient session %s: %w", transientFolder, rmErr))
 			}
 		}
-		renderer.writeFooter(runErr, time.Since(start))
-		_ = logFile.Close()
+		// Prune before the footer so a prune failure is reflected in it
+		// (and returned) instead of surfacing after an "ok" footer.
 		if pruneErr := pruneRunLogs(stateDir, retain); pruneErr != nil && runErr == nil {
-			return pruneErr
+			runErr = pruneErr
+		}
+		if footerErr := renderer.writeFooter(runErr, time.Since(start)); footerErr != nil {
+			runErr = errors.Join(runErr, footerErr)
+		}
+		if closeErr := logFile.Close(); closeErr != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("cannot close run log %s: %w", logPath, closeErr))
 		}
 		return runErr
 	}

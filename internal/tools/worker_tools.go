@@ -57,11 +57,14 @@ func (t *WorkerTool) Execute(ctx context.Context, raw json.RawMessage) string {
 }
 
 // ValidateWorkerArgs returns the error text for invalid worker arguments, or "" when they are valid.
-// WHAT: Requires a non-empty task and a timeout between 5 and 120 minutes when given.
+// WHAT: Requires a non-empty task and purpose and a timeout between 5 and 120 minutes when given.
 // HOW: Shared by foreground and background launches so both refuse before anything starts.
 func ValidateWorkerArgs(args WorkerArgs) string {
 	if strings.TrimSpace(args.Task) == "" {
 		return "error: task is required"
+	}
+	if strings.TrimSpace(args.Purpose) == "" {
+		return "error: purpose is required; the worker was not started"
 	}
 	if strings.TrimSpace(args.Name) == "" {
 		return "error: name is required; pass a worker name from [WORKERS] (Generalist for the builtin worker); the worker was not started"
@@ -141,9 +144,10 @@ func (t *WorkerDoneTool) Execute(_ context.Context, raw json.RawMessage) string 
 			return "error: worker_done outcome must contain letters or digits (a-z, 0-9)"
 		}
 	}
-	if t.callback != nil {
-		t.callback(args)
+	if t.callback == nil {
+		return "error: worker completion callback is not configured"
 	}
+	t.callback(args)
 	return "completed"
 }
 

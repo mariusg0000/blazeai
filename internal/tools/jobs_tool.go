@@ -86,7 +86,13 @@ func (j *JobsTool) Execute(_ context.Context, args json.RawMessage) string {
 		return fmt.Sprintf("error: invalid arguments: %v", err)
 	}
 	if len(parsed.Kill) == 0 {
+		if j.list == nil {
+			return "error: job listing is not configured"
+		}
 		return j.list()
+	}
+	if j.kill == nil {
+		return "error: job kill callback is not configured"
 	}
 	lines := make([]string, 0, len(parsed.Kill))
 	for _, id := range parsed.Kill {
