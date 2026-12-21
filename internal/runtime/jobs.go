@@ -219,7 +219,11 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 		if msg := tools.ValidateWorkerArgs(parsed); msg != "" {
 			return msg
 		}
-		if _, err := resolveWorkerSkills(a.WorkDir, a.Builder.BuiltinSkillsFS, parsed.Skills); err != nil {
+		if parsed.Name != "" {
+			if _, err := prepareWorkerLaunch(a.childParent(nil, nil), parsed.Name, parsed.Skills); err != nil {
+				return "error: " + err.Error()
+			}
+		} else if _, err := resolveWorkerSkills(a.WorkDir, a.Builder.BuiltinSkillsFS, parsed.Skills); err != nil {
 			return "error: " + err.Error()
 		}
 		purpose = parsed.Purpose

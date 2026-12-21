@@ -20,6 +20,7 @@ type WorkerArgs struct {
 	Timeout    *int     `json:"timeout,omitempty"` // minutes; nil = runtime default
 	Background bool     `json:"background,omitempty"`
 	Skills     []string `json:"skills,omitempty"`
+	Name       string   `json:"name,omitempty"`
 }
 
 // WorkerTool launches worker children through a runtime-owned callback.
@@ -37,7 +38,7 @@ func (t *WorkerTool) Name() string { return "worker" }
 
 // Parameters returns the JSON schema accepted by the tool.
 func (t *WorkerTool) Parameters() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}}}}`)
+	return json.RawMessage(`{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}},"name":{"type":"string"}}}`)
 }
 
 // Execute validates arguments and delegates execution to runtime.

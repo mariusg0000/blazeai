@@ -22,7 +22,7 @@ func TestWorkerToolSingleTaskCallback(t *testing.T) {
 	if tool.Name() != "worker" {
 		t.Fatalf("Name() = %q, want %q", tool.Name(), "worker")
 	}
-	wantParams := `{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}}}}`
+	wantParams := `{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}},"name":{"type":"string"}}}`
 	if gotParams := string(tool.Parameters()); gotParams != wantParams {
 		t.Fatalf("Parameters() = %q, want %q", gotParams, wantParams)
 	}
@@ -290,6 +290,46 @@ func TestWorkerArgsSkillsParses(t *testing.T) {
 	}
 	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","skills":"a"}`)); !strings.HasPrefix(out, "error: ") {
 		t.Fatalf("non-array skills result = %q, want error prefix", out)
+	}
+}
+
+// TestWorkerArgsNameSchemaAndRoundTrip verifies the name property in the schema and that
+// WorkerArgs JSON round-trip (and the tool callback) preserves name.
+func TestWorkerArgsNameSchemaAndRoundTrip(t *testing.T) {
+	var schema struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(NewWorkerTool(nil).Parameters(), &schema); err != nil {
+		t.Fatalf("Parameters() is not valid JSON: %v", err)
+	}
+	prop, ok := schema.Properties["name"]
+	if !ok {
+		t.Fatalf("schema missing name property: %v", schema.Properties)
+	}
+	if prop.Type != "string" {
+		t.Fatalf("name property type = %q, want %q", prop.Type, "string")
+	}
+	original := WorkerArgs{Purpose: "p", Task: "t", Skills: []string{"a"}, Name: "reviewer"}
+	data, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundTripped WorkerArgs
+	if err := json.Unmarshal(data, &roundTripped); err != nil {
+		t.Fatal(err)
+	}
+	if roundTripped.Name != "reviewer" {
+		t.Fatalf("round-trip Name = %q, want %q (json %s)", roundTripped.Name, "reviewer", data)
+	}
+	var got WorkerArgs
+	tool := NewWorkerTool(func(_ context.Context, args WorkerArgs) string { got = args; return "ok" })
+	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","name":"reviewer"}`)); out != "ok" {
+		t.Fatalf("Execute() = %q, want ok", out)
+	}
+	if got.Name != "reviewer" {
+		t.Fatalf("callback Name = %q, want %q", got.Name, "reviewer")
 	}
 }
 

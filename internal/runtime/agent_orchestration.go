@@ -99,6 +99,7 @@ type childParent struct {
 	workerMaxTurns int
 	reasoning      string
 	rules          string
+	loadedSkills   map[string]bool
 	emit           func(AgentActivity)
 	onText         func(string)
 }
@@ -125,9 +126,42 @@ func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) child
 		maxContext:     a.MaxContextTokens(),
 		workerMaxTurns: a.Config.WorkerMaxTurns,
 		reasoning:      reasoning,
+		loadedSkills:   a.snapshotLoadedSkills(),
 		emit:           emit,
 		onText:         onText,
 	}
+}
+
+// snapshotLoadedSkills clones the loaded-skill set for the current compaction epoch.
+// WHAT: Rebuilds from session history via rebuildSkillSuggestState, so load_skill calls before
+// the last compaction summary do not count. Never aliases a.skillState.
+// HOW: Nil Session/Builder yields a nil map. Discovery runs only when the session history
+// contains a load_skill call and is best-effort (error yields nil discovered, raw loaded
+// names only), mirroring rebuildSkillSuggestions.
+func (a *Agent) snapshotLoadedSkills() map[string]bool {
+	if a.Session == nil || a.Builder == nil {
+		return nil
+	}
+	var discovered map[string]*skills.Skill
+	hasLoadSkill := false
+	for _, msg := range a.Session.Messages {
+		for _, tc := range messageToolCalls(msg) {
+			if tc.name == "load_skill" {
+				hasLoadSkill = true
+			}
+		}
+	}
+	if hasLoadSkill {
+		if d, _, err := skills.DiscoverAll(a.WorkDir, a.Builder.BuiltinSkillsFS); err == nil {
+			discovered = d
+		}
+	}
+	loaded := rebuildSkillSuggestState(a.Session.Messages, discovered).loaded
+	clone := make(map[string]bool, len(loaded))
+	for name, ok := range loaded {
+		clone[name] = ok
+	}
+	return clone
 }
 
 // runWorker executes one foreground worker task.
@@ -146,7 +180,7 @@ func (a *Agent) runWorker(ctx context.Context, args tools.WorkerArgs) string {
 // WHAT: Shared by foreground and background worker calls; skills names pass through to the child call.
 // HOW: An unknown skill error is returned undecorated by runChild, so the result is exactly "error: " + that text.
 func runWorkerTask(ctx context.Context, parent childParent, args tools.WorkerArgs) string {
-	result, err := runChildWithSkills(ctx, parent, args.Task, args.Purpose, args.SessionID, childTimeout(args.Timeout), args.Skills)
+	result, err := runChildWithSkills(ctx, parent, args.Task, args.Purpose, args.SessionID, childTimeout(args.Timeout), args.Skills, args.Name)
 	if err != nil {
 		return "error: " + err.Error()
 	}
@@ -178,17 +212,19 @@ func (a *Agent) runOneChild(parentCtx context.Context, task string, purpose stri
 // A worker_done completion returns its report via workerReportBody; without it, the last assistant message is used.
 // Reads only the parent snapshot, never the Agent, so it may run on a background job goroutine.
 func runChild(parentCtx context.Context, parent childParent, task string, purpose string, sessionID string, overallTimeout time.Duration) (string, error) {
-	return runChildWithSkills(parentCtx, parent, task, purpose, sessionID, overallTimeout, nil)
+	return runChildWithSkills(parentCtx, parent, task, purpose, sessionID, overallTimeout, nil, "")
 }
 
 // runChildWithSkills is runChild with skill names resolved, stored per worker session, and rendered in the child prompt.
-// WHAT: Unknown skill names fail before any session folder is created or changed and are returned undecorated.
-// HOW: Delegates to runChildCore; formatChildError decoration is skipped only for unknownSkillError.
-func runChildWithSkills(parentCtx context.Context, parent childParent, task string, purpose string, sessionID string, overallTimeout time.Duration, skillNames []string) (string, error) {
-	run, err := runChildCore(parentCtx, parent, childCall{task: task, purpose: purpose, sessionID: sessionID, timeout: overallTimeout, writeReport: true, skills: skillNames})
+// WHAT: Unknown skill names fail before any session folder is created or changed and are returned undecorated; the same holds for named-worker definition and gate errors.
+// HOW: Delegates to runChildCore; formatChildError decoration is skipped only for unknownSkillError, workerDefinitionError, and workerRequiredSkillsError.
+func runChildWithSkills(parentCtx context.Context, parent childParent, task string, purpose string, sessionID string, overallTimeout time.Duration, skillNames []string, name string) (string, error) {
+	run, err := runChildCore(parentCtx, parent, childCall{task: task, purpose: purpose, sessionID: sessionID, timeout: overallTimeout, writeReport: true, skills: skillNames, name: name})
 	if err != nil {
 		var unknown *unknownSkillError
-		if errors.As(err, &unknown) {
+		var definitionErr *workerDefinitionError
+		var requiredErr *workerRequiredSkillsError
+		if errors.As(err, &unknown) || errors.As(err, &definitionErr) || errors.As(err, &requiredErr) {
 			return "", err
 		}
 		// Decorate failures before they reach the parent so resume always uses the exact session ID.
@@ -279,6 +315,7 @@ type childCall struct {
 	writeReport bool
 	onStart     func(sessionID, folder string) error
 	skills      []string
+	name        string
 }
 
 // unknownSkillError refuses a worker call naming a skill that cannot be resolved.
@@ -390,10 +427,32 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	if strings.TrimSpace(call.task) == "" {
 		return run, fmt.Errorf("worker task is empty")
 	}
-	// Validate skill names before any session folder is created or changed.
-	incomingSkills, err := resolveWorkerSkills(parent.workDir, parent.skillsFS, call.skills)
-	if err != nil {
-		return run, err
+	// Named calls load and gate the definition before any session folder is created or changed;
+	// unnamed calls keep the existing skill-resolution path exactly.
+	effectiveModel := parent.model
+	effectiveReasoning := parent.reasoning
+	effectiveMaxTurns := parent.workerMaxTurns
+	var defBody string
+	var named bool
+	var incomingSkills []string
+	if call.name != "" {
+		named = true
+		plan, err := prepareWorkerLaunch(parent, call.name, call.skills)
+		if err != nil {
+			return run, err
+		}
+		incomingSkills = plan.resolvedSkills
+		effectiveModel = plan.settings.model
+		effectiveReasoning = plan.settings.reasoning
+		effectiveMaxTurns = plan.settings.maxTurns
+		if plan.def != nil {
+			defBody = plan.def.Body
+		}
+	} else {
+		incomingSkills, err = resolveWorkerSkills(parent.workDir, parent.skillsFS, call.skills)
+		if err != nil {
+			return run, err
+		}
 	}
 	childFolder, childSession, resolvedID, resumed, err := openWorkerSession(parent.sessionFolder, call.sessionID)
 	if resolvedID != "" {
@@ -435,13 +494,16 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 			return run, err
 		}
 	}
-	child, err := newAgent(parent.cfg, childSession, parent.os, parent.promptsFS, parent.skillsFS, parent.workDir, &childHandler{agentID: displayID, emit: parent.emit, onText: parent.onText}, parent.transport, parent.model, parent.reasoning, parent.maxContext)
+	child, err := newAgent(parent.cfg, childSession, parent.os, parent.promptsFS, parent.skillsFS, parent.workDir, &childHandler{agentID: displayID, emit: parent.emit, onText: parent.onText}, parent.transport, effectiveModel, effectiveReasoning, parent.maxContext)
 	if err != nil {
 		return run, fmt.Errorf("cannot initialize worker child %q: %w", displayID, err)
 	}
-	child.TurnBudget = parent.workerMaxTurns
+	child.TurnBudget = effectiveMaxTurns
 	child.Builder.Worker = true
 	child.Builder.Rules = parent.rules
+	if named {
+		child.Builder.Rules = defBody
+	}
 	child.Builder.WorkerSkills = workerSkills
 	if child.Compactor != nil {
 		child.Compactor.Worker = true

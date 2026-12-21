@@ -19,3 +19,6 @@ true: run as background job.
 
 ## skills (array, optional)
 Skill names from [SKILLS] the worker needs; only those. Resume: adds new ones.
+
+## name (string, optional)
+Optional named worker definition from workers/<name>.md: its skills union with skills, its model/effort/max_turns override the defaults, its body replaces the worker rules, and its required_skills must already be loaded in this session.
