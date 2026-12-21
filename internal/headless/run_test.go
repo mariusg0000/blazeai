@@ -264,6 +264,49 @@ func TestExecuteWithSkillPersistsResolvedID(t *testing.T) {
 	}
 }
 
+func readSessionSkills(t *testing.T, appHome, stdout string) string {
+	t.Helper()
+	var sessionID string
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.HasPrefix(line, "session: ") {
+			sessionID = strings.TrimSpace(strings.TrimPrefix(line, "session: "))
+		}
+	}
+	if sessionID == "" {
+		t.Fatalf("no session id in stdout %q", stdout)
+	}
+	data, err := os.ReadFile(filepath.Join(appHome, "exec", "workers", sessionID, "skills"))
+	if err != nil {
+		t.Fatalf("read skills file: %v", err)
+	}
+	return string(data)
+}
+
+func TestExecuteSettingsSkillsUnionWithFlagSkills(t *testing.T) {
+	tests := []struct {
+		name          string
+		settingsSkill []string
+		argsSkills    []string
+	}{
+		{"definition and flag same skill", []string{"a"}, []string{"a"}},
+		{"definition skill without flag skills", []string{"a"}, nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			env, appHome, stdout, stderr := executeEnv(t)
+			req := execRequest(t.TempDir(), test.argsSkills)
+			req.Settings.Skills = test.settingsSkill
+			code := Execute(context.Background(), env, req)
+			if code != 0 {
+				t.Fatalf("Execute() = %d, want 0; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if data := readSessionSkills(t, appHome, stdout.String()); data != "global/a\n" {
+				t.Fatalf("skills file = %q, want %q", data, "global/a\n")
+			}
+		})
+	}
+}
+
 func TestExecuteUnknownSkillNoSessionFolder(t *testing.T) {
 	env, appHome, stdout, stderr := executeEnv(t)
 	code := Execute(context.Background(), env, execRequest(t.TempDir(), []string{"zz"}))

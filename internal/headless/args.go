@@ -44,7 +44,7 @@ func (s *skillList) Set(value string) error {
 func Parse(args []string) (Args, error) {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	profile := fs.String("p", "", "profile name")
+	profile := fs.String("p", "", "worker definition name")
 	session := fs.String("session", "", "session id to resume")
 	dir := fs.String("dir", "", "working directory")
 	var skills skillList
