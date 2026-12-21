@@ -452,7 +452,7 @@ func persistWorkerSkills(folder string, stored, incoming []string) ([]string, er
 		return merged, nil
 	}
 	content := strings.Join(merged, "\n") + "\n"
-	if err := atomicfile.Write(filepath.Join(folder, "skills"), []byte(content), 0644); err != nil {
+	if err := atomicfile.Write(filepath.Join(folder, "skills"), []byte(content), 0600); err != nil {
 		return nil, fmt.Errorf("cannot save worker skills: %w", err)
 	}
 	return merged, nil
@@ -525,7 +525,7 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	}
 	run.folder = childFolder
 	if !resumed {
-		if err := atomicfile.Write(filepath.Join(childFolder, "worker"), []byte(effectiveName+"\n"), 0644); err != nil {
+		if err := atomicfile.Write(filepath.Join(childFolder, "worker"), []byte(effectiveName+"\n"), 0600); err != nil {
 			return run, fmt.Errorf("cannot save worker name: %w", err)
 		}
 	}
@@ -662,7 +662,7 @@ func workerReportBody(mainFolder, childFolder string, done tools.WorkerDoneArgs)
 	workerReportMu.Lock()
 	defer workerReportMu.Unlock()
 	dir := filepath.Join(mainFolder, "memory")
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", fmt.Errorf("cannot create worker memory directory: %w", err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -671,7 +671,7 @@ func workerReportBody(mainFolder, childFolder string, done tools.WorkerDoneArgs)
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%03d-%s.md", nextMemoryNumber(entries), tools.WorkerReportName(done.Outcome)))
 	content := fmt.Sprintf("status: %s\noutcome: %s\n\n%s\n", done.Status, done.Outcome, done.Answer)
-	if err := atomicfile.Write(path, []byte(content), 0644); err != nil {
+	if err := atomicfile.Write(path, []byte(content), 0600); err != nil {
 		return "", fmt.Errorf("cannot write worker report: %w", err)
 	}
 	body := fmt.Sprintf("status: %s\noutcome: %s\nreport: %s", done.Status, done.Outcome, path)
@@ -805,7 +805,7 @@ func prepareWorkerTask(folder, task string, resumed bool) (string, error) {
 		}
 		request = string(data) + "\n\n[UPDATE]\n" + request
 	}
-	if err := atomicfile.Write(path, []byte(request), 0644); err != nil {
+	if err := atomicfile.Write(path, []byte(request), 0600); err != nil {
 		return "", fmt.Errorf("cannot save worker task: %w", err)
 	}
 	return request, nil
@@ -831,7 +831,7 @@ func openWorkerSession(mainFolder, id string) (string, *session.Session, string,
 	}
 	root := filepath.Join(mainFolder, "workers")
 	if id == "" {
-		if err := os.MkdirAll(root, 0755); err != nil {
+		if err := os.MkdirAll(root, 0700); err != nil {
 			return "", nil, "", false, fmt.Errorf("cannot create worker sessions directory: %w", err)
 		}
 		for attempt := 0; attempt < 100; attempt++ {
@@ -840,7 +840,7 @@ func openWorkerSession(mainFolder, id string) (string, *session.Session, string,
 				return "", nil, "", false, randErr
 			}
 			folder := filepath.Join(root, candidate)
-			if err := os.Mkdir(folder, 0755); err != nil {
+			if err := os.Mkdir(folder, 0700); err != nil {
 				if os.IsExist(err) {
 					continue
 				}

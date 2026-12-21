@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 
 	"github.com/mariusg0000/blazeai/internal/buildinfo"
 )
@@ -112,7 +113,11 @@ func (t *WebFetchTool) Execute(ctx context.Context, args json.RawMessage) string
 	if !isHTML && !isPlainTextType(mediaType) {
 		return "error: unsupported content type " + mediaType
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, webFetchMaxBody+1))
+	converted, err := charset.NewReader(resp.Body, resp.Header.Get("Content-Type"))
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	body, err := io.ReadAll(io.LimitReader(converted, webFetchMaxBody+1))
 	if err != nil {
 		return "error: " + err.Error()
 	}
@@ -145,8 +150,8 @@ func isPlainTextType(mt string) bool {
 }
 
 var webFetchDropped = map[string]bool{
-	"script": true, "style": true, "noscript": true, "nav": true, "header": true,
-	"footer": true, "form": true, "svg": true, "iframe": true, "head": true,
+	"script": true, "style": true, "noscript": true, "nav": true,
+	"footer": true, "svg": true, "iframe": true, "head": true,
 }
 
 var webFetchBlocks = map[string]bool{

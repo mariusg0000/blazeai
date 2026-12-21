@@ -1224,6 +1224,36 @@ func TestLoadOversizedSession(t *testing.T) {
 	}
 }
 
+// TestSaveOversizedSession verifies save refuses to write past maxSessionFileBytes and leaves session.json unchanged.
+func TestSaveOversizedSession(t *testing.T) {
+	s, err := CreateInDir(t.TempDir())
+	if err != nil {
+		t.Fatalf("CreateInDir() error: %v", err)
+	}
+	path := filepath.Join(s.Folder, sessionJSONName)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read session.json: %v", err)
+	}
+	orig := maxSessionFileBytes
+	maxSessionFileBytes = 64
+	defer func() { maxSessionFileBytes = orig }()
+	err = s.Append(Message{Role: "user", Content: strings.Repeat("x", 256)})
+	if err == nil || !strings.Contains(err.Error(), "file exceeds") {
+		t.Fatalf("Append(oversized) error = %v, want file-exceeds error", err)
+	}
+	if err := s.Save(); err == nil || !strings.Contains(err.Error(), "file exceeds") {
+		t.Fatalf("Save(oversized) error = %v, want file-exceeds error", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read session.json after oversized save: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("session.json changed after oversized save:\nbefore: %s\nafter: %s", before, after)
+	}
+}
+
 // writeCorruptSessionFixture creates a folder with unparseable session.json at the given mtime.
 func writeCorruptSessionFixture(t *testing.T, dir, name string, mtime time.Time) {
 	t.Helper()

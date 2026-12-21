@@ -4,7 +4,7 @@
 //
 //	child processes (`-daemon <file>`) in their own process groups, enforces
 //
-//	per-run timeouts by killing the group, and keeps the previous valid set
+//	per-run timeouts by SIGTERM to the group (SIGKILL after grace), and keeps the previous valid set
 //	when a re-read is invalid. After every child exit of a non-persistent
 //	definition, its transient session folder is removed.
 //
@@ -30,6 +30,10 @@ import (
 	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/platform"
 )
+
+// daemonTerminateGrace bounds how long a terminated child group may clean
+// up after SIGTERM before the scheduler SIGKILLs it.
+const daemonTerminateGrace = 5 * time.Second
 
 // runningRun tracks one live child process.
 type runningRun struct {
@@ -204,7 +208,7 @@ func appendTimeoutFooter(logPath string, timeout, elapsed time.Duration) error {
 //
 // HOW:   Holds an exclusive flock for its lifetime; on ctx cancellation it
 //
-//	kills all live child process groups, reaps them, and removes their transient
+//	SIGTERMs all live child process groups, reaps them within the terminate grace (then SIGKILLs any still running), and removes their transient
 //	session folders before returning nil.
 func RunScheduler(ctx context.Context, cfg *config.Config) error {
 	if cfg == nil {
@@ -244,6 +248,9 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 		timeoutCap = 1
 	}
 	timeouts := make(chan *runningRun, timeoutCap)
+	// Buffered so terminateRun's delayed SIGKILL send never blocks its timer;
+	// the shutdown branch below SIGKILLs still-running groups itself.
+	forceKills := make(chan *runningRun, 64)
 
 	tick := nextMinuteBoundary(time.Now())
 
@@ -254,14 +261,28 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 			timer.Stop()
 			journalf("shutting down")
 			killAll(running)
+			graceTimer := time.NewTimer(daemonTerminateGrace)
+			graceExpired := false
 			for len(running) > 0 {
-				fin := <-finishes
-				if running[fin.run.def.Name] == fin.run {
-					delete(running, fin.run.def.Name)
+				var grace <-chan time.Time
+				if !graceExpired {
+					grace = graceTimer.C
 				}
-				close(fin.run.done)
-				cleanupTransientSession(dir, fin.run)
+				select {
+				case fin := <-finishes:
+					if running[fin.run.def.Name] == fin.run {
+						delete(running, fin.run.def.Name)
+					}
+					close(fin.run.done)
+					cleanupTransientSession(dir, fin.run)
+				case <-grace:
+					graceExpired = true
+					for _, run := range running {
+						_ = syscall.Kill(-run.pid, syscall.SIGKILL)
+					}
+				}
 			}
+			graceTimer.Stop()
 			return nil
 		case <-timer.C:
 			newDefs, err := loadValidatedDefinitions(dir, cfg)
@@ -294,7 +315,12 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 				continue
 			}
 			run.timedOut = true
-			_ = syscall.Kill(-run.pid, syscall.SIGKILL)
+			terminateRun(run, forceKills)
+		case run := <-forceKills:
+			timer.Stop()
+			if running[run.def.Name] == run {
+				_ = syscall.Kill(-run.pid, syscall.SIGKILL)
+			}
 		case fin := <-finishes:
 			timer.Stop()
 			run := fin.run
@@ -362,9 +388,17 @@ func cleanupTransientSession(dir string, run *runningRun) {
 	}
 }
 
+// terminateRun SIGTERMs run's process group so the daemon child can stop
+// its own (Setsid) subprocesses, and queues a SIGKILL to the group after
+// daemonTerminateGrace; the loop SIGKILLs only if run is still running then.
+func terminateRun(run *runningRun, forceKills chan<- *runningRun) {
+	_ = syscall.Kill(-run.pid, syscall.SIGTERM)
+	time.AfterFunc(daemonTerminateGrace, func() { forceKills <- run })
+}
+
 func killAll(running map[string]*runningRun) {
 	for _, run := range running {
-		_ = syscall.Kill(-run.pid, syscall.SIGKILL)
+		_ = syscall.Kill(-run.pid, syscall.SIGTERM)
 	}
 }
 

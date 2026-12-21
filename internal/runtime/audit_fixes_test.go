@@ -106,6 +106,22 @@ func TestFinishReasonContentFilterWithoutToolCallsErrors(t *testing.T) {
 	}
 }
 
+// TestFinishReasonRefusalWithoutToolCallsErrors checks a refusal stop with no tool
+// calls surfaces as a turn error naming the reason (OpenAI chat finish_reason passthrough).
+func TestFinishReasonRefusalWithoutToolCallsErrors(t *testing.T) {
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"no"},"finish_reason":"refusal"}]}`)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	})
+	defer server.Close()
+	err := agent.RunTurn(context.Background(), "go")
+	if err == nil || !strings.Contains(err.Error(), `"refusal"`) {
+		t.Fatalf("RunTurn() error = %v, want error mentioning refusal", err)
+	}
+}
+
 // TestFinishReasonLengthWithToolCallProceeds checks a MAX_TOKENS stop carrying a tool
 // call executes the call and continues normally (F2).
 func TestFinishReasonLengthWithToolCallProceeds(t *testing.T) {

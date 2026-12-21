@@ -497,6 +497,14 @@ func TestRunTurnReadFileImageToolResult(t *testing.T) {
 		t.Fatalf("second request has no tool message: %#v", secondRequest)
 	}
 	parts, ok := toolMsg["content"].([]interface{})
+	// Drop a trailing context-marker text part appended before the second call.
+	if ok && len(parts) > 0 {
+		if last, okLast := parts[len(parts)-1].(map[string]interface{}); okLast {
+			if text, okText := last["text"].(string); okText && strings.Contains(text, "\n\n[context:") {
+				parts = parts[:len(parts)-1]
+			}
+		}
+	}
 	if !ok || len(parts) != 2 {
 		t.Fatalf("tool content = %#v, want 2 parts", toolMsg["content"])
 	}
@@ -1393,7 +1401,8 @@ func TestRunTurnSudoApprovalWithoutPasswordRejected(t *testing.T) {
 	}
 	found := false
 	for _, m := range agent.Session.Messages {
-		if m.Role == "tool" && m.Content == "error: the user rejected this sudo command; try an alternative approach" {
+		text, _ := m.Content.(string)
+		if m.Role == "tool" && withoutContextMarker(text) == "error: the user rejected this sudo command; try an alternative approach" {
 			found = true
 		}
 	}
@@ -1672,7 +1681,7 @@ func TestTurnBudgetExpiredRefusal(t *testing.T) {
 	if !strings.Contains(contents[0], "[ATTENTION !!!! no more tool call allowed. use worker_done tool to finish.]") {
 		t.Fatalf("iteration 1 content = %q, want ATTENTION suffix", contents[0])
 	}
-	if contents[1] != "error: turn budget exhausted; call worker_done to finish" {
+	if withoutContextMarker(contents[1]) != "error: turn budget exhausted; call worker_done to finish" {
 		t.Fatalf("refusal content = %q, want exact refusal", contents[1])
 	}
 	if contents[2] != "completed" {
@@ -2365,13 +2374,13 @@ func TestOneWorkerPerResponse(t *testing.T) {
 	if strings.Join(ids, ",") != "wa,sh,wb,wc" {
 		t.Fatalf("tool call ids = %v, want wa,sh,wb,wc", ids)
 	}
-	if contents[0] != "worker ran" || contents[3] != "worker ran" {
+	if contents[0] != "worker ran" || withoutContextMarker(contents[3]) != "worker ran" {
 		t.Fatalf("worker results = %q, %q, want executed", contents[0], contents[3])
 	}
 	if strings.HasPrefix(contents[1], "error:") {
 		t.Fatalf("shell result = %q, want executed", contents[1])
 	}
-	if contents[2] != "error: one worker per response; launch it after this worker's result" {
+	if withoutContextMarker(contents[2]) != "error: one worker per response; launch it after this worker's result" {
 		t.Fatalf("second worker result = %q, want exact refusal", contents[2])
 	}
 }

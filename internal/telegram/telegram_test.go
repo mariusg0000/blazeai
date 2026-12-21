@@ -873,6 +873,26 @@ func TestPollingWakesAfterJobFinishes(t *testing.T) {
 	}
 }
 
+// TestPollingWakesOnJobEventWhilePollBlocked verifies a finishing job wakes the loop out of a blocked long poll.
+func TestPollingWakesOnJobEventWhilePollBlocked(t *testing.T) {
+	agent, cfg, state, statePath := newScriptedAgent(t,
+		shellJobStep("c1", "sleep 0.5; echo hi"),
+		textStep("ok"),
+		textStep("woke up promptly"),
+	)
+	stopped := make(chan struct{}, 10)
+	// No further poll steps: after the "start" update, GetUpdates blocks until its context ends.
+	client := newTurnTestClient(stopped,
+		pollStep{updates: []Update{textUpdate(1, "start")}},
+	)
+	cancel, errCh := startPolling(t, client, agent, cfg, state, statePath)
+	waitForSentContaining(t, client, "woke up promptly")
+	cancel()
+	if err := waitPollingExit(t, errCh); !errors.Is(err, context.Canceled) {
+		t.Fatalf("polling error = %v, want context canceled", err)
+	}
+}
+
 // TestPollingLoopReturnStopsJobs verifies the polling loop stops running jobs when it returns.
 func TestPollingLoopReturnStopsJobs(t *testing.T) {
 	agent, cfg, state, statePath := newScriptedAgent(t, shellJobStep("c1", "sleep 30"))

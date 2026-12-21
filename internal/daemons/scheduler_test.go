@@ -4,8 +4,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -206,6 +208,65 @@ func TestAppendTimeoutFooter(t *testing.T) {
 	if !strings.HasSuffix(string(data), wantTail) {
 		t.Errorf("trailed-forge log = %q, want suffix %q", data, wantTail)
 	}
+}
+
+func TestTerminateRunSIGTERMsProcessGroup(t *testing.T) {
+	bashPath, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skipf("bash unavailable: %v", err)
+	}
+	dir := t.TempDir()
+	cleanupFile := filepath.Join(dir, "terminated")
+	readyFile := filepath.Join(dir, "ready")
+	cmd := exec.Command(bashPath, "-c", `trap 'printf term > "$CLEANUP_FILE"; exit 0' TERM; touch "$READY_FILE"; while true; do sleep 0.05; done`)
+	cmd.Env = append(os.Environ(), "CLEANUP_FILE="+cleanupFile, "READY_FILE="+readyFile)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	pid := cmd.Process.Pid
+	reaped := false
+	defer func() {
+		if !reaped {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			_ = cmd.Wait()
+		}
+	}()
+	waitForFile := func(path string) bool {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(path); err == nil {
+				return true
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return false
+	}
+	if !waitForFile(readyFile) {
+		t.Fatalf("child did not install TERM trap")
+	}
+	run := &runningRun{def: Definition{Name: "trap-test"}, pid: pid}
+	forceKills := make(chan *runningRun, 1)
+	terminateRun(run, forceKills)
+	if !waitForFile(cleanupFile) {
+		t.Fatalf("TERM cleanup file %s not written before SIGKILL grace", cleanupFile)
+	}
+	select {
+	case <-forceKills:
+		t.Fatalf("force kill queued before %s grace expired", daemonTerminateGrace)
+	default:
+	}
+	data, err := os.ReadFile(cleanupFile)
+	if err != nil {
+		t.Fatalf("read cleanup file: %v", err)
+	}
+	if string(data) != "term" {
+		t.Errorf("cleanup file = %q, want %q", data, "term")
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("child exited with %v, want 0 after TERM trap", err)
+	}
+	reaped = true
 }
 
 func TestJournalfFlattensNewlines(t *testing.T) {

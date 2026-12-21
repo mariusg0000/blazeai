@@ -544,7 +544,7 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 		// No tool calls — turn is complete, unless the provider stopped early
 		// (truncated or filtered) with nothing to show for the turn.
 		if len(resp.ToolCalls) == 0 {
-			if resp.FinishReason == "length" || resp.FinishReason == "content_filter" {
+			if resp.FinishReason == "length" || resp.FinishReason == "content_filter" || resp.FinishReason == "refusal" || resp.FinishReason == "incomplete" {
 				return fmt.Errorf("provider stopped: finish reason %q with no tool calls", resp.FinishReason)
 			}
 			return nil
@@ -798,10 +798,24 @@ func (a *Agent) compact(ctx context.Context, payload []session.Message, toolDefs
 // WHY:   The summary covers only what the baseline request sent; newer messages must survive verbatim.
 // HOW:   The tail is copied before compaction. Errors leave the session unchanged and are returned
 //
-//	for the caller.
+//	for the caller. Without a baseline (resume, model switch, oversize first call) a synthetic one
+//	is built from the current session first, leaving the tail empty.
 //
 // RETURNS: compacted — true when the summary replaced the history; error from compaction or persistence.
 func (a *Agent) compactBeforeCall(ctx context.Context) (bool, error) {
+	if a.baseline == nil {
+		payload, err := a.Builder.Build(a.Session)
+		if err != nil {
+			return false, fmt.Errorf("cannot build prompt: %w", err)
+		}
+		estimate, _ := a.contextEstimate()
+		a.baseline = &contextBaseline{
+			usage:        &provider.Usage{PromptTokens: estimate},
+			payload:      payload,
+			toolDefs:     tools.AllToOpenAI(a.Tools),
+			messageCount: len(a.Session.Messages),
+		}
+	}
 	base := a.baseline
 	tail := append([]session.Message(nil), a.Session.Messages[base.messageCount:]...)
 	compacted, err := a.compact(ctx, base.payload, base.toolDefs, base.usage)
@@ -823,24 +837,31 @@ func (a *Agent) compactBeforeCall(ctx context.Context) (bool, error) {
 //
 // WHAT:  Returns the baseline's prompt tokens plus ceil(chars/3) for messages appended after the baseline.
 // WHY:   Provider usage arrives only after a response, so the runtime estimates before each call.
-// HOW:   Without a baseline there is no estimate. A session shorter than the baseline count no longer
+// HOW:   Without a baseline the estimate is ceil(chars/3) over ALL session messages (system prompt and
 //
-//	matches it; the baseline is dropped.
+//	tool definitions excluded); this triggers compaction before any measured usage exists (resume,
+//	model switch, oversize first call). A session shorter than the baseline count no longer matches
+//	it; the baseline is dropped and the same chars-only estimate over all messages applies.
 //
-// RETURNS: estimate in tokens; false when no estimate exists.
+// RETURNS: estimate in tokens; true (an estimate always exists now).
 func (a *Agent) contextEstimate() (int, bool) {
-	if a.baseline == nil {
-		return 0, false
+	var messages []session.Message
+	if a.Session != nil {
+		messages = a.Session.Messages
 	}
-	if len(a.Session.Messages) < a.baseline.messageCount {
+	start := 0
+	baseTokens := 0
+	if a.baseline != nil && len(messages) >= a.baseline.messageCount {
+		start = a.baseline.messageCount
+		baseTokens = a.baseline.usage.PromptTokens
+	} else {
 		a.baseline = nil
-		return 0, false
 	}
 	chars := 0
-	for _, msg := range a.Session.Messages[a.baseline.messageCount:] {
+	for _, msg := range messages[start:] {
 		chars += messageChars(msg)
 	}
-	return a.baseline.usage.PromptTokens + (chars+2)/3, true
+	return baseTokens + (chars+2)/3, true
 }
 
 // messageChars counts the characters that the context estimate charges for one message.

@@ -110,7 +110,7 @@ func openTelegramSession(sessionDir string) (*session.Session, bool, error) {
 	if !errors.Is(err, session.ErrSessionNotFound) {
 		return nil, false, fmt.Errorf("cannot load telegram session: %w", err)
 	}
-	if err := os.MkdirAll(sessionDir, 0755); err != nil {
+	if err := os.MkdirAll(sessionDir, 0700); err != nil {
 		return nil, false, fmt.Errorf("cannot create telegram session folder: %w", err)
 	}
 	sess = &session.Session{
@@ -206,25 +206,52 @@ func runPolling(ctx context.Context, client telegramClient, bridgeCfg *BridgeCon
 	return err
 }
 
+// pollResult carries one long-poll outcome from the poll goroutine to run.
+type pollResult struct {
+	updates []Update
+	err     error
+}
+
 func (l *turnLoop) run(offset int) error {
 	for {
-		updates, err := getUpdatesWithRetry(l.ctx, l.client, offset, pollingTimeoutSeconds, pollingRetryDelay, 0)
-		if err != nil {
-			return fmt.Errorf("telegram polling failed: %w", err)
-		}
-		for _, update := range updates {
-			if update.UpdateID >= offset {
-				offset = update.UpdateID + 1
+		pollCtx, cancel := context.WithCancel(l.ctx)
+		resCh := make(chan pollResult, 1)
+		go func() {
+			updates, err := getUpdatesWithRetry(pollCtx, l.client, offset, pollingTimeoutSeconds, pollingRetryDelay, 0)
+			resCh <- pollResult{updates, err}
+		}()
+		select {
+		case r := <-resCh:
+			cancel()
+			if r.err != nil {
+				return fmt.Errorf("telegram polling failed: %w", r.err)
 			}
-			if err := l.handleUpdate(update); err != nil {
+			for _, update := range r.updates {
+				if update.UpdateID >= offset {
+					offset = update.UpdateID + 1
+				}
+				if err := l.handleUpdate(update); err != nil {
+					return err
+				}
+			}
+			if err := l.settle(); err != nil {
 				return err
 			}
-		}
-		if err := l.settle(); err != nil {
-			return err
-		}
-		if l.turn == nil && l.agent.WakePending() {
-			l.startWake()
+			if l.turn == nil && l.agent.WakePending() {
+				l.startWake()
+			}
+		case <-l.agent.JobEvents():
+			cancel()
+			if err := l.settle(); err != nil {
+				return err
+			}
+			if l.turn == nil && l.agent.WakePending() {
+				l.startWake()
+			}
+			continue
+		case <-l.ctx.Done():
+			cancel()
+			return fmt.Errorf("telegram polling failed: %w", l.ctx.Err())
 		}
 	}
 }

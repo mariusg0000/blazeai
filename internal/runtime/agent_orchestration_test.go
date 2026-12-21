@@ -1373,8 +1373,9 @@ func TestRunOneChildDeadlineFromOwnTimeout(t *testing.T) {
 		timeout time.Duration
 		want    string
 	}{
-		{name: "default timeout", timeout: defaultChildOverallTimeout, want: "[context: 19m left, " + nowPart + "]"},
-		{name: "explicit timeout", timeout: 2 * time.Minute, want: "[context: 1m left, " + nowPart + "]"},
+		// Estimate part precedes the deadline part now that an estimate exists before the first call.
+		{name: "default timeout", timeout: defaultChildOverallTimeout, want: "19m left, " + nowPart + "]"},
+		{name: "explicit timeout", timeout: 2 * time.Minute, want: "1m left, " + nowPart + "]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

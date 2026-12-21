@@ -12,4 +12,7 @@ require (
 	golang.org/x/term v0.49.0
 )
 
-require github.com/stretchr/testify v1.10.0 // indirect
+require (
+	github.com/stretchr/testify v1.10.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
+)

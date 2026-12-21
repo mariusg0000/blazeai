@@ -949,6 +949,9 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 			}
 
 			for _, choice := range chunk.Choices {
+				if choice.FinishReason != "" {
+					result.FinishReason = choice.FinishReason
+				}
 				delta := choice.Delta
 
 				if delta.Content != "" {

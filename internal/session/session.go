@@ -351,6 +351,9 @@ func (s *Session) save() error {
 	if len(data) > 0 && data[len(data)-1] == '\n' {
 		data = data[:len(data)-1]
 	}
+	if int64(len(data)) > maxSessionFileBytes {
+		return fmt.Errorf("cannot write session file %s: file exceeds %d bytes limit", path, maxSessionFileBytes)
+	}
 	if err := atomicfile.Write(path, data, 0600); err != nil {
 		return fmt.Errorf("cannot write session file %s: %w", path, err)
 	}

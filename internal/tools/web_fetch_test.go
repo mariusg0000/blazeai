@@ -162,3 +162,39 @@ func TestWebFetchLongBodyCompleteAndRedirects(t *testing.T) {
 		t.Errorf("truncation line present")
 	}
 }
+
+func TestWebFetchFormContentNotDropped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body><form><p>FORMONLYTEXT</p></form></body></html>`)
+	}))
+	defer srv.Close()
+	out := runWebFetch(t, srv.URL+"/page")
+	if !strings.Contains(out, "FORMONLYTEXT") {
+		t.Errorf("output missing form text:\n%s", out)
+	}
+}
+
+func TestWebFetchHeaderContentNotDropped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body><article><header><h1>HeadTitle</h1></header><p>body text</p></article></body></html>`)
+	}))
+	defer srv.Close()
+	out := runWebFetch(t, srv.URL+"/page")
+	if !strings.Contains(out, "HeadTitle") {
+		t.Errorf("output missing header title text:\n%s", out)
+	}
+}
+
+func TestWebFetchCharsetISO88591(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=iso-8859-1")
+		fmt.Fprint(w, "<html><body><p>caf\xe9</p></body></html>")
+	}))
+	defer srv.Close()
+	out := runWebFetch(t, srv.URL+"/page")
+	if !strings.Contains(out, "caf\u00e9") {
+		t.Errorf("output missing caf\u00e9:\n%s", out)
+	}
+}

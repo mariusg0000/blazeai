@@ -79,11 +79,35 @@ type anthropicStreamEvent struct {
 		Thinking    string `json:"thinking"`
 		Signature   string `json:"signature"`
 		PartialJSON string `json:"partial_json"`
+		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
 	Error struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+// anthropicFinishReason maps an Anthropic stop_reason to the portable finish kind.
+func anthropicFinishReason(reason string, hasToolCalls bool) string {
+	switch reason {
+	case "max_tokens":
+		return "length"
+	case "refusal":
+		return "refusal"
+	case "tool_use":
+		return "tool_calls"
+	case "end_turn":
+		if hasToolCalls {
+			return "tool_calls"
+		}
+		return "stop"
+	case "stop_sequence":
+		return "stop"
+	case "":
+		return ""
+	default:
+		return reason
+	}
 }
 
 type anthropicStreamBlock struct {
@@ -202,6 +226,7 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 		result.Reasoning = reasoning.String()
 	}()
 	var usage anthropicUsage
+	var stopReason string
 	started := false
 	idle := time.NewTimer(idleTimeout)
 	defer idle.Stop()
@@ -376,6 +401,9 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 				if !started {
 					return result, fmt.Errorf("anthropic: message_delta before message_start")
 				}
+				if event.Delta.StopReason != "" {
+					stopReason = event.Delta.StopReason
+				}
 				if normalized := usage.merge(event.Usage); normalized != nil {
 					result.Usage = normalized
 				}
@@ -383,11 +411,16 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 				if !started {
 					return result, fmt.Errorf("anthropic: message_stop before message_start")
 				}
+				hasToolCalls := false
 				for _, block := range blocks {
 					if block.native == nil {
 						return result, fmt.Errorf("anthropic: message stopped with incomplete content block")
 					}
+					if block.kind == "tool_use" {
+						hasToolCalls = true
+					}
 				}
+				result.FinishReason = anthropicFinishReason(stopReason, hasToolCalls)
 				return result, nil
 			case "":
 				return result, fmt.Errorf("invalid Anthropic SSE event: missing type")

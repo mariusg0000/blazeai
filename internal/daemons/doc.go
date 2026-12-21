@@ -5,6 +5,7 @@
 // minute-tick scheduler (-daemons), and executes one headless turn per run
 // (-daemon <file>) with a flushed plain-text run log.
 // HOW:  The scheduler spawns each due definition as a child process in its own
-// process group, skips overlapping runs, and kills the group on timeout. Runs
+// process group, skips overlapping runs, and SIGTERMs the group on timeout
+// (SIGKILL after a grace period). Runs
 // always deny sudo and keep a persistent or a transient session per definition.
 package daemons

@@ -127,7 +127,7 @@ func TestBackgroundShellDeliveredInSameTurn(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) < 1 || results[0] != "job #1 running; result arrives later as [job #1] message" {
+	if len(results) < 1 || withoutContextMarker(results[0]) != "job #1 running; result arrives later as [job #1] message" {
 		t.Fatalf("tool results = %q, want first %q", results, "job #1 running; result arrives later as [job #1] message")
 	}
 	notes := jobNotices(rec.userTexts(t, 3))
@@ -150,7 +150,7 @@ func TestIdleNotificationPrecedesUserMessage(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	texts := rec.userTexts(t, 3)
-	if len(texts) != 3 || !strings.HasPrefix(texts[1], JobNotificationPrefix) || texts[2] != "next" {
+	if len(texts) != 3 || !strings.HasPrefix(texts[1], JobNotificationPrefix) || withoutContextMarker(texts[2]) != "next" {
 		t.Fatalf("user texts = %q, want first, notification, next", texts)
 	}
 }
@@ -256,7 +256,7 @@ func TestJobLimitRefusesEleventhLaunch(t *testing.T) {
 		t.Fatalf("tool results = %q", results)
 	}
 	want := "error: 10 background jobs running (max 10); wait for a result or kill one"
-	if results[10] != want {
+	if withoutContextMarker(results[10]) != want {
 		t.Fatalf("eleventh result = %q, want %q", results[10], want)
 	}
 	if n := len(agent.Jobs()); n != 10 {
@@ -271,7 +271,7 @@ func TestBackgroundRefusedInWorkerAndAllowedInDaemon(t *testing.T) {
 	if err := agent.RunTurn(context.Background(), "go"); err != nil {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
-	if got := toolResultContents(agent); len(got) != 1 || got[0] != "error: background is not available in workers" {
+	if got := toolResultContents(agent); len(got) != 1 || withoutContextMarker(got[0]) != "error: background is not available in workers" {
 		t.Fatalf("worker results = %q", got)
 	}
 
@@ -279,7 +279,7 @@ func TestBackgroundRefusedInWorkerAndAllowedInDaemon(t *testing.T) {
 	if err := daemon.RunTurn(context.Background(), "go"); err != nil {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
-	if got := toolResultContents(daemon); len(got) != 1 || got[0] != "job #1 running; result arrives later as [job #1] message" {
+	if got := toolResultContents(daemon); len(got) != 1 || withoutContextMarker(got[0]) != "job #1 running; result arrives later as [job #1] message" {
 		t.Fatalf("daemon results = %q", got)
 	}
 	if daemon.Tools.Get("jobs") == nil {
@@ -627,7 +627,7 @@ func TestBackgroundWorkerDeliversNotification(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) < 1 || results[0] != "job #1 running; result arrives later as [job #1] message" {
+	if len(results) < 1 || withoutContextMarker(results[0]) != "job #1 running; result arrives later as [job #1] message" {
 		t.Fatalf("tool results = %q, want first %q", results, "job #1 running; result arrives later as [job #1] message")
 	}
 	notes := jobNotices(rec.userTexts(t, 3))
@@ -648,7 +648,7 @@ func TestBackgroundWorkersTwoInOneResponseStart(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) < 2 || results[0] != "job #1 running; result arrives later as [job #1] message" || results[1] != "job #2 running; result arrives later as [job #2] message" {
+	if len(results) < 2 || results[0] != "job #1 running; result arrives later as [job #1] message" || withoutContextMarker(results[1]) != "job #2 running; result arrives later as [job #2] message" {
 		t.Fatalf("tool results = %q, want both background workers started", results)
 	}
 }
@@ -693,12 +693,12 @@ func TestBackgroundWorkerResumeWhileRunningRefused(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	results := toolResultContents(agent)
-	if len(results) < 3 || results[1] != "job #1 running; result arrives later as [job #1] message" {
+	if len(results) < 3 || withoutContextMarker(results[1]) != "job #1 running; result arrives later as [job #1] message" {
 		t.Fatalf("tool results = %q, want background resume started", results)
 	}
 	id := filepath.Base(workerSessionFolder(t, agent))
 	want := "error: worker " + id + " is running as job #1; wait for its result or kill it"
-	if results[2] != want {
+	if withoutContextMarker(results[2]) != want {
 		t.Fatalf("foreground resume result = %q, want %q", results[2], want)
 	}
 }

@@ -33,26 +33,48 @@ func TestContextEstimateCountsCharsAfterBaseline(t *testing.T) {
 	}
 }
 
-// TestContextEstimateWithoutBaseline verifies no estimate exists before any usage report.
+// TestContextEstimateWithoutBaseline verifies that without a baseline the estimate is ceil(total messageChars/3)
+// over ALL session messages (chars/3), so compaction can trigger before any measured usage exists.
 func TestContextEstimateWithoutBaseline(t *testing.T) {
-	a := &Agent{Session: &session.Session{Messages: []session.Message{{Role: "user", Content: "hi"}}}}
-	if _, ok := a.contextEstimate(); ok {
-		t.Fatal("contextEstimate() reported an estimate without a baseline")
+	msgs := []session.Message{
+		{Role: "user", Content: "hi"},
+		{Role: "assistant", Content: strings.Repeat("a", 3000), Reasoning: "abcd"},
+		{Role: "tool", Content: []interface{}{
+			map[string]interface{}{"type": "text", "text": "hello"},
+			map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": "data:image/png;base64,AAAA"}},
+		}},
+	}
+	a := &Agent{Session: &session.Session{Messages: msgs}}
+	// Total chars = 2 + 3000+4 + 5 = 3011; ceil(3011/3) = 1004.
+	got, ok := a.contextEstimate()
+	if !ok || got != 1004 {
+		t.Fatalf("contextEstimate() = %d, %v; want 1004, true", got, ok)
 	}
 }
 
-// TestContextEstimateDropsBaselineWhenSessionShrinks verifies a session shorter than the baseline count drops the baseline.
+// TestContextEstimateDropsBaselineWhenSessionShrinks verifies a session shorter than the baseline count drops
+// the baseline and falls back to ceil(chars/3) over all messages instead of reporting no estimate.
 func TestContextEstimateDropsBaselineWhenSessionShrinks(t *testing.T) {
 	a := &Agent{
 		Session:  &session.Session{Messages: []session.Message{{Role: "user", Content: "hi"}}},
 		baseline: &contextBaseline{usage: &provider.Usage{PromptTokens: 500}, messageCount: 3},
 	}
-	if _, ok := a.contextEstimate(); ok {
-		t.Fatal("contextEstimate() reported an estimate for a shrunken session")
+	got, ok := a.contextEstimate()
+	if !ok || got != 1 {
+		t.Fatalf("contextEstimate() = %d, %v; want 1 (ceil(2/3)), true", got, ok)
 	}
 	if a.baseline != nil {
 		t.Fatal("baseline was kept for a shrunken session")
 	}
+}
+
+// withoutContextMarker strips a trailing "\n\n[context: ...]" marker suffix, present since the estimate
+// exists before the first call; exact-content assertions use it to ignore the marker.
+func withoutContextMarker(s string) string {
+	if i := strings.Index(s, "\n\n[context: "); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
 
 // lastRequestContent returns the string content of the last message in a chat request body.
@@ -80,7 +102,7 @@ func fixMarkerClock(t *testing.T) string {
 	return "now:2026-12-18 19:17"
 }
 
-// TestRunTurnContextMarkerOnSecondCall verifies the first marker carries only the now part, the usage marker
+// TestRunTurnContextMarkerOnSecondCall verifies the first marker carries the chars-only estimate part plus now,
 // tags the newest tool message below threshold without repeating now, is persisted, and no compaction runs below threshold.
 func TestRunTurnContextMarkerOnSecondCall(t *testing.T) {
 	nowPart := fixMarkerClock(t)
@@ -112,8 +134,9 @@ func TestRunTurnContextMarkerOnSecondCall(t *testing.T) {
 	if len(bodies) != 2 {
 		t.Fatalf("main calls = %d, want 2", len(bodies))
 	}
-	if got := lastRequestContent(t, bodies[0]); !strings.HasSuffix(got, "\n\n[context: "+nowPart+"]") {
-		t.Errorf("first call last message = %q, want now-only marker", got)
+	// Chars-only estimate before any usage: ceil(len("marker task")/3)=4 tokens, so ~0k used and ~300 KB free.
+	if got := lastRequestContent(t, bodies[0]); !strings.HasSuffix(got, "\n\n[context: ~0k/100k tokens used, ~300 KB free, "+nowPart+"]") {
+		t.Errorf("first call last message = %q, want chars-estimate marker with now part", got)
 	}
 	if got := lastRequestContent(t, bodies[1]); !strings.HasSuffix(got, marker) {
 		t.Errorf("second call last message = %q, want suffix %q", got, marker)
@@ -327,5 +350,59 @@ func TestRunTurnLargeToolResultTriggersCompactionBeforeCall(t *testing.T) {
 	}
 	if len(mainBodies) != 2 || !strings.Contains(mainBodies[1], "large result summary") {
 		t.Fatalf("second main request missing summary; main calls = %d", len(mainBodies))
+	}
+}
+
+// TestRunTurnCompactionWithoutBaseline verifies compaction runs before the first call when the chars-only
+// estimate reaches the threshold, with no measured-usage baseline (resume/model switch/oversize first call):
+// the synthetic baseline is consumed by the compaction and the session is replaced by the summary.
+func TestRunTurnCompactionWithoutBaseline(t *testing.T) {
+	summary := validSummaryForRuntime("no baseline summary")
+	summarizerCalls := 0
+	var mainBodies []string
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if isSummarizerBody(body) {
+			summarizerCalls++
+			writeSSETextUsage(w, summary, 1)
+			return
+		}
+		mainBodies = append(mainBodies, string(body))
+		// No usage in the main response, so no new baseline is recorded.
+		writeSSEText(w, "Done")
+	})
+	defer server.Close()
+	agent.SetMaxContextTokens(1000)
+	agent.Session.Messages = []session.Message{
+		{Role: "user", Content: strings.Repeat("a", 3000)},
+		{Role: "assistant", Content: "previous"},
+	}
+	if agent.baseline != nil {
+		t.Fatal("fresh agent has a baseline")
+	}
+	if err := agent.RunTurn(context.Background(), "continue"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	if summarizerCalls != 1 {
+		t.Fatalf("summarizer calls = %d, want 1 (chars estimate reached threshold without baseline)", summarizerCalls)
+	}
+	if len(mainBodies) != 1 || !strings.Contains(mainBodies[0], "no baseline summary") {
+		t.Fatalf("main request missing summary; main calls = %d", len(mainBodies))
+	}
+	if agent.baseline != nil {
+		t.Error("baseline non-nil after compaction without usage report, want nil")
+	}
+	foundSummary := false
+	for _, m := range agent.Session.Messages {
+		text, _ := m.Content.(string)
+		if strings.Contains(text, "no baseline summary") {
+			foundSummary = true
+		}
+		if text == strings.Repeat("a", 3000) {
+			t.Error("session still holds the pre-compaction oversized message")
+		}
+	}
+	if !foundSummary {
+		t.Errorf("session messages = %+v, want summary", agent.Session.Messages)
 	}
 }

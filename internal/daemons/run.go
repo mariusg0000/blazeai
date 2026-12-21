@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -106,6 +108,8 @@ func RunOnce(ctx context.Context, cfg *config.Config, osType platform.OS, prompt
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
 
 	appHome, err := platform.AppHome()
 	if err != nil {

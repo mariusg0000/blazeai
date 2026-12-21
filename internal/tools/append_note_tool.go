@@ -98,7 +98,7 @@ func (t *AppendNoteTool) Execute(_ context.Context, args json.RawMessage) string
 		first++
 	}
 	last := first + strings.Count(text, "\n") + 1
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Sprintf("error: cannot append note: %v", err)
 	}

@@ -1672,3 +1672,92 @@ func TestAuthHeaderByAuthType(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSSEStreamFinishReasonLength(t *testing.T) {
+	body := "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n"
+	result, err := parseSSEStream(context.Background(), io.NopCloser(strings.NewReader(body)), nil, nil, nil, nil, providerStreamIdleTimeout)
+	if err != nil {
+		t.Fatalf("parseSSEStream() error = %v, want nil", err)
+	}
+	if result.FinishReason != "length" {
+		t.Fatalf("FinishReason = %q, want length", result.FinishReason)
+	}
+	if result.Content != "hello" {
+		t.Fatalf("Content = %q, want hello", result.Content)
+	}
+}
+
+func TestAnthropicFinishReasonMapping(t *testing.T) {
+	if got := anthropicFinishReason("max_tokens", false); got != "length" {
+		t.Fatalf("finish mapping = %q, want length", got)
+	}
+	if got := anthropicFinishReason("refusal", false); got != "refusal" {
+		t.Fatalf("finish mapping = %q, want refusal", got)
+	}
+	if got := anthropicFinishReason("tool_use", false); got != "tool_calls" {
+		t.Fatalf("finish mapping = %q, want tool_calls", got)
+	}
+	if got := anthropicFinishReason("end_turn", true); got != "tool_calls" {
+		t.Fatalf("finish mapping = %q, want tool_calls", got)
+	}
+	if got := anthropicFinishReason("end_turn", false); got != "stop" {
+		t.Fatalf("finish mapping = %q, want stop", got)
+	}
+	if got := anthropicFinishReason("stop_sequence", false); got != "stop" {
+		t.Fatalf("finish mapping = %q, want stop", got)
+	}
+	if got := anthropicFinishReason("", false); got != "" {
+		t.Fatalf("finish mapping = %q, want empty", got)
+	}
+	if got := anthropicFinishReason("pause_turn", false); got != "pause_turn" {
+		t.Fatalf("finish mapping = %q, want pause_turn", got)
+	}
+}
+
+func TestParseAnthropicSSEFinishReason(t *testing.T) {
+	for _, tc := range []struct {
+		stopReason string
+		want       string
+	}{
+		{"max_tokens", "length"},
+		{"refusal", "refusal"},
+	} {
+		wire := anthropicSSE(anthropicStart, anthropicTextStart,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
+			`{"type":"content_block_stop","index":0}`,
+			`{"type":"message_delta","delta":{"stop_reason":"`+tc.stopReason+`"},"usage":{"output_tokens":2}}`,
+			`{"type":"message_stop"}`)
+		result, err := parseAnthropicSSE(context.Background(), io.NopCloser(strings.NewReader(wire)), nil, nil, nil, nil, providerStreamIdleTimeout)
+		if err != nil {
+			t.Fatalf("parseAnthropicSSE() error = %v, want nil", err)
+		}
+		if result.FinishReason != tc.want {
+			t.Fatalf("stop_reason %q: FinishReason = %q, want %q", tc.stopReason, result.FinishReason, tc.want)
+		}
+		if result.Content != "hi" {
+			t.Fatalf("stop_reason %q: Content = %q, want hi", tc.stopReason, result.Content)
+		}
+	}
+}
+
+func TestParseChatGPTSSEIncompleteFinishReason(t *testing.T) {
+	body := strings.Join([]string{
+		`data: {"type":"response.output_text.delta","delta":"partial text"}`,
+		"",
+		`data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}`,
+		"",
+	}, "\n")
+	result, err := parseChatGPTSSE(context.Background(), io.NopCloser(strings.NewReader(body)), nil, nil, nil, nil, providerStreamIdleTimeout)
+	if err != nil {
+		t.Fatalf("parseChatGPTSSE() error = %v, want nil", err)
+	}
+	if result.FinishReason != "length" {
+		t.Fatalf("FinishReason = %q, want length", result.FinishReason)
+	}
+	if !strings.Contains(result.Content, "partial text") {
+		t.Fatalf("Content = %q, want partial text", result.Content)
+	}
+	if result.Usage == nil {
+		t.Fatal("Usage = nil, want usage extracted from response.incomplete")
+	}
+}

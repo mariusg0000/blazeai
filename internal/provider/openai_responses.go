@@ -81,8 +81,16 @@ type chatGPTStreamEvent struct {
 	Arguments string                `json:"arguments,omitempty"`
 	ItemRaw   json.RawMessage       `json:"item"`
 	Item      chatGPTOutputItem     `json:"-"`
-	Response  json.RawMessage       `json:"response"`
+	Response  chatGPTStreamResponse `json:"response"`
 	Error     *chatGPTResponseError `json:"error,omitempty"`
+}
+
+type chatGPTStreamResponse struct {
+	IncompleteDetails *chatGPTIncompleteDetails `json:"incomplete_details"`
+}
+
+type chatGPTIncompleteDetails struct {
+	Reason string `json:"reason"`
 }
 
 type chatGPTOutputItem struct {
@@ -481,6 +489,13 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 256*1024), maxSSELineBytes)
 	result := &Response{}
+	// Accumulate per-delta text in builders (avoids O(n^2) += copies); the
+	// deferred String() calls publish partial content on every return path.
+	var contentBuilder, reasoningBuilder strings.Builder
+	defer func() {
+		result.Content = contentBuilder.String()
+		result.Reasoning = reasoningBuilder.String()
+	}()
 	toolCalls := make(map[string]*tools.ToolCall)
 	toolOrder := make([]string, 0)
 	seenFirstEvent := false
@@ -563,7 +578,7 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 			}
 			switch event.Type {
 			case "response.output_text.delta":
-				result.Content += event.Delta
+				contentBuilder.WriteString(event.Delta)
 				if onContent != nil {
 					onContent(event.Delta)
 				}
@@ -574,7 +589,7 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 						onPhase(PhaseHiddenReasoning)
 					}
 				}
-				result.Reasoning += event.Delta
+				reasoningBuilder.WriteString(event.Delta)
 				if onReasoning != nil {
 					onReasoning(event.Delta)
 				}
@@ -622,6 +637,23 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 			case "response.completed":
 				if normalized, ok := usagepkg.Extract([]byte(data)); ok {
 					result.Usage = normalized
+				}
+				return result, finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
+			case "response.incomplete":
+				if normalized, ok := usagepkg.Extract([]byte(data)); ok {
+					result.Usage = normalized
+				}
+				reason := ""
+				if event.Response.IncompleteDetails != nil {
+					reason = event.Response.IncompleteDetails.Reason
+				}
+				switch reason {
+				case "max_output_tokens":
+					result.FinishReason = "length"
+				case "content_filter":
+					result.FinishReason = "content_filter"
+				default:
+					result.FinishReason = "incomplete"
 				}
 				return result, finalizeChatGPTToolCalls(result, toolCalls, toolOrder)
 			case "response.failed", "error":
