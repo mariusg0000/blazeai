@@ -118,12 +118,13 @@ func (r *jobRegistry) runningLocked() int {
 }
 
 // runningWorkerLocked returns the running worker job that resumes sessionID, if any. Caller holds mu.
+// HOW:  A killed job whose goroutine has not finished yet (!finished) still blocks resume: two goroutines must never write one worker session.
 func (r *jobRegistry) runningWorkerLocked(sessionID string) (int, bool) {
 	if sessionID == "" {
 		return 0, false
 	}
 	for _, j := range r.jobs {
-		if j.kind == "worker" && j.sessionID == sessionID && !j.finished && !j.killed {
+		if j.kind == "worker" && j.sessionID == sessionID && !j.finished {
 			return j.id, true
 		}
 	}
@@ -199,9 +200,9 @@ func isBackgroundCall(name string, args json.RawMessage) bool {
 // startBackgroundCall launches a shell or worker call as a background job and returns the tool result text.
 //
 // WHAT:  Refuses worker children, invalid worker calls, resumes of a running worker, and launches beyond the cap. Worker skill names are resolved synchronously before the job is registered, so an unknown skill creates no job and no session folder.
-// HOW:   Resolution reuses resolveWorkerSkills; its unknown-skill error becomes the exact "error: " tool result. The job context drops the turn's secret and sudo password values (tools.WithoutSecrets) and its cancellation,
+// HOW:   Resolution reuses resolveWorkerSkills; its unknown-skill error becomes the exact "error: " tool result. The job context keeps the turn's secret and sudo password values (in memory only, never persisted or logged) and drops its cancellation,
 //
-//	so a turn abort never stops a job and no background call sees the turn secret. Worker parent state is captured here, on the turn goroutine.
+//	so a turn abort never stops a job while an approved background shell still receives its sudo password and secret. Worker parent state is captured here, on the turn goroutine.
 //
 // RETURNS: string — "job #n started" or the refusal error text.
 func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools.Tool, args json.RawMessage, secret string) string {
@@ -251,7 +252,7 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 		return fmt.Sprintf("error: %d background jobs running (max %d); wait for a result or kill one", running, maxBackgroundJobs)
 	}
 	reg.nextID++
-	jobCtx, cancel := context.WithCancel(tools.WithoutSecrets(context.WithoutCancel(ctx)))
+	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	j := &job{
 		id:         reg.nextID,
 		kind:       name,

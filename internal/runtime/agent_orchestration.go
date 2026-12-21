@@ -67,11 +67,13 @@ func (h childHandler) OnMaintenanceCall(name, args string) {
 func (h childHandler) OnMaintenanceResult(name, result string) {
 	h.emit(AgentActivity{Agent: h.agentID, Kind: "tool_result", Tool: name, Status: "ok", Text: result})
 }
+
+// RequestSudoApproval declines: sudo approval is not available in workers; the runtime renders the worker wording for this decline, never a user rejection.
 func (h childHandler) RequestSudoApproval(context.Context, string) (bool, string, error) {
 	return false, "", nil
 }
 
-// RequestSecret declines: worker children have no hidden input channel.
+// RequestSecret declines: secret input is not available in workers; the runtime renders the worker wording for this decline. Worker children have no hidden input channel.
 func (h childHandler) RequestSecret(context.Context, string) (string, error) {
 	return "", nil
 }
@@ -106,9 +108,16 @@ type childParent struct {
 }
 
 // childParent snapshots the parent state a worker child needs. Call on the turn goroutine only.
-// HOW: cfg is copied per child, so a later ReloadModelAdapters replacement of the parent's catalogs never mutates a running child's config.
+// HOW: cfg is copied per child, including a per-element copy of the Providers slice and of each element's OAuth credential, so a child's OAuth refresh never writes the parent's Providers backing array and a later ReloadModelAdapters replacement of the parent's catalogs never mutates a running child's config.
 func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) childParent {
 	cfgCopy := *a.Config
+	cfgCopy.Providers = append([]config.Provider(nil), a.Config.Providers...)
+	for i := range cfgCopy.Providers {
+		if cfgCopy.Providers[i].OAuth != nil {
+			oauth := *cfgCopy.Providers[i].OAuth
+			cfgCopy.Providers[i].OAuth = &oauth
+		}
+	}
 	model := a.ModelID
 	if a.Config.WorkerModel != "" {
 		model = a.Config.WorkerModel

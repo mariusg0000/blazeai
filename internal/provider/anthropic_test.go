@@ -622,3 +622,45 @@ func TestAnthropicIdleTimeout(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+func TestAnthropicSSEManyTextDeltas(t *testing.T) {
+	events := []string{anthropicStart, `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"start:"}}`}
+	var expected strings.Builder
+	expected.WriteString("start:")
+	for i := 0; i < 1000; i++ {
+		chunk := fmt.Sprintf("chunk-%d;", i)
+		expected.WriteString(chunk)
+		rawChunk, err := json.Marshal(chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%s}}`, rawChunk))
+	}
+	events = append(events, `{"type":"content_block_stop","index":0}`, `{"type":"message_stop"}`)
+	result, err := parseAnthropicSSE(context.Background(), io.NopCloser(strings.NewReader(anthropicSSE(events...))), nil, nil, nil, nil, providerStreamIdleTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Content != expected.String() {
+		t.Fatalf("Content length = %d, want concatenated deltas length %d", len(result.Content), expected.Len())
+	}
+	if result.Anthropic == nil || len(result.Anthropic.Content) != 1 {
+		t.Fatalf("Anthropic = %+v, want one native block", result.Anthropic)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(result.Anthropic.Content[0], &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 2 {
+		t.Fatalf("native block = %s, want exactly type and text keys", result.Anthropic.Content[0])
+	}
+	var blockType, blockText string
+	if err := json.Unmarshal(fields["type"], &blockType); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(fields["text"], &blockText); err != nil {
+		t.Fatal(err)
+	}
+	if blockType != "text" || blockText != expected.String() {
+		t.Fatalf("native block = %q/%q, want text block with concatenated deltas", blockType, blockText)
+	}
+}

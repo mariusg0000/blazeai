@@ -238,18 +238,62 @@ func TestCredentialFromTokenRequiresExpiresIn(t *testing.T) {
 	}
 }
 
-func TestOAuthCallbackWritesPageBeforeFinish(t *testing.T) {
+func TestOAuthCallbackWrongStateDoesNotFinish(t *testing.T) {
 	manager := &OAuthManager{state: "state-1", status: OAuthFlowResult{Status: OAuthFlowPending}}
 	handler := manager.callbackHandler("verifier", "http://localhost:1455/auth/callback")
-	req := httptest.NewRequest(http.MethodGet, "/auth/callback?state=wrong", nil)
+	req := httptest.NewRequest(http.MethodGet, "/auth/callback?state=wrong&code=some-code", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, req)
 	if !strings.Contains(recorder.Body.String(), "Invalid OAuth state") {
 		t.Fatalf("body = %q, want Invalid OAuth state page", recorder.Body.String())
 	}
+	// Wrong state must not finish the attempt: status stays pending, state intact.
+	if status := manager.Status(); status.Status != OAuthFlowPending {
+		t.Fatalf("status = %+v, want still pending after wrong state", status)
+	}
+	if got := manager.currentState(); got != "state-1" {
+		t.Fatalf("currentState() = %q, want %q", got, "state-1")
+	}
+}
+
+// TestOAuthCallbackEmptyStateRejectedAfterFinish verifies an empty ?state= is
+// rejected after finish cleared the stored state, without a code exchange:
+// the finished status is left untouched and no exchange error page is written.
+func TestOAuthCallbackEmptyStateRejectedAfterFinish(t *testing.T) {
+	credential := config.OAuthCredential{AccessToken: "access-token"}
+	manager := &OAuthManager{state: "state-1", status: OAuthFlowResult{Status: OAuthFlowPending}}
+	manager.finish(OAuthFlowResult{Status: OAuthFlowSuccess, Credential: &credential})
+	if got := manager.currentState(); got != "" {
+		t.Fatalf("currentState() after finish = %q, want empty", got)
+	}
+	handler := manager.callbackHandler("verifier", "http://localhost:1455/auth/callback")
+	req := httptest.NewRequest(http.MethodGet, "/auth/callback?state=&code=some-code", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if !strings.Contains(recorder.Body.String(), "Invalid OAuth state") {
+		t.Fatalf("body = %q, want Invalid OAuth state page (no code exchange)", recorder.Body.String())
+	}
 	status := manager.Status()
-	if status.Status != OAuthFlowError || status.Error != "invalid OAuth state" {
-		t.Fatalf("status = %+v, want recorded invalid-state error", status)
+	if status.Status != OAuthFlowSuccess || status.Credential == nil || status.Credential.AccessToken != "access-token" {
+		t.Fatalf("status = %+v, want unchanged finished success", status)
+	}
+}
+
+// TestOAuthPostRejectsOversizedBody verifies token responses past
+// oauthTokenBodyLimit fail to decode instead of being read unbounded.
+func TestOAuthPostRejectsOversizedBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"` + strings.Repeat("x", oauthTokenBodyLimit+10) + `"}`))
+	}))
+	defer server.Close()
+
+	var target struct {
+		AccessToken string `json:"access_token"`
+	}
+	err := oauthPost(context.Background(), server.URL, url.Values{}, &target)
+	if err == nil || !strings.Contains(err.Error(), "cannot parse OAuth response") {
+		t.Fatalf("oauthPost() oversized body err = %v, want cannot parse OAuth response", err)
 	}
 }
 

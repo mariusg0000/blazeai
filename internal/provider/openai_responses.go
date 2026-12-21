@@ -257,7 +257,13 @@ func responsesReplayItems(message session.Message, modelID string) ([]json.RawMe
 	return message.ResponsesReplay.Items, true, nil
 }
 
-func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITool, modelID string) ([]json.RawMessage, error) {
+// buildResponsesInput is the single Responses input builder for the ChatGPT
+// (lite and non-lite) and API-key Responses paths. User content uses
+// input_text and assistant content uses output_text, both via
+// buildChatGPTMessageContent. When lite is set, system instructions and
+// tool definitions are emitted as developer prefix items and the returned
+// instructions string is empty; otherwise instructions are returned joined.
+func buildResponsesInput(messages []session.Message, modelID string, lite bool, toolDefs []tools.OpenAITool) ([]json.RawMessage, string, error) {
 	input := make([]json.RawMessage, 0, len(messages)+2)
 	instructions := make([]string, 0, 1)
 	for _, message := range messages {
@@ -274,7 +280,7 @@ func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITo
 		case "assistant":
 			replayItems, replay, err := responsesReplayItems(message, modelID)
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			if replay {
 				input = append(input, replayItems...)
@@ -285,25 +291,22 @@ func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITo
 					"encrypted_content": message.ReasoningEncrypted,
 				}))
 			}
-			calls, err := decodeOpenAIToolCalls(message.ToolCalls)
-			if err != nil {
-				return nil, err
-			}
-			if len(calls) > 0 {
-				for _, call := range calls {
-					input = append(input, mustJSON(map[string]interface{}{
-						"type":      "function_call",
-						"call_id":   call.ID,
-						"name":      call.Function.Name,
-						"arguments": call.Function.Arguments,
-					}))
-				}
-				continue
-			}
 			if text := messageContentText(message.Content); text != "" {
 				input = append(input, mustJSON(map[string]interface{}{
 					"role":    "assistant",
 					"content": buildChatGPTMessageContent(message.Content, "output_text"),
+				}))
+			}
+			calls, err := decodeOpenAIToolCalls(message.ToolCalls)
+			if err != nil {
+				return nil, "", err
+			}
+			for _, call := range calls {
+				input = append(input, mustJSON(map[string]interface{}{
+					"type":      "function_call",
+					"call_id":   call.ID,
+					"name":      call.Function.Name,
+					"arguments": call.Function.Arguments,
 				}))
 			}
 		case "tool":
@@ -314,11 +317,14 @@ func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITo
 			}))
 		}
 	}
+	if !lite {
+		return input, strings.Join(instructions, "\n\n"), nil
+	}
 	prefix := make([]json.RawMessage, 0, 2)
 	if len(toolDefs) > 0 {
 		responseTools, err := buildResponseTools(toolDefs)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		prefix = append(prefix, mustJSON(map[string]interface{}{
 			"role":  "developer",
@@ -335,7 +341,12 @@ func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITo
 			}},
 		}))
 	}
-	return append(prefix, input...), nil
+	return append(prefix, input...), "", nil
+}
+
+func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITool, modelID string) ([]json.RawMessage, error) {
+	input, _, err := buildResponsesInput(messages, modelID, true, toolDefs)
+	return input, err
 }
 
 func buildResponseTools(toolDefs []tools.OpenAITool) ([]chatGPTResponsesTool, error) {
@@ -358,63 +369,7 @@ func buildResponseTools(toolDefs []tools.OpenAITool) ([]chatGPTResponsesTool, er
 }
 
 func buildChatGPTInput(messages []session.Message, modelID string) ([]json.RawMessage, string, error) {
-	input := make([]json.RawMessage, 0, len(messages))
-	instructions := make([]string, 0, 1)
-	for _, message := range messages {
-		switch message.Role {
-		case "system":
-			if text := messageContentText(message.Content); text != "" {
-				instructions = append(instructions, text)
-			}
-		case "user":
-			input = append(input, mustJSON(map[string]interface{}{
-				"role":    "user",
-				"content": buildChatGPTMessageContent(message.Content, "input_text"),
-			}))
-		case "assistant":
-			replayItems, replay, err := responsesReplayItems(message, modelID)
-			if err != nil {
-				return nil, "", err
-			}
-			if replay {
-				input = append(input, replayItems...)
-			} else if message.ReasoningEncrypted != "" {
-				input = append(input, mustJSON(map[string]interface{}{
-					"type":              "reasoning",
-					"summary":           []interface{}{},
-					"encrypted_content": message.ReasoningEncrypted,
-				}))
-			}
-			calls, err := decodeOpenAIToolCalls(message.ToolCalls)
-			if err != nil {
-				return nil, "", err
-			}
-			if len(calls) > 0 {
-				for _, call := range calls {
-					input = append(input, mustJSON(map[string]interface{}{
-						"type":      "function_call",
-						"call_id":   call.ID,
-						"name":      call.Function.Name,
-						"arguments": call.Function.Arguments,
-					}))
-				}
-				continue
-			}
-			if text := messageContentText(message.Content); text != "" {
-				input = append(input, mustJSON(map[string]interface{}{
-					"role":    "assistant",
-					"content": []interface{}{map[string]string{"type": "output_text", "text": text}},
-				}))
-			}
-		case "tool":
-			input = append(input, mustJSON(map[string]interface{}{
-				"type":    "function_call_output",
-				"call_id": message.ToolCallID,
-				"output":  buildChatGPTFunctionOutput(message.Content),
-			}))
-		}
-	}
-	return input, strings.Join(instructions, "\n\n"), nil
+	return buildResponsesInput(messages, modelID, false, nil)
 }
 
 func ptr(b bool) *bool {

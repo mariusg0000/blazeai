@@ -456,3 +456,24 @@ func TestGoogleLowerToolImageParts(t *testing.T) {
 		t.Fatalf("unsupported part err = %v, want unsupported Google content type", err)
 	}
 }
+func TestGoogleSSEErrorWithoutCode(t *testing.T) {
+	wire := googleSSE(`{"error":{"message":"service unavailable","status":"UNAVAILABLE"}}`)
+	_, err := parseGoogleSSE(context.Background(), io.NopCloser(strings.NewReader(wire)), nil, nil, nil, nil, providerStreamIdleTimeout)
+	if err == nil {
+		t.Fatal("err = nil, want googleStreamError")
+	}
+	var streamErr *googleStreamError
+	if !errors.As(err, &streamErr) {
+		t.Fatalf("err = %T %v, want *googleStreamError", err, err)
+	}
+	if streamErr.status != "UNAVAILABLE" || !strings.Contains(streamErr.message, "service unavailable") {
+		t.Fatalf("streamErr = %+v, want UNAVAILABLE status with message", streamErr)
+	}
+	var rejected *RequestRejectedError
+	if errors.As(err, &rejected) {
+		t.Fatalf("err = %v, misclassified as RequestRejectedError with status %d", err, rejected.StatusCode)
+	}
+	if strings.Contains(err.Error(), "status 400") {
+		t.Fatalf("err = %v, must not fabricate status 400", err)
+	}
+}

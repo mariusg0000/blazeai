@@ -539,8 +539,12 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 			}
 		}
 
-		// No tool calls — turn is complete.
+		// No tool calls — turn is complete, unless the provider stopped early
+		// (truncated or filtered) with nothing to show for the turn.
 		if len(resp.ToolCalls) == 0 {
+			if resp.FinishReason == "length" || resp.FinishReason == "content_filter" {
+				return fmt.Errorf("provider stopped: finish reason %q with no tool calls", resp.FinishReason)
+			}
 			return nil
 		}
 
@@ -612,6 +616,9 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 					// An approval without a password is not usable; treat it as declined for every transport.
 					if !approved || password == "" {
 						result := "error: the user rejected this sudo command; try an alternative approach"
+						if a.Builder != nil && a.Builder.Worker {
+							result = "error: sudo approval is not available in workers; try an alternative approach"
+						}
 						if tc.Name != "worker_done" {
 							result += suffix
 						}
@@ -653,6 +660,9 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 					// An empty value is a decline for every transport; the command never runs.
 					if value == "" {
 						result := "error: the user declined the secret input; ask the user how to proceed"
+						if a.Builder != nil && a.Builder.Worker {
+							result = "error: secret input is not available in workers; try an alternative approach"
+						}
 						if tc.Name != "worker_done" {
 							result += suffix
 						}
@@ -723,6 +733,18 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 			}
 
 			if tc.Name == "worker_done" && a.Completion != "" {
+				for _, remaining := range resp.ToolCalls[idx+1:] {
+					result := "aborted: worker_done already completed the turn"
+					a.Handler.OnToolResult(remaining.Name, result)
+					if err := a.Session.Append(session.Message{
+						Role:       "tool",
+						Content:    result,
+						ToolCallID: remaining.ID,
+						Name:       remaining.Name,
+					}); err != nil {
+						return fmt.Errorf("cannot persist tool error: %w", err)
+					}
+				}
 				return nil
 			}
 

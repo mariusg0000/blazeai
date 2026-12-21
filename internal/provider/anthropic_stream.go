@@ -87,10 +87,23 @@ type anthropicStreamEvent struct {
 }
 
 type anthropicStreamBlock struct {
-	fields map[string]json.RawMessage
-	kind   string
-	input  []byte
-	native json.RawMessage
+	fields   map[string]json.RawMessage
+	kind     string
+	input    []byte
+	native   json.RawMessage
+	builders map[string]*strings.Builder
+}
+
+func (b *anthropicStreamBlock) builder(field string) *strings.Builder {
+	if b.builders == nil {
+		b.builders = map[string]*strings.Builder{}
+	}
+	accumulated, ok := b.builders[field]
+	if !ok {
+		accumulated = &strings.Builder{}
+		b.builders[field] = accumulated
+	}
+	return accumulated
 }
 
 func validateAnthropicBlock(raw json.RawMessage) error {
@@ -163,7 +176,14 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 	result := &Response{}
 	var blocks []*anthropicStreamBlock
 	defer func() {
+		var content, reasoning strings.Builder
 		for _, block := range blocks {
+			if accumulated := block.builders["text"]; accumulated != nil {
+				content.WriteString(accumulated.String())
+			}
+			if accumulated := block.builders["thinking"]; accumulated != nil {
+				reasoning.WriteString(accumulated.String())
+			}
 			if block.native == nil {
 				continue
 			}
@@ -178,6 +198,8 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 				result.ToolCalls = append(result.ToolCalls, tools.ToolCall{ID: id, Name: name, Arguments: block.fields["input"]})
 			}
 		}
+		result.Content = content.String()
+		result.Reasoning = reasoning.String()
 	}()
 	var usage anthropicUsage
 	started := false
@@ -265,6 +287,17 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 					blocks = append(blocks, block)
 					// Even a redacted block or unfinished tool input is semantic data.
 					result.anthropicSemantic = true
+					for _, name := range []string{"text", "thinking", "signature"} {
+						raw, ok := block.fields[name]
+						if !ok {
+							continue
+						}
+						var value string
+						if err := json.Unmarshal(raw, &value); err != nil {
+							continue
+						}
+						block.builder(name).WriteString(value)
+					}
 					field := "text"
 					callback := onContent
 					if block.kind == "thinking" {
@@ -274,11 +307,6 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 					if block.kind == "text" || block.kind == "thinking" {
 						var text string
 						_ = json.Unmarshal(block.fields[field], &text)
-						if block.kind == "text" {
-							result.Content += text
-						} else {
-							result.Reasoning += text
-						}
 						if callback != nil && text != "" {
 							callback(text)
 						}
@@ -296,6 +324,9 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 					if block.kind == "tool_use" && len(block.input) > 0 {
 						block.fields["input"] = json.RawMessage(block.input)
 					}
+					for name, accumulated := range block.builders {
+						block.fields[name] = mustJSON(accumulated.String())
+					}
 					raw, err := json.Marshal(block.fields)
 					if err != nil {
 						return result, fmt.Errorf("invalid Anthropic tool input: %w", err)
@@ -311,7 +342,7 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 				case "text_delta":
 					if block.kind == "text" {
 						field, delta = "text", event.Delta.Text
-						result.Content += delta
+						block.builder(field).WriteString(delta)
 						if onContent != nil {
 							onContent(delta)
 						}
@@ -322,7 +353,7 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 				case "thinking_delta":
 					if block.kind == "thinking" {
 						field, delta = "thinking", event.Delta.Thinking
-						result.Reasoning += delta
+						block.builder(field).WriteString(delta)
 						if onReasoning != nil {
 							onReasoning(delta)
 						}
@@ -330,6 +361,7 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 				case "signature_delta":
 					if block.kind == "thinking" {
 						field, delta = "signature", event.Delta.Signature
+						block.builder(field).WriteString(delta)
 					}
 				case "input_json_delta":
 					if block.kind == "tool_use" {
@@ -340,9 +372,6 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 				if field == "" {
 					return result, fmt.Errorf("unsupported Anthropic delta %q for %s", event.Delta.Type, block.kind)
 				}
-				var previous string
-				_ = json.Unmarshal(block.fields[field], &previous)
-				block.fields[field] = mustJSON(previous + delta)
 			case "message_delta":
 				if !started {
 					return result, fmt.Errorf("anthropic: message_delta before message_start")

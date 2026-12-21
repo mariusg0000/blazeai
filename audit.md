@@ -39,28 +39,28 @@
 - Loc: `internal/runtime/jobs.go:202-204` (comentariu HOW), `internal/runtime/jobs.go:254` (`tools.WithoutSecrets`), `internal/tools/shell.go:459-470`, `internal/tools/shell.go:173`, `internal/tools/shell.go:202`; spec `specs/runtime/background-jobs.md:13`.
 - Defect: `runtime.go:597-630` cere aprobarea sudo și parola și `runtime.go:629` le pune în `toolCtx`. Ramura background (`runtime.go:696-697`) primește acel context, dar `startBackgroundCall` construiește `jobCtx` cu `WithoutSecrets`, care întoarce `nil` pentru cheile `sudoPasswordKey` și `secretKey`. Specul [X] spune contrariul: „the job's context keeps the turn's values (sudo password, secret)”.
 - Scenariu: utilizatorul aprobă sudo și introduce parola pentru un `shell` cu `background=true`. Jobul rulează cu `sudoPass == ""` (`shell.go:173`), deci nu se creează pipe-ul, iar sudo eșuează. Pentru `BLAZEAI_SECRET`, `secretFrom` întoarce gol (`shell.go:202`) și variabila lipsește din mediu. Parola introdusă nu ajunge niciunde și nu apare nicio eroare care să explice asta.
-- Recomandare: decizie pentru Main, nereconciliată aici. Fie codul revine la specul [X] (atunci riscul de păstrare a parolei pe durata jobului, raportat la audit HIGH 13, revine), fie specul se corectează și background-ul refuză `sudo` și secretul înainte de prompt, cu eroare explicită.
+- Recomandare: decizie pentru Main, nereconciliată aici. Fie codul revine la specul [X] (atunci riscul de păstrare a parolei pe durata jobului, raportat la audit HIGH 13, revine), fie specul se corectează și background-ul refuză `sudo` și secretul înainte de prompt, cu eroare explicită. **DONE.**
 
 **F2. Motivul de finish Google nu ajunge la runtime; fix anterior incomplet**
 
 - Loc: `internal/provider/google_stream.go:350-357` și `:358-360`; `internal/runtime/runtime.go:457-463` (nu citește `FinishReason`). Căutare în `internal/`: `Response.FinishReason` nu are niciun consumator în afara pachetului `provider`.
 - Defect: `googleFinishReason` mapează `SAFETY` și alte motive la `content_filter` și `MAX_TOKENS` la `length`, dar `parseGoogleSSE` returnează `(result, nil)`. Niciun apelant nu verifică câmpul.
 - Scenariu: răspuns trunchiat la `MAX_TOKENS` sau blocat la `SAFETY` fără text. `runTurnLoop` vede `len(resp.ToolCalls) == 0`, întoarce `nil` (`runtime.go:543-545`) și nu persistă nimic (`shouldPersistAssistantMessage` e fals). Utilizatorul nu primește niciun mesaj. Testele `TestGoogleStopFinishReason` și `TestGoogleSafetyCandidateFinishReason` verifică doar maparea din provider, nu comportamentul din runtime.
-- Recomandare: runtime sau provider trebuie să trateze `content_filter` și `length` fără tool calls ca eroare explicită (tipată), și să existe un test la nivel de runtime.
+- Recomandare: runtime sau provider trebuie să trateze `content_filter` și `length` fără tool calls ca eroare explicită (tipată), și să existe un test la nivel de runtime. **DONE.**
 
 **F3. Snapshot-ul de config al copilului partajează slice-ul `Providers`; refresh-ul OAuth din job scrie în config partajat concurent**
 
 - Loc: `internal/runtime/agent_orchestration.go:111-112` și `:122` (`cfgCopy := *a.Config`, `cfg: &cfgCopy`); `internal/provider/provider.go:295-302` (`OAuthStore`: `current.OAuth = &updated`, apoi `cfg.Save()`); `internal/config/config.go:1200-1203` (`ProviderByName` întoarce pointer în slice-ul comun).
 - Defect: copia structurii nu copiază slice-ul `Providers`, deci copilul și părintele au același backing array. Comentariul de la `agent_orchestration.go:109` spune că un copil care rulează nu poate fi afectat, ceea ce nu e adevărat pentru `Providers`. Contractul din `CLAUDE.md` cere ca apelanții să serializeze accesul la `Config`; joburile background rulează pe alte goroutine-uri.
 - Scenariu: un worker background pe un cont ChatGPT OAuth reîmprospătează token-ul, în timp ce turul principal reîmprospătează același cont. Au loc două scrieri concurente în `Providers[i].OAuth` (data race, vizibil cu `-race`) și două `Save` concurente pe `config.json`. Refresh token-urile se rotesc, deci ultima scriere poate pierde token-ul valid.
-- Recomandare: decizie pentru Main. Write-back-ul OAuth din copii trebuie serializat cu turul principal (de exemplu printr-un mutex pe config), sau copia trebuie să fie completă pe element. Documentația din `childParent` trebuie corectată indiferent de soluție.
+- Recomandare: decizie pentru Main. Write-back-ul OAuth din copii trebuie serializat cu turul principal (de exemplu printr-un mutex pe config), sau copia trebuie să fie completă pe element. Documentația din `childParent` trebuie corectată indiferent de soluție. **DONE.**
 
 **F4. Textul asistentului cu tool calls nu ajunge în istoricul Responses (ChatGPT și API key)**
 
 - Loc: `internal/provider/openai_responses.go:392-402` (cale non-lite), `internal/provider/openai_responses.go:292-302` (cale lite, `buildChatGPTLiteInput`), `internal/provider/openai_responses_api.go:122-132`.
 - Defect: când mesajul are tool calls, bucla întoarce `continue` înainte de ramura cu `messageContentText`, deci `message.Content` nu e trimis. Replay-ul Responses conține doar iteme `reasoning` (`openai_responses.go:627-632`), deci textul nu e restaurat din altă sursă. Specul nu menționează această excepție.
 - Scenariu: modelul scrie „Citesc fișierul.” și apoi emite `function_call` pentru `read_file`. La runda următoare, textul lipsește din input. Modelul nu își vede propria frază, iar istoricul trimis diferă de ce a văzut utilizatorul. Se întâmplă la fiecare tură cu tool calls pe aceste protocoale.
-- Recomandare: emite mesajul `assistant` (`output_text`) înainte de `function_call` când conținutul nu e gol, în toate cele trei locuri. Intenția trebuie confirmată de Main. Test: request cu text și tool call în același mesaj.
+- Recomandare: emite mesajul `assistant` (`output_text`) înainte de `function_call` când conținutul nu e gol, în toate cele trei locuri. Intenția trebuie confirmată de Main. Test: request cu text și tool call în același mesaj. **DONE.**
 
 #### LOW
 
@@ -69,63 +69,63 @@
 - Loc: `internal/runtime/runtime.go:725-727` (`return nil` imediat după `worker_done`); bucla de la `runtime.go:549-738`.
 - Defect: când `worker_done` setează `Completion`, bucla se oprește. Apelurile care urmează în același răspuns nu sunt executate și nu primesc niciun mesaj `tool`.
 - Scenariu: copilul emite `[worker_done, shell]`. Comanda `shell` nu rulează. La resume, `SanitizeMessages` (`internal/session/session.go:510-535`) poate trunchia runda incompletă și elimină și rezultatul `worker_done` din istoric.
-- Recomandare: pentru apelurile rămase, rezultat explicit (de exemplu `aborted`), sau refuz explicit al `worker_done` când nu e ultimul apel. Alegerea textului: Main.
+- Recomandare: pentru apelurile rămase, rezultat explicit (de exemplu `aborted`), sau refuz explicit al `worker_done` când nu e ultimul apel. Alegerea textului: Main. **DONE.**
 
 **F6. `KillJob` cu timeout lasă jobul numărat în cap și exclus din verificarea de resume**
 
 - Loc: `internal/runtime/jobs.go:494-502` (`killed=true`, la timeout returnează eroare fără ștergere din map); `jobs.go:113-118` (`runningLocked` numără `!finished`); `jobs.go:126` (`runningWorkerLocked` ignoră `killed`).
 - Defect: după timeout, jobul rămâne cu `finished=false`. Ocupă un loc din `maxBackgroundJobs`, dar nu blochează relansarea unui worker cu același `session_id`, pentru că `runningWorkerLocked` exclude joburile `killed`.
 - Scenariu: un copil care ignoră anularea mai mult de 10 secunde. Utilizatorul dă `kill` (eroare „did not stop”), apoi modelul relansează worker-ul cu același `session_id`. Două goroutine-uri scriu în același folder de sesiune (salvare întreg-fișier, ultimul câștigă) și pot produce două rapoarte.
-- Recomandare: refuzul de resume trebuie să țină cont de goroutine-urile încă active, nu doar de `finished`. Contorul de cap poate rămâne cum e.
+- Recomandare: refuzul de resume trebuie să țină cont de goroutine-urile încă active, nu doar de `finished`. Contorul de cap poate rămâne cum e. **DONE.**
 
 **F7. Acumulare pătratică a textului în parserul Anthropic (și în concatenarea din Chat)**
 
 - Loc: `internal/provider/anthropic_stream.go:343-345` (la fiecare delta: decodare a câmpului complet, apoi recodare cu `mustJSON(previous + delta)`); `internal/provider/anthropic_stream.go:314` și `internal/provider/provider.go:922` (concatenare `+=`).
 - Defect: costul total este O(n²) în lungimea textului unui bloc.
 - Scenariu: un răspuns de circa 1 MB în zeci de mii de delta-uri produce gigaocteți de copiere în memorie. Impactul real nu e măsurat; regula proiectului cere optimizare doar la nevoie măsurată, deci severitatea rămâne LOW.
-- Recomandare: un `strings.Builder` pe bloc, cu un singur `json.RawMessage` construit la `content_block_stop`.
+- Recomandare: un `strings.Builder` pe bloc, cu un singur `json.RawMessage` construit la `content_block_stop`. **DONE.**
 
 **F8. Eroare SSE Google fără cod primește status HTTP fabricat 400**
 
 - Loc: `internal/provider/google_stream.go:280-283`.
 - Defect: `if status == 0 { status = 400 }` inventează un status, care intră în `RequestRejectedError` și în clasificarea de retry. Un 400 nu e reîncercat.
 - Scenariu: un event de eroare Google, de tip 503 sau 429, fără câmpul `code`, eșuează imediat fără retry și cu status greșit în mesaj.
-- Recomandare: fără status inventat. Eroare tipată cu status necunoscut, ca `anthropicStreamError`.
+- Recomandare: fără status inventat. Eroare tipată cu status necunoscut, ca `anthropicStreamError`. **DONE.**
 
 **F9. Builderul de input Responses este copiat în mai multe locuri**
 
 - Loc: `internal/provider/openai_responses_api.go:90-148` aproape identic cu `internal/provider/openai_responses.go:360-418`; `internal/provider/openai_responses.go:260-339` (lite) repetă aceeași buclă pe roluri.
 - Defect: logica pentru `system`, `user`, `assistant` (replay, `function_call`) și `tool` e copiată, deși regula proiectului cere reutilizare. Copiile au deja diferențe: `openai_responses.go:406` construiește conținutul `assistant` ca literal, în timp ce `openai_responses.go:136` (în cealaltă funcție) folosește `buildChatGPTMessageContent`.
 - Scenariu: o corecție ca F4 trebuie făcută în trei locuri și poate diverge.
-- Recomandare: un singur builder parametrizat cu tipul de text (`input_text` sau `output_text`) și cu flag pentru lite.
+- Recomandare: un singur builder parametrizat cu tipul de text (`input_text` sau `output_text`) și cu flag pentru lite. **DONE.**
 
 **F10. Transport HTTP nou pe fiecare apel OAuth și pe fiecare client nou, fără `IdleConnTimeout`**
 
 - Loc: `internal/provider/openai_oauth.go:526` (`newHTTPClient` la fiecare `oauthPost`); `internal/provider/provider.go:210` (înlocuire `client.HTTP`), `:284`, `:354`, `:367`; `:384-393` (`newHTTPClient` fără `IdleConnTimeout` și fără `CloseIdleConnections` la înlocuire).
 - Defect: fiecare transport păstrează conexiuni inactive până le închide serverul. `applyModel` construiește un client nou la fiecare schimbare de model, iar clientul vechi nu își închide conexiunile.
 - Scenariu: comutări repetate de model sau refresh-uri OAuth repetate acumulează conexiuni TCP și goroutine-uri `readLoop`/`writeLoop` până la timeout-ul serverului.
-- Recomandare: un singur transport partajat, sau `CloseIdleConnections` la înlocuirea clientului; `IdleConnTimeout` explicit.
+- Recomandare: un singur transport partajat, sau `CloseIdleConnections` la înlocuirea clientului; `IdleConnTimeout` explicit. **DONE.**
 
 **F11. Callback OAuth: `state` gol acceptat după finalizare; `state` greșit anulează login-ul**
 
 - Loc: `internal/provider/openai_oauth.go:347-350` (compară cu `currentState()`); `internal/provider/openai_oauth.go:383-390` (`finish` golește `m.state`).
 - Defect: după `finish`, `m.state == ""`. O cerere cu `?state=` gol trece verificarea și, dacă are și `code`, ajunge la schimbul de cod cu verifier-ul tentativei. Invers, orice cerere cu `state` greșit apelează `finish` și termină tentativa cu eroare.
 - Scenariu: un proces local trimite `GET /auth/callback?state=x` și întrerupe login-ul. Sau, în fereastra de `Shutdown` de 5 secunde, trimite `?state=&code=<cod>`.
-- Recomandare: respinge explicit `state` gol și nu apela `finish` pentru cereri cu `state` greșit; finalizează doar la cererea validă.
+- Recomandare: respinge explicit `state` gol și nu apela `finish` pentru cereri cu `state` greșit; finalizează doar la cererea validă. **DONE.**
 
 **F12. Răspunsul de token OAuth este decodat fără limită de citire**
 
 - Loc: `internal/provider/openai_oauth.go:534` (`json.NewDecoder(response.Body).Decode(target)`).
 - Defect: celelalte căi de citire din pachet au limită (`providerModelsBodyLimit`, `readErrorExcerpt`); aceasta nu.
 - Scenariu: un răspuns anormal de mare de la endpoint-ul de token consumă memorie. Risc redus, deoarece endpoint-ul este de încredere.
-- Recomandare: `io.LimitReader` cu o limită explicită.
+- Recomandare: `io.LimitReader` cu o limită explicită. **DONE.**
 
 **F13. Mesajele de refuz pentru copil vorbesc despre un utilizator care nu există**
 
 - Loc: `internal/runtime/agent_orchestration.go:70-77` (`childHandler` returnează refuz fără utilizator); `internal/runtime/runtime.go:614` (`error: the user rejected this sudo command; try an alternative approach`) și `runtime.go:655` (`error: the user declined the secret input; ask the user how to proceed`).
 - Defect: copilul primește instrucțiunea să întrebe utilizatorul, care nu poate răspunde într-un proces de worker.
 - Scenariu: copilul emite `shell` cu `sudo`. Primește „the user rejected”, dar nu există utilizator de întrebat. Modelul poate bloca sau poate încerca soluții nepotrivite.
-- Recomandare: text specific pentru copil, de exemplu „not available in workers”, sau refuz explicit înainte de prompt. Textul: decizie Main.
+- Recomandare: text specific pentru copil, de exemplu „not available in workers”, sau refuz explicit înainte de prompt. Textul: decizie Main. **DONE.**
 
 ### Conflicte spec/cod (semnalate, nereconciliate)
 

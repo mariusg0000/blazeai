@@ -69,6 +69,42 @@ func TestIdleTimeoutFromModelAdapter(t *testing.T) {
 	assertOneSecondIdleTimeout(t, err, start)
 }
 
+// TestNewHTTPClientSharesTransportByHeaderTimeout verifies newHTTPClient reuses
+// one shared transport per response-header timeout (so replaced clients keep
+// pooled connections), with idle connections expiring after 90s.
+func TestNewHTTPClientSharesTransportByHeaderTimeout(t *testing.T) {
+	first := newHTTPClient(providerResponseHeaderTimeout)
+	second := newHTTPClient(providerResponseHeaderTimeout)
+	if first.Transport != second.Transport {
+		t.Fatalf("same timeout: transports differ (%p vs %p), want shared", first.Transport, second.Transport)
+	}
+	other := newHTTPClient(time.Second)
+	if other.Transport == first.Transport {
+		t.Fatalf("different timeout: transports shared, want distinct per header timeout")
+	}
+	for _, tc := range []struct {
+		client *http.Client
+		want   time.Duration
+	}{
+		{first, providerResponseHeaderTimeout},
+		{other, time.Second},
+	} {
+		transport, ok := tc.client.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("Transport type = %T, want *http.Transport", tc.client.Transport)
+		}
+		if transport.ResponseHeaderTimeout != tc.want {
+			t.Errorf("ResponseHeaderTimeout = %s, want %s", transport.ResponseHeaderTimeout, tc.want)
+		}
+		if transport.IdleConnTimeout != 90*time.Second {
+			t.Errorf("IdleConnTimeout = %s, want 90s", transport.IdleConnTimeout)
+		}
+		if transport.MaxIdleConnsPerHost != 10 {
+			t.Errorf("MaxIdleConnsPerHost = %d, want 10", transport.MaxIdleConnsPerHost)
+		}
+	}
+}
+
 // TestAnthropicIdleTimeoutFromModelAdapter verifies the declared idle limit reaches the
 // Anthropic Messages stream parser.
 func TestAnthropicIdleTimeoutFromModelAdapter(t *testing.T) {

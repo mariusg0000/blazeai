@@ -534,3 +534,73 @@ func TestResponsesToolImagePartsFunctionOutput(t *testing.T) {
 		t.Fatalf("string-content output = %v, want output result", strReq.Input)
 	}
 }
+func TestResponsesAssistantTextBeforeFunctionCallAllPaths(t *testing.T) {
+	call := tools.OpenAIToolCall{ID: "call_1", Type: "function", Function: tools.OpenAIFunction{Name: "read_file", Arguments: `{}`}}
+	withText := []session.Message{
+		{Role: "assistant", Content: "Reading the file.", ToolCalls: []tools.OpenAIToolCall{call}},
+		{Role: "tool", ToolCallID: "call_1", Content: "done"},
+	}
+	withoutText := []session.Message{
+		{Role: "assistant", ToolCalls: []tools.OpenAIToolCall{call}},
+		{Role: "tool", ToolCallID: "call_1", Content: "done"},
+	}
+	paths := []struct {
+		name  string
+		build func([]session.Message) ([]json.RawMessage, error)
+	}{
+		{"non-lite ChatGPT", func(messages []session.Message) ([]json.RawMessage, error) {
+			req, err := buildChatGPTRequest(Request{Model: ModelReference{Name: "gpt-5.4"}, Messages: messages})
+			return req.Input, err
+		}},
+		{"lite ChatGPT", func(messages []session.Message) ([]json.RawMessage, error) {
+			req, err := buildChatGPTLiteRequest(Request{Model: ModelReference{Name: "gpt-5.6-luna"}, Messages: messages})
+			return req.Input, err
+		}},
+		{"API-key Responses", func(messages []session.Message) ([]json.RawMessage, error) {
+			native, err := (openAIResponsesAPIProtocol{}).Lower(Request{
+				Model:    ModelReference{Name: "gpt-4o", Definition: config.ModelDefinition{Protocol: config.ProtocolOpenAIResponsesAPI, Capabilities: config.ModelCapabilities{Tools: true}}},
+				Messages: messages,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return native.(openAIResponsesAPIRequest).Input, nil
+		}},
+	}
+	for _, path := range paths {
+		t.Run(path.name, func(t *testing.T) {
+			input, err := path.build(withText)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assistantIdx, callIdx := -1, -1
+			for i, item := range input {
+				encoded := string(item)
+				if strings.Contains(encoded, `"role":"assistant"`) {
+					assistantIdx = i
+					if !strings.Contains(encoded, `"type":"output_text"`) || !strings.Contains(encoded, `"text":"Reading the file."`) {
+						t.Errorf("assistant item = %s, want output_text with assistant text", encoded)
+					}
+				}
+				if strings.Contains(encoded, `"type":"function_call"`) && callIdx < 0 {
+					callIdx = i
+				}
+			}
+			if assistantIdx < 0 || callIdx < 0 || assistantIdx > callIdx {
+				t.Fatalf("assistantIdx=%d callIdx=%d input=%s, want assistant output_text before function_call", assistantIdx, callIdx, input)
+			}
+			input, err = path.build(withoutText)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(input) != 2 {
+				t.Fatalf("empty-text input = %s, want function_call + function_call_output only", input)
+			}
+			for _, item := range input {
+				if strings.Contains(string(item), `"role":"assistant"`) || strings.Contains(string(item), `"output_text"`) {
+					t.Errorf("empty-text input item = %s, want no assistant item", item)
+				}
+			}
+		})
+	}
+}

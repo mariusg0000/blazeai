@@ -469,7 +469,7 @@ func (c withoutSecretsContext) Value(key any) any {
 }
 
 // WithoutSecrets returns a context carrying no secret or sudo password value.
-// WHAT: Strips turn secret/sudo values so long-lived contexts (for example background jobs) never expose them.
+// WHAT: Strips turn secret/sudo values for contexts that must not expose them. Background jobs are not such a context: their job context keeps the turn values per spec.
 func WithoutSecrets(ctx context.Context) context.Context {
 	return withoutSecretsContext{ctx}
 }

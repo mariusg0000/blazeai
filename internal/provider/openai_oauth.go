@@ -36,6 +36,8 @@ const (
 	chatGPTOAuthClientID      = "app_EMoamEEZ73f0CkXaXp7hrann"
 	chatGPTOAuthPort          = 1455
 	chatGPTOAuthTimeout       = 5 * time.Minute
+	// oauthTokenBodyLimit bounds token-endpoint responses decoded by oauthPost.
+	oauthTokenBodyLimit = 1 << 20
 )
 
 // chatGPTCodexBaseURL normalizes both the current base endpoint and the old
@@ -344,9 +346,12 @@ func (m *OAuthManager) callbackHandler(verifier, redirectURI string) http.Handle
 			http.NotFound(response, request)
 			return
 		}
-		if request.URL.Query().Get("state") != m.currentState() {
+		// Reject empty state explicitly: after finish clears m.state, an empty
+		// ?state= would otherwise compare equal. A wrong state must not finish
+		// the attempt; only a valid-state request finishes (at exchange outcome).
+		state := request.URL.Query().Get("state")
+		if state == "" || state != m.currentState() {
 			writeOAuthPage(response, false, "Invalid OAuth state")
-			m.finish(OAuthFlowResult{Status: OAuthFlowError, Error: "invalid OAuth state"})
 			return
 		}
 		if oauthError := request.URL.Query().Get("error_description"); oauthError != "" {
@@ -531,7 +536,7 @@ func oauthPost(ctx context.Context, endpoint string, form url.Values, target int
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return &oauthStatusError{status: response.StatusCode}
 	}
-	if err := json.NewDecoder(response.Body).Decode(target); err != nil {
+	if err := json.NewDecoder(io.LimitReader(response.Body, oauthTokenBodyLimit)).Decode(target); err != nil {
 		return fmt.Errorf("cannot parse OAuth response: %w", err)
 	}
 	return nil

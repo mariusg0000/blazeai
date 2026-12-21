@@ -498,9 +498,9 @@ func TestBackgroundResultRedactsSecret(t *testing.T) {
 		t.Fatalf("RunTurn() error: %v", err)
 	}
 	notes := jobNotices(rec.userTexts(t, 3))
-	// Background jobs run on a WithoutSecrets context, so the shell never sees the
-	// secret env value: the output carries neither the value nor a redaction of it.
-	if len(notes) != 1 || strings.Contains(notes[0], "[secret]") || strings.Contains(notes[0], value) {
+	// Background jobs keep the turn secret in their context, so the shell sees it
+	// and its output is redacted before delivery.
+	if len(notes) != 1 || !strings.Contains(notes[0], "x[secret]") || strings.Contains(notes[0], value) {
 		t.Fatalf("notifications = %q, want redacted secret", notes)
 	}
 }

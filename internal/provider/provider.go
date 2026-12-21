@@ -65,6 +65,17 @@ const (
 	providerResponseHeaderTimeout = 60 * time.Second
 	providerErrorBodyLimit        = 4096
 	providerModelsBodyLimit       = 16 << 20
+	providerIdleConnTimeout       = 90 * time.Second
+	providerMaxIdleConnsPerHost   = 10
+)
+
+// sharedTransports caches one transport per ResponseHeaderTimeout value so
+// replaced clients and per-call OAuth posts reuse pooled connections instead
+// of leaking a fresh transport each time, while per-model header waits keep
+// their declared values.
+var (
+	sharedTransportsMu sync.Mutex
+	sharedTransports   = make(map[time.Duration]*http.Transport)
 )
 
 // readErrorExcerpt reads at most providerErrorBodyLimit bytes from an error
@@ -382,14 +393,29 @@ func NewOAuthClientRaw(endpoint string, credential config.OAuthCredential) *Clie
 // PARAMS: responseHeaderTimeout — wait for response headers; per-model when declared.
 // RETURNS: *http.Client — configured client.
 func newHTTPClient(responseHeaderTimeout time.Duration) *http.Client {
+	return &http.Client{Transport: sharedTransport(responseHeaderTimeout)}
+}
+
+// sharedTransport returns the cached transport for a response-header timeout,
+// creating it on first use. Idle connections expire after
+// providerIdleConnTimeout so pooled transports cannot accumulate indefinitely.
+func sharedTransport(responseHeaderTimeout time.Duration) *http.Transport {
+	sharedTransportsMu.Lock()
+	defer sharedTransportsMu.Unlock()
+	if transport, ok := sharedTransports[responseHeaderTimeout]; ok {
+		return transport
+	}
 	transport := &http.Transport{
 		DialContext: (&net.Dialer{
 			Timeout: providerConnectTimeout,
 		}).DialContext,
 		TLSHandshakeTimeout:   providerTLSHandshakeTimeout,
 		ResponseHeaderTimeout: responseHeaderTimeout,
+		IdleConnTimeout:       providerIdleConnTimeout,
+		MaxIdleConnsPerHost:   providerMaxIdleConnsPerHost,
 	}
-	return &http.Client{Transport: transport}
+	sharedTransports[responseHeaderTimeout] = transport
+	return transport
 }
 
 // modelEntry represents one model in the provider's model list response.
@@ -852,6 +878,13 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 	}()
 
 	result := &Response{}
+	// Accumulate per-delta text in builders (avoids O(n^2) += copies); the
+	// deferred String() calls publish partial content on every return path.
+	var contentBuilder, reasoningBuilder strings.Builder
+	defer func() {
+		result.Content = contentBuilder.String()
+		result.Reasoning = reasoningBuilder.String()
+	}()
 	toolCallMap := make(map[int]*tools.ToolCall)
 	var toolCallOrder []int
 	seenFirstEvent := false
@@ -919,7 +952,7 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 				delta := choice.Delta
 
 				if delta.Content != "" {
-					result.Content += delta.Content
+					contentBuilder.WriteString(delta.Content)
 					if onContent != nil {
 						onContent(delta.Content)
 					}
@@ -936,7 +969,7 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 							onPhase(PhaseHiddenReasoning)
 						}
 					}
-					result.Reasoning += delta.ReasoningContent
+					reasoningBuilder.WriteString(delta.ReasoningContent)
 					if onReasoning != nil {
 						onReasoning(delta.ReasoningContent)
 					}

@@ -70,6 +70,16 @@ func (e *GooglePromptBlockedError) Error() string {
 	return fmt.Sprintf("Google prompt blocked: %s", e.Reason)
 }
 
+// googleStreamError reports a Google SSE error event with no numeric status code.
+type googleStreamError struct {
+	status  string
+	message string
+}
+
+func (e *googleStreamError) Error() string {
+	return fmt.Sprintf("Google SSE error %s: %s", e.status, e.message)
+}
+
 // googleFinishReason maps a Gemini finishReason to the portable finish kind.
 func googleFinishReason(reason string, hasToolCalls bool) string {
 	switch reason {
@@ -277,12 +287,11 @@ func parseGoogleSSE(ctx context.Context, reader io.ReadCloser, onContent, onReas
 				return result, fmt.Errorf("invalid SSE chunk: %w", err)
 			}
 			if event.Error != nil {
-				status := event.Error.Code
-				if status == 0 {
-					status = 400
+				if event.Error.Code == 0 {
+					return result, &googleStreamError{status: event.Error.Status, message: event.Error.Message}
 				}
 				body := strings.TrimSpace(event.Error.Status + ": " + event.Error.Message)
-				return result, &RequestRejectedError{StatusCode: status, Body: body, displayPrefix: "Google SSE"}
+				return result, &RequestRejectedError{StatusCode: event.Error.Code, Body: body, displayPrefix: "Google SSE"}
 			}
 			if !seenFirstEvent {
 				seenFirstEvent = true
