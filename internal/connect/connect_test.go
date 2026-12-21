@@ -81,6 +81,24 @@ type cancelPrompter struct{ scripted }
 
 func (cancelPrompter) Choose(string, []Choice, int) (int, error) { return 0, ErrCancelled }
 
+// indexPrompter returns a fixed Choose index regardless of the items shown.
+type indexPrompter struct{ idx int }
+
+func (p indexPrompter) Print(string)                              {}
+func (p indexPrompter) ReadLine(string) (string, error)           { return "", errors.New("canceled") }
+func (p indexPrompter) ReadSecret(string) (string, error)         { return "", errors.New("canceled") }
+func (p indexPrompter) Choose(string, []Choice, int) (int, error) { return p.idx, nil }
+
+// readLineFailPrompter fails ReadLine with a fixed error.
+type readLineFailPrompter struct{ err error }
+
+func (p readLineFailPrompter) Print(string)                      {}
+func (p readLineFailPrompter) ReadLine(string) (string, error)   { return "", p.err }
+func (p readLineFailPrompter) ReadSecret(string) (string, error) { return "", p.err }
+func (p readLineFailPrompter) Choose(string, []Choice, int) (int, error) {
+	return 0, ErrCancelled
+}
+
 type serverOpts struct {
 	nCtx      int
 	noUsage   bool
@@ -163,6 +181,34 @@ func TestRunChooseCancelSavesNothing(t *testing.T) {
 	}
 	if len(cfg.Providers) != 0 {
 		t.Fatalf("providers saved after cancel: %+v", cfg.Providers)
+	}
+}
+
+func TestRegisterChatGPTAccountReadLineErrorIsCancelled(t *testing.T) {
+	cause := errors.New("read failed")
+	_, err := registerChatGPTAccount(config.Default(), readLineFailPrompter{err: cause})
+	if !errors.Is(err, ErrCancelled) || !errors.Is(err, cause) {
+		t.Fatalf("err = %v, want wrapping ErrCancelled and %v", err, cause)
+	}
+}
+
+func TestChooseOutOfRange(t *testing.T) {
+	accountCfg := config.Default()
+	accountCfg.Providers = []config.Provider{{Name: provider.ChatGPTOAuthProviderName, AuthType: config.OAuthAuthType}}
+	// Run shows 2 entries without a catalog, catalog shows 1 provider,
+	// and the ChatGPT account menu shows the account plus register-new (2).
+	for _, idx := range []int{-1, 2} {
+		if _, err := Run(context.Background(), config.Default(), indexPrompter{idx: idx}); err == nil || errors.Is(err, ErrCancelled) {
+			t.Fatalf("Run idx %d: err = %v, want explicit out-of-range error", idx, err)
+		}
+		if _, err := selectChatGPTAccount(accountCfg, indexPrompter{idx: idx}); err == nil || errors.Is(err, ErrCancelled) {
+			t.Fatalf("selectChatGPTAccount idx %d: err = %v, want explicit out-of-range error", idx, err)
+		}
+	}
+	for _, idx := range []int{-1, 1} {
+		if _, err := runCatalog(context.Background(), catalogConfig("http://127.0.0.1:1/v1"), indexPrompter{idx: idx}); err == nil || errors.Is(err, ErrCancelled) {
+			t.Fatalf("runCatalog idx %d: err = %v, want explicit out-of-range error", idx, err)
+		}
 	}
 }
 
@@ -375,7 +421,7 @@ func TestCatalogAPIKeyNewAndReplace(t *testing.T) {
 
 	// Declined replacement leaves the config unchanged.
 	_, _, err = run(t, cfg, "1", "1", "n")
-	if err == nil || cfg.ProviderByName("acme").APIKey != "k1" || len(cfg.Providers) != 1 {
+	if err == nil || !errors.Is(err, ErrCancelled) || cfg.ProviderByName("acme").APIKey != "k1" || len(cfg.Providers) != 1 {
 		t.Fatalf("err=%v providers=%+v", err, cfg.Providers)
 	}
 	// Accepted replacement stores the new key.

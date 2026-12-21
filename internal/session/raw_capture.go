@@ -7,17 +7,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // RawCapture owns one buffered private capture file for a provider stream.
+// Append and Close are safe for concurrent use; each Append writes one payload plus a newline atomically under mu.
 type RawCapture struct {
+	mu     sync.Mutex
 	file   *os.File
 	writer *bufio.Writer
 }
 
 // NewRawCapture creates or truncates a private capture file with mode 0600.
 func NewRawCapture(folder, filename string) (*RawCapture, error) {
-	if filename == "" {
+	if folder == "" || filename == "" {
 		return nil, fmt.Errorf("raw capture folder and filename are required")
 	}
 	file, err := os.OpenFile(filepath.Join(folder, filename), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
@@ -29,7 +32,12 @@ func NewRawCapture(folder, filename string) (*RawCapture, error) {
 
 // Append writes the exact payload followed by one newline.
 func (c *RawCapture) Append(payload []byte) error {
-	if c == nil || c.writer == nil {
+	if c == nil {
+		return fmt.Errorf("raw capture is closed")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.writer == nil {
 		return fmt.Errorf("raw capture is closed")
 	}
 	if _, err := c.writer.Write(payload); err != nil {
@@ -43,10 +51,16 @@ func (c *RawCapture) Append(payload []byte) error {
 
 // Close flushes buffered data and closes the capture file.
 func (c *RawCapture) Close() error {
-	if c == nil || c.file == nil {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.file == nil {
 		return nil
 	}
 	flushErr := c.writer.Flush()
+	c.writer = nil
 	closeErr := c.file.Close()
 	c.file = nil
 	if flushErr != nil {

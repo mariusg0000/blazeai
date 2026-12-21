@@ -231,6 +231,10 @@ const DefaultSkillCatalogURL = "https://raw.githubusercontent.com/mariusg0000/bl
 //
 // WHAT:  The single source of truth for BlazeAI runtime configuration.
 // WHY:   All runtime behavior depends on these values; no fallbacks are applied silently.
+// HOW:   Single-process contract: Config has no internal locking (nor do session
+//
+//	or compaction state); callers must serialize concurrent use.
+//
 // PARAMS: Providers — endpoint definitions; FavoriteModels — model list; DefaultModel — required start model;
 //
 //	WorkerModel/WorkerReasoning — optional worker child model and reasoning level, unset inherits parent state;
@@ -537,7 +541,7 @@ func loadModelAdapterCatalog(path string) (ModelAdapterCatalog, error) {
 
 func saveModelAdapterCatalog(path string, catalog ModelAdapterCatalog) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("cannot create config directory %s: %w", dir, err)
 	}
 	data, err := json.MarshalIndent(catalog, "", "  ")
@@ -568,6 +572,10 @@ func (c *Config) Save() error {
 //
 // WHAT:  Same as Save but for an explicit file path.
 // WHY:   Enables testing with temp directories.
+// HOW:   Each file is written atomically, but the config.json+model_adapters.json
+//
+//	pair is not crash-atomic as a pair; residual risk documented, no journal.
+//
 // PARAMS: path — the file path to write to.
 // RETURNS: error if marshaling or writing fails.
 func (c *Config) SaveTo(path string) error {
@@ -575,7 +583,7 @@ func (c *Config) SaveTo(path string) error {
 		return fmt.Errorf("cannot save config: %w", err)
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("cannot create config directory %s: %w", dir, err)
 	}
 	data, err := json.MarshalIndent(c, "", "  ")

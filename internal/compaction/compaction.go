@@ -94,7 +94,9 @@ func (m *Manager) prompts() promptSet {
 // WHY:   Long sessions exceed model context windows; compaction keeps them usable.
 // HOW:   The trigger threshold is owned by the Manager and supplied by the transport
 //
-//	that runs the agent; Config.Compaction is not read here.
+//	that runs the agent; Config.Compaction is not read here. Provider, Worker, and
+//	OnOversized are mutated by callers around Compact (runtime.go); a Manager is used
+//	from a single goroutine at a time, with no concurrent mutation during Compact.
 type Manager struct {
 	Config   *config.Config
 	Provider *provider.Client
@@ -220,7 +222,9 @@ func (m *Manager) replayAssistantMessage(resp *provider.Response) session.Messag
 // append the response and a correction message, then repeat the request; they share a limit of two per
 // compaction. When the limit is exhausted, the last error is returned and the
 // session and summary.md stay unchanged. The memory files list is read after the summary is accepted
-// and before summary.md is written, so a listing or notes stat error leaves both unchanged. The loaded skills line
+// and before summary.md is written, so a listing or notes stat error leaves both unchanged. If
+// sess.Save fails after summary.md is written, the previous summary.md is restored (removed when none
+// existed) and sess.Messages is restored, so both stay unchanged. The loaded skills line
 // (main set only) is built from the payload and goes into the synthetic message, not into summary.md.
 func (m *Manager) Compact(ctx context.Context, payload []session.Message, toolDefs []tools.OpenAITool, sess *session.Session, usage *provider.Usage) (bool, error) {
 	ps := m.prompts()
@@ -300,11 +304,30 @@ func (m *Manager) Compact(ctx context.Context, payload []session.Message, toolDe
 		skillsLine = loadedSkillsLine(payload)
 	}
 	path := filepath.Join(sess.Folder, "summary.md")
+	prevSummary, err := os.ReadFile(path)
+	prevExists := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("cannot read summary file: %w", err)
+	}
+	prevMessages := sess.Messages
 	if err := atomicfile.Write(path, []byte(trimmed), 0644); err != nil {
 		return false, fmt.Errorf("cannot save summary: %w", err)
 	}
 	sess.Messages = []session.Message{buildSyntheticMessage(trimmed, ps.orientation, skillsLine, memoryLine, notesLine)}
-	return true, sess.Save()
+	if err := sess.Save(); err != nil {
+		sess.Messages = prevMessages
+		var restoreErr error
+		if prevExists {
+			restoreErr = atomicfile.Write(path, prevSummary, 0644)
+		} else if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			restoreErr = rerr
+		}
+		if restoreErr != nil {
+			return false, fmt.Errorf("cannot save session: %w; cannot restore previous summary: %v", err, restoreErr)
+		}
+		return false, fmt.Errorf("cannot save session: %w", err)
+	}
+	return true, nil
 }
 
 // loadedSkillsLine returns the loaded skills names line for a compaction payload, or "" when no skill is loaded.

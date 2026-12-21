@@ -4,6 +4,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -546,8 +547,14 @@ func TestResponsesReplayRoundTrip(t *testing.T) {
 
 // TestRandomName verifies that generated names are non-empty and unique.
 func TestRandomName(t *testing.T) {
-	name1 := randomName()
-	name2 := randomName()
+	name1, err := randomName()
+	if err != nil {
+		t.Fatalf("randomName() error: %v", err)
+	}
+	name2, err := randomName()
+	if err != nil {
+		t.Fatalf("randomName() second error: %v", err)
+	}
 	if name1 == "" {
 		t.Error("randomName() returned empty string")
 	}
@@ -1074,5 +1081,201 @@ func TestRecentInDirMissing(t *testing.T) {
 	got, err := RecentInDir(filepath.Join(t.TempDir(), "nope"), 3)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %v, %v; want empty, nil", got, err)
+	}
+}
+
+// TestSanitizeMessagesIncompleteTurnUnexpectedToolIDCountedOnce verifies a rejected tool
+// message inside an incomplete turn is counted once in removed, and sanitized output is unchanged.
+func TestSanitizeMessagesIncompleteTurnUnexpectedToolIDCountedOnce(t *testing.T) {
+	msgs := []Message{
+		{Role: "user", Content: "start"},
+		{Role: "assistant", ToolCalls: []interface{}{
+			map[string]interface{}{"id": "call_1"},
+			map[string]interface{}{"id": "call_2"},
+		}},
+		{Role: "tool", Content: "wrong", ToolCallID: "call_999", Name: "shell"},
+		{Role: "tool", Content: "only one", ToolCallID: "call_1", Name: "shell"},
+		{Role: "assistant", Content: "tail"},
+	}
+	sanitized, removed := SanitizeMessages(msgs)
+	if len(sanitized) != 1 || sanitized[0].Role != "user" {
+		t.Fatalf("sanitized = %#v, want only initial user message", sanitized)
+	}
+	if len(removed) != 4 {
+		t.Fatalf("removed len = %d, want 4 dropped messages counted once: %#v", len(removed), removed)
+	}
+	wantIDs := []string{"", "call_999", "call_1", ""}
+	for i, want := range wantIDs {
+		if removed[i].ToolCallID != want {
+			t.Errorf("removed[%d].ToolCallID = %q, want %q", i, removed[i].ToolCallID, want)
+		}
+	}
+	s := &Session{Messages: append([]Message(nil), msgs...)}
+	if got := s.Sanitize(); got != 4 {
+		t.Fatalf("Sanitize() removed = %d, want 4", got)
+	}
+	if len(s.Messages) != 1 {
+		t.Fatalf("after Sanitize() Messages = %d, want 1", len(s.Messages))
+	}
+}
+
+// TestMkdirNewSessionFolderCollisionRetries verifies a pre-existing folder is never reused.
+func TestMkdirNewSessionFolderCollisionRetries(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "fixed-name")
+	if err := os.Mkdir(existing, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(existing, sessionJSONName)
+	if err := os.WriteFile(sentinel, []byte("other session"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"fixed-name", "fresh-name"}
+	idx := 0
+	folder, err := mkdirNewSessionFolder(dir, func() (string, error) {
+		name := names[idx]
+		idx++
+		return name, nil
+	})
+	if err != nil {
+		t.Fatalf("mkdirNewSessionFolder() error: %v", err)
+	}
+	if want := filepath.Join(dir, "fresh-name"); folder != want {
+		t.Fatalf("folder = %q, want %q", folder, want)
+	}
+	if data, _ := os.ReadFile(sentinel); string(data) != "other session" {
+		t.Fatalf("pre-existing session.json overwritten: %q", data)
+	}
+	info, err := os.Stat(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0700 {
+		t.Fatalf("folder mode = %o, want 700", info.Mode().Perm())
+	}
+
+	mustErr := errors.New("name failure")
+	if _, err := mkdirNewSessionFolder(dir, func() (string, error) { return "", mustErr }); !errors.Is(err, mustErr) {
+		t.Fatalf("name error = %v, want wrapped %v", err, mustErr)
+	}
+	if _, err := mkdirNewSessionFolder(dir, func() (string, error) { return "fixed-name", nil }); err == nil {
+		t.Fatal("always-colliding name: expected explicit error, got nil")
+	}
+	if data, _ := os.ReadFile(sentinel); string(data) != "other session" {
+		t.Fatalf("pre-existing session.json overwritten after exhaustion: %q", data)
+	}
+}
+
+// TestRecordUsageEmptyFolder verifies folder="" is rejected explicitly.
+func TestRecordUsageEmptyFolder(t *testing.T) {
+	err := RecordUsage("", "openai/gpt-5.4", UsageData{TotalTokens: 1})
+	if err == nil || !strings.Contains(err.Error(), "folder") {
+		t.Fatalf("RecordUsage(empty folder) error = %v, want folder error", err)
+	}
+}
+
+// TestRecordUsageReplacesSymlinkAndSetsMode verifies atomicfile replaces a symlink instead of following it, with mode 0600.
+func TestRecordUsageReplacesSymlinkAndSetsMode(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.json")
+	if err := os.WriteFile(target, []byte("{\"models\":{}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, usageFileName)
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordUsage(dir, "openai/gpt-5.4", UsageData{TotalTokens: 1}); err != nil {
+		t.Fatalf("RecordUsage() error: %v", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("usage path is still a symlink: %v", info.Mode())
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("usage mode = %o, want 600", info.Mode().Perm())
+	}
+	if data, _ := os.ReadFile(target); string(data) != "{\"models\":{}}" {
+		t.Fatalf("symlink target overwritten: %q", data)
+	}
+}
+
+// TestLoadOversizedSession verifies an oversized session.json is an explicit error, never truncated silently.
+func TestLoadOversizedSession(t *testing.T) {
+	orig := maxSessionFileBytes
+	maxSessionFileBytes = 64
+	t.Cleanup(func() { maxSessionFileBytes = orig })
+	folder := filepath.Join(t.TempDir(), "big")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, sessionJSONName), []byte(strings.Repeat("x", 128)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(folder)
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("Load(oversized) error = %v, want exceeds-limit error", err)
+	}
+	if errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("Load(oversized) error = %v, must not wrap ErrSessionNotFound", err)
+	}
+}
+
+// writeCorruptSessionFixture creates a folder with unparseable session.json at the given mtime.
+func writeCorruptSessionFixture(t *testing.T, dir, name string, mtime time.Time) {
+	t.Helper()
+	folder := filepath.Join(dir, name)
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, sessionJSONName), []byte("{not json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(folder, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLastInDirSkipsCorruptNewest verifies the newest loadable session wins.
+func TestLastInDirSkipsCorruptNewest(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	writeRecentFixture(t, dir, "older-valid", []string{"user"}, base)
+	writeCorruptSessionFixture(t, dir, "newer-corrupt", base.Add(10*time.Minute))
+	got, err := LastInDir(dir)
+	if err != nil {
+		t.Fatalf("LastInDir() error: %v", err)
+	}
+	if filepath.Base(got.Folder) != "older-valid" {
+		t.Fatalf("LastInDir() = %q, want older-valid", got.Folder)
+	}
+}
+
+// TestLastCleanInDirSkipsCorruptAndUncleanNewer verifies the newest loadable clean session wins.
+func TestLastCleanInDirSkipsCorruptAndUncleanNewer(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	folder := filepath.Join(dir, "clean-old")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	clean := &Session{Messages: []Message{{Role: "user", Content: "x"}}, ClosedCleanly: true, Folder: folder}
+	if err := clean.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(folder, base, base); err != nil {
+		t.Fatal(err)
+	}
+	writeRecentFixture(t, dir, "unclean-mid", []string{"user"}, base.Add(5*time.Minute))
+	writeCorruptSessionFixture(t, dir, "newer-corrupt", base.Add(10*time.Minute))
+	got, err := LastCleanInDir(dir)
+	if err != nil {
+		t.Fatalf("LastCleanInDir() error: %v", err)
+	}
+	if filepath.Base(got.Folder) != "clean-old" || !got.ClosedCleanly {
+		t.Fatalf("LastCleanInDir() = %q clean=%v, want clean-old clean", got.Folder, got.ClosedCleanly)
 	}
 }

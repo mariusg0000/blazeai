@@ -1141,6 +1141,22 @@ func TestSaveToCreatesDir(t *testing.T) {
 	}
 }
 
+// TestSaveToCreatesDir0700 verifies SaveTo creates new parent directories with mode 0700.
+func TestSaveToCreatesDir0700(t *testing.T) {
+	cfg := validConfig()
+	path := filepath.Join(t.TempDir(), "fresh", "config.json")
+	if err := cfg.SaveTo(path); err != nil {
+		t.Fatalf("SaveTo() with fresh dir failed: %v", err)
+	}
+	info, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("Stat(SaveTo dir): %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0700 {
+		t.Errorf("SaveTo() created dir mode = %04o, want 0700", perm)
+	}
+}
+
 // TestNeedsFirstRunAtMissing verifies that a missing file triggers first-run.
 func TestNeedsFirstRunAtMissing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nonexistent.json")

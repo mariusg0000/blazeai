@@ -87,6 +87,9 @@ func runCatalog(ctx context.Context, cfg *config.Config, p Prompter) (string, er
 	if err != nil {
 		return "", err
 	}
+	if idx < 0 || idx >= len(providers) {
+		return "", fmt.Errorf("invalid choice %d for %q: must be between 0 and %d", idx, "Provider", len(providers)-1)
+	}
 	selected := providers[idx]
 	if selected.AuthType == config.OAuthAuthType {
 		return runChatGPT(ctx, cfg, p)
@@ -101,7 +104,7 @@ func runCatalog(ctx context.Context, cfg *config.Config, p Prompter) (string, er
 		switch strings.ToLower(strings.TrimSpace(line)) {
 		case "y", "yes":
 		default:
-			return "", errors.New("cancelled")
+			return "", ErrCancelled
 		}
 	}
 	key, err := readAPIKey(p, selected.Name)
@@ -256,6 +259,9 @@ func selectChatGPTAccount(cfg *config.Config, p Prompter) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if idx < 0 || idx >= len(items) {
+		return "", fmt.Errorf("invalid choice %d for %q: must be between 0 and %d", idx, "ChatGPT account", len(items)-1)
+	}
 	if idx == len(accounts) {
 		return registerChatGPTAccount(cfg, p)
 	}
@@ -266,7 +272,7 @@ func selectChatGPTAccount(cfg *config.Config, p Prompter) (string, error) {
 func registerChatGPTAccount(cfg *config.Config, p Prompter) (string, error) {
 	line, err := p.ReadLine("New ChatGPT account name: ")
 	if err != nil {
-		return "", errors.New("cancelled")
+		return "", fmt.Errorf("%w: %w", ErrCancelled, err)
 	}
 	name := strings.TrimSpace(line)
 	if name == "" {

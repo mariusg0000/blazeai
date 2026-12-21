@@ -1551,3 +1551,57 @@ func TestUnreadableSummaryErrors(t *testing.T) {
 		t.Error("session messages changed on Compact unreadable summary")
 	}
 }
+
+// TestCompactSaveFailureRestoresSummary verifies a sess.Save failure after summary.md is written
+// returns a wrapped error and rolls summary.md (and sess.Messages) back: previous bytes restored
+// when one existed, file removed when none existed. Save is forced to fail by replacing
+// session.json with a directory, so its atomic rename fails while summary.md stays writable.
+func TestCompactSaveFailureRestoresSummary(t *testing.T) {
+	m, server := setupManager(t, func(w http.ResponseWriter, r *http.Request) {
+		writeSSE(w, validSummary("new task"))
+	})
+	defer server.Close()
+
+	payload := []session.Message{{Role: "user", Content: "hello"}}
+	for _, tc := range []struct {
+		name    string
+		prev    []byte
+		hasPrev bool
+	}{
+		{name: "previous summary restored", prev: []byte("previous summary\n"), hasPrev: true},
+		{name: "no previous summary stays absent", hasPrev: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := makeSession(t, payload)
+			summaryPath := filepath.Join(sess.Folder, "summary.md")
+			if tc.hasPrev {
+				if err := os.WriteFile(summaryPath, tc.prev, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := append([]session.Message(nil), sess.Messages...)
+			sessionJSON := filepath.Join(sess.Folder, "session.json")
+			if err := os.Remove(sessionJSON); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(sessionJSON, 0755); err != nil {
+				t.Fatal(err)
+			}
+			compacted, err := m.Compact(context.Background(), payload, nil, sess, nil)
+			if compacted || err == nil || !strings.Contains(err.Error(), "cannot save session") {
+				t.Fatalf("Compact = %v, %v, want false, wrapped save error", compacted, err)
+			}
+			data, readErr := os.ReadFile(summaryPath)
+			if tc.hasPrev {
+				if readErr != nil || string(data) != string(tc.prev) {
+					t.Errorf("summary.md after failed Compact = %q, %v, want previous %q", data, readErr, tc.prev)
+				}
+			} else if !os.IsNotExist(readErr) {
+				t.Errorf("summary.md after failed Compact = %q, %v, want absent", data, readErr)
+			}
+			if !reflect.DeepEqual(sess.Messages, before) {
+				t.Error("session messages changed on Compact save failure")
+			}
+		})
+	}
+}

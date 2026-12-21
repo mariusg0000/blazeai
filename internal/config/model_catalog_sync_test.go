@@ -560,24 +560,47 @@ func TestModelCatalogSyncSourceChange(t *testing.T) {
 		}
 	})
 
-	t.Run("304 with mismatched source cache returns old silently", func(t *testing.T) {
+	t.Run("304 with mismatched source cache errors without returning catalog", func(t *testing.T) {
 		configPath := filepath.Join(t.TempDir(), "config.json")
 		if _, _, err := syncModelCatalogFrom(context.Background(), configPath, oneURL, client); err != nil {
 			t.Fatalf("sync from /one: %v", err)
 		}
 		setTwo("304")
 		catalog, changed, err := syncModelCatalogFrom(context.Background(), configPath, twoURL, client)
-		if err != nil {
-			t.Fatalf("304 from unmatched source with valid cache: %v", err)
+		if err == nil {
+			t.Fatal("304 from unmatched source with valid cache succeeded, want error")
 		}
+		if !errors.Is(err, ErrModelCatalogUnavailable) {
+			t.Errorf("mismatched source error = %v, want ErrModelCatalogUnavailable", err)
+		}
+		syncRequireContains(t, err.Error(), "source changed")
 		if changed {
 			t.Errorf("changed = true, want false")
 		}
-		if catalog.Revision != 1 {
-			t.Errorf("catalog revision = %d, want old 1", catalog.Revision)
+		if catalog.Revision != 0 || len(catalog.Providers) != 0 {
+			t.Errorf("catalog returned on mismatched source failure = %+v, want empty", catalog)
 		}
 		if last := lastTwoIfNoneMatch(); last != "" {
 			t.Errorf("/two request If-None-Match = %q, want none for a mismatched source", last)
+		}
+	})
+
+	t.Run("500 with mismatched source cache errors without returning catalog", func(t *testing.T) {
+		configPath := filepath.Join(t.TempDir(), "config.json")
+		if _, _, err := syncModelCatalogFrom(context.Background(), configPath, oneURL, client); err != nil {
+			t.Fatalf("sync from /one: %v", err)
+		}
+		setTwo("500")
+		catalog, _, err := syncModelCatalogFrom(context.Background(), configPath, twoURL, client)
+		if err == nil {
+			t.Fatal("500 from unmatched source with valid cache succeeded, want error")
+		}
+		if !errors.Is(err, ErrModelCatalogUnavailable) {
+			t.Errorf("mismatched source error = %v, want ErrModelCatalogUnavailable", err)
+		}
+		syncRequireContains(t, err.Error(), "source changed")
+		if catalog.Revision != 0 || len(catalog.Providers) != 0 {
+			t.Errorf("catalog returned on mismatched source failure = %+v, want empty", catalog)
 		}
 	})
 

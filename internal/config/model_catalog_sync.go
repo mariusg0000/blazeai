@@ -154,10 +154,11 @@ func (c *Config) LoadModelCatalog() error {
 //
 // HOW:   An invalid configured source URL fails before any cache fallback. A
 //
-//	failed update silently reuses the last fully validated snapshot, the
-//	authorized silent-cache path; without a valid cache the actionable
-//	error is retained and wraps ErrModelCatalogUnavailable. Publication happens only after full validation and
-//	a successful atomic write under a process lock.
+//	failed update silently reuses the last fully validated snapshot only
+//	when it came from the same source URL, the authorized silent-cache
+//	path; a source mismatch or missing cache retains the actionable error,
+//	wrapped in ErrModelCatalogUnavailable. Publication happens only after
+//	full validation and a successful atomic write under a process lock.
 func syncModelCatalogFrom(ctx context.Context, configPath, sourceURL string, client *http.Client) (catalog RemoteModelCatalog, changed bool, err error) {
 	if err := validateCatalogURL(sourceURL); err != nil {
 		return RemoteModelCatalog{}, false, err
@@ -176,9 +177,12 @@ func syncModelCatalogFrom(ctx context.Context, configPath, sourceURL string, cli
 		if err == nil {
 			return
 		}
-		if hasKnownGood {
+		if hasKnownGood && knownGood.SourceURL == sourceURL {
 			catalog, changed, err = knownGood.Catalog, false, nil
 			return
+		}
+		if hasKnownGood {
+			err = fmt.Errorf("model catalog source changed from %q to %q and no same-source cache is available: %w", knownGood.SourceURL, sourceURL, err)
 		}
 		if cacheContext != nil {
 			err = fmt.Errorf("%w; existing cache is invalid: %w", err, cacheContext)

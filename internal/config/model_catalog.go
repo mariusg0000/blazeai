@@ -170,6 +170,19 @@ func validateCatalogProvider(name string, provider CatalogProvider) error {
 	if provider.AuthType == "oauth" && provider.DefaultProtocol != ProtocolOpenAIResponses {
 		return fmt.Errorf("remote model adapter catalog: provider %q: oauth auth_type requires default_protocol %q", name, ProtocolOpenAIResponses)
 	}
+	for protocol, endpoint := range provider.Endpoints {
+		switch protocol {
+		case ProtocolOpenAIChat, ProtocolOpenAIResponses, ProtocolOpenAIResponsesAPI, ProtocolAnthropicMessages, ProtocolGoogleGenerateContent:
+		default:
+			return fmt.Errorf("remote model adapter catalog: provider %q: unknown endpoint protocol %q", name, protocol)
+		}
+		if endpoint == "" {
+			return fmt.Errorf("remote model adapter catalog: provider %q: endpoint %q must not be empty", name, protocol)
+		}
+		if err := validateModelDefinitionEndpoint(name+"/*", ModelDefinition{Endpoint: endpoint}); err != nil {
+			return fmt.Errorf("remote model adapter catalog: provider %q: endpoint %q: %w", name, protocol, err)
+		}
+	}
 	if len(provider.Models) == 0 {
 		return fmt.Errorf("remote model adapter catalog: provider %q: models are required", name)
 	}
@@ -290,7 +303,7 @@ func catalogModelDefinition(providerName string, provider CatalogProvider, model
 		return ModelDefinition{}, fmt.Errorf("model adapter %q: provider %q has no endpoint for protocol %q", pattern, providerName, protocol)
 	}
 	if modelName != "" {
-		endpoint = strings.ReplaceAll(endpoint, "{model}", modelName)
+		endpoint = strings.ReplaceAll(endpoint, "{model}", url.PathEscape(modelName))
 	}
 	definition.Endpoint = endpoint
 	definition.SessionHeader = provider.SessionHeader

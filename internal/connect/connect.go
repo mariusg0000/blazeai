@@ -6,6 +6,7 @@ package connect
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/mariusg0000/blazeai/internal/config"
@@ -66,7 +67,14 @@ func choose(p Prompter, title string, labels []string) (int, error) {
 	for i, label := range labels {
 		items[i] = Choice{Label: label}
 	}
-	return p.Choose(title, items, -1)
+	idx, err := p.Choose(title, items, -1)
+	if err != nil {
+		return 0, err
+	}
+	if idx < 0 || idx >= len(labels) {
+		return 0, fmt.Errorf("invalid choice %d for %q: must be between 0 and %d", idx, title, len(labels)-1)
+	}
+	return idx, nil
 }
 
 // askYesNo asks a [y/n] question until the answer is y/yes or n/no; there is no default.

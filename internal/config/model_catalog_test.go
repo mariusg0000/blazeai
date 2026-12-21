@@ -956,6 +956,51 @@ func TestCatalogEndpointAndSessionValidation(t *testing.T) {
 	})
 }
 
+func TestCatalogEndpointsValidation(t *testing.T) {
+	withEndpoints := func(endpoints string) string {
+		return `{"schema_version":1,"revision":1,"providers":{"prov":{"auth_type":"api_key","default_protocol":"openai-chat","endpoints":{` + endpoints + `},"openai_chat":{"include_stream_usage":true,"include_reasoning_content":true},"models":{"m1":{"tools":true,"reasoning":true}}}}}`
+	}
+	t.Run("unknown endpoint protocol rejected", func(t *testing.T) {
+		message := parseCatalogError(t, []byte(withEndpoints(`"openai-chat":"https://example.com/{model}","bogus-protocol":"https://example.com/{model}"`)))
+		expectSubstring(t, message, "unknown endpoint protocol")
+		expectSubstring(t, message, "bogus-protocol")
+	})
+	t.Run("bad url in non-effective endpoint rejected", func(t *testing.T) {
+		message := parseCatalogError(t, []byte(withEndpoints(`"openai-chat":"https://example.com/v1","anthropic-messages":"http://example.com/{model}"`)))
+		expectSubstring(t, message, "anthropic-messages")
+		expectSubstring(t, message, "https")
+	})
+	t.Run("empty endpoint rejected", func(t *testing.T) {
+		message := parseCatalogError(t, []byte(withEndpoints(`"openai-chat":"https://example.com/v1","anthropic-messages":""`)))
+		expectSubstring(t, message, "anthropic-messages")
+		expectSubstring(t, message, "must not be empty")
+	})
+	t.Run("valid entries pass", func(t *testing.T) {
+		if _, err := ParseModelCatalog([]byte(withEndpoints(`"openai-chat":"https://example.com/v1","anthropic-messages":"https://example.com/{model}"`))); err != nil {
+			t.Fatalf("ParseModelCatalog(valid endpoints): %v", err)
+		}
+	})
+	t.Run("base endpoint without {model} accepted", func(t *testing.T) {
+		if _, err := ParseModelCatalog([]byte(withEndpoints(`"openai-chat":"https://example.com/v1"`))); err != nil {
+			t.Fatalf("ParseModelCatalog(base endpoint without {model}): %v", err)
+		}
+	})
+}
+
+func TestCatalogComposedEndpointEscapesModel(t *testing.T) {
+	catalog, err := ParseModelCatalog([]byte(`{"schema_version":1,"revision":1,"providers":{"prov":{"auth_type":"api_key","default_protocol":"openai-chat","endpoints":{"openai-chat":"https://example.com/{model}/v1"},"openai_chat":{"include_stream_usage":true,"include_reasoning_content":true},"models":{"a/b?c#d":{"tools":true,"reasoning":true}}}}}`))
+	if err != nil {
+		t.Fatalf("ParseModelCatalog(escape catalog): %v", err)
+	}
+	definition, err := catalog.Resolve(Provider{Name: "prov", AuthType: "api_key", APIKey: "key", Endpoint: "https://example.com/v1"}, "a/b?c#d")
+	if err != nil {
+		t.Fatalf("Resolve(prov, a/b?c#d): %v", err)
+	}
+	if definition.Endpoint != "https://example.com/a%2Fb%3Fc%23d/v1" {
+		t.Errorf("composed endpoint = %q, want model name path-escaped", definition.Endpoint)
+	}
+}
+
 func TestCatalogURLValidation(t *testing.T) {
 	if err := validateCatalogURL(DefaultCatalogURL); err != nil {
 		t.Fatalf("validateCatalogURL(DefaultCatalogURL): %v", err)

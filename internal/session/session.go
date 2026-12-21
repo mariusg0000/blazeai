@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -207,6 +208,8 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 }
 
 // Session holds the persisted state of a single conversation session.
+// Contract: single-process, single-goroutine use; no locking is performed.
+// Two processes using the same folder race whole-file writes: last writer wins.
 //
 // WHAT:  The on-disk representation of a session.
 // WHY:   Tracks the message array and clean-close status for persistence and resume.
@@ -219,17 +222,52 @@ type Session struct {
 	Folder        string    `json:"-"`
 }
 
+// maxSessionCreateAttempts bounds retries when a generated session folder name collides.
+const maxSessionCreateAttempts = 5
+
+// maxSessionFileBytes caps the session.json size accepted by Load.
+// It is a var (not a const) so tests can shrink it, matching the update package limits.
+var maxSessionFileBytes int64 = 100 << 20
+
 // randomName generates a random folder name for a new session.
 // Format: timestamp prefix + random hex suffix for uniqueness and sortability.
 //
 // WHAT:  Generates a unique session folder name.
 // WHY:   Each session needs a unique folder; the timestamp prefix enables chronological sorting.
-// RETURNS: string — folder name like "20260622-095500-a1b2c3d4".
-func randomName() string {
+// RETURNS: string — folder name like "20260622-095500-a1b2c3d4"; error if random generation fails.
+func randomName() (string, error) {
 	now := time.Now().Format("20060102-150405")
 	b := make([]byte, 4)
-	_, _ = rand.Read(b)
-	return fmt.Sprintf("%s-%s", now, hex.EncodeToString(b))
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("cannot generate random session name: %w", err)
+	}
+	return fmt.Sprintf("%s-%s", now, hex.EncodeToString(b)), nil
+}
+
+// mkdirNewSessionFolder creates a fresh session folder under dir with mode 0700.
+// A pre-existing folder is never reused: on collision a new name is generated and retried,
+// bounded by maxSessionCreateAttempts, then an explicit error is returned.
+func mkdirNewSessionFolder(dir string, nameFn func() (string, error)) (string, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", fmt.Errorf("cannot create sessions folder %s: %w", dir, err)
+	}
+	var lastErr error
+	for attempt := 0; attempt < maxSessionCreateAttempts; attempt++ {
+		name, err := nameFn()
+		if err != nil {
+			return "", err
+		}
+		folder := filepath.Join(dir, name)
+		if err := os.Mkdir(folder, 0700); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				lastErr = err
+				continue
+			}
+			return "", fmt.Errorf("cannot create session folder %s: %w", folder, err)
+		}
+		return folder, nil
+	}
+	return "", fmt.Errorf("cannot create session folder in %s after %d attempts: %w", dir, maxSessionCreateAttempts, lastErr)
 }
 
 // Create makes a new session folder with a random name and writes an empty session.json.
@@ -245,10 +283,9 @@ func Create(workDir string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := randomName()
-	folder := filepath.Join(dir, name)
-	if err := os.MkdirAll(folder, 0700); err != nil {
-		return nil, fmt.Errorf("cannot create session folder %s: %w", folder, err)
+	folder, err := mkdirNewSessionFolder(dir, randomName)
+	if err != nil {
+		return nil, err
 	}
 	s := &Session{
 		Messages:      []Message{},
@@ -269,12 +306,20 @@ func Create(workDir string) (*Session, error) {
 // RETURNS: *Session — loaded session; error if folder or session.json is missing or malformed.
 func Load(folder string) (*Session, error) {
 	path := filepath.Join(folder, sessionJSONName)
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("%w: %s", ErrSessionNotFound, folder)
 		}
 		return nil, fmt.Errorf("cannot read session file: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSessionFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("cannot read session file: %w", err)
+	}
+	if int64(len(data)) > maxSessionFileBytes {
+		return nil, fmt.Errorf("cannot read session file %s: file exceeds %d bytes limit", path, maxSessionFileBytes)
 	}
 	var s Session
 	if err := json.Unmarshal(data, &s); err != nil {
@@ -491,21 +536,25 @@ func SanitizeMessages(messages []Message) ([]Message, []Message) {
 		}
 		seen := make(map[string]struct{}, len(expectedIDs))
 
+		// Rejected tool messages are collected separately and only committed to
+		// removed when the group completes; on truncation messages[i:] already
+		// contains them, so appending both would double-count.
+		groupRemoved := make([]Message, 0)
 		j := i + 1
 		for j < len(messages) && messages[j].Role == "tool" {
 			toolMsg := messages[j]
 			if toolMsg.ToolCallID == "" {
-				removed = append(removed, toolMsg)
+				groupRemoved = append(groupRemoved, toolMsg)
 				j++
 				continue
 			}
 			if _, ok := expected[toolMsg.ToolCallID]; !ok {
-				removed = append(removed, toolMsg)
+				groupRemoved = append(groupRemoved, toolMsg)
 				j++
 				continue
 			}
 			if _, duplicate := seen[toolMsg.ToolCallID]; duplicate {
-				removed = append(removed, toolMsg)
+				groupRemoved = append(groupRemoved, toolMsg)
 				j++
 				continue
 			}
@@ -518,6 +567,7 @@ func SanitizeMessages(messages []Message) ([]Message, []Message) {
 			removed = append(removed, messages[i:]...)
 			return sanitized[:groupStart], removed
 		}
+		removed = append(removed, groupRemoved...)
 
 		i = j
 	}
@@ -573,7 +623,7 @@ func toolCallID(item interface{}) (string, bool) {
 //
 // WHAT:  Searches project sessions/ for the newest session with closed_cleanly=true.
 // WHY:   -c continues the last cleanly closed session per spec.
-// HOW:   Resolves project sessions dir from workDir, lists folders, loads each, filters for closed_cleanly, picks newest.
+// HOW:   Resolves project sessions dir from workDir, sorts folders by mtime desc, loads in order, returns first closed_cleanly.
 // PARAMS: workDir — the current working directory used to locate the project folder.
 // RETURNS: *Session — the last clean session; ErrNoCleanSession if none exists.
 func LastClean(workDir string) (*Session, error) {
@@ -592,10 +642,9 @@ func LastClean(workDir string) (*Session, error) {
 // PARAMS: dir — the sessions directory to create the session in.
 // RETURNS: *Session — new session; error if folder creation fails.
 func CreateInDir(dir string) (*Session, error) {
-	name := randomName()
-	folder := filepath.Join(dir, name)
-	if err := os.MkdirAll(folder, 0700); err != nil {
-		return nil, fmt.Errorf("cannot create session folder %s: %w", folder, err)
+	folder, err := mkdirNewSessionFolder(dir, randomName)
+	if err != nil {
+		return nil, err
 	}
 	s := &Session{
 		Messages:      []Message{},
@@ -650,29 +699,26 @@ func LastInDir(dir string) (*Session, error) {
 		if !entry.IsDir() {
 			continue
 		}
-		folder := filepath.Join(dir, entry.Name())
-		if _, err := Load(folder); err != nil {
-			continue
-		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
 		candidates = append(candidates, candidate{
-			folder: folder,
+			folder: filepath.Join(dir, entry.Name()),
 			mtime:  info.ModTime(),
 		})
-	}
-
-	if len(candidates) == 0 {
-		return nil, ErrNoSessions
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].mtime.After(candidates[j].mtime)
 	})
 
-	return Load(candidates[0].folder)
+	for _, c := range candidates {
+		if s, err := Load(c.folder); err == nil {
+			return s, nil
+		}
+	}
+	return nil, ErrNoSessions
 }
 
 // RecentSession is a loaded session with its folder modification time.
@@ -766,30 +812,28 @@ func LastCleanInDir(dir string) (*Session, error) {
 		if !entry.IsDir() {
 			continue
 		}
-		folder := filepath.Join(dir, entry.Name())
-		s, err := Load(folder)
+		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		if s.ClosedCleanly {
-			info, err := entry.Info()
-			if err != nil {
-				continue
-			}
-			candidates = append(candidates, candidate{
-				folder: folder,
-				mtime:  info.ModTime(),
-			})
-		}
-	}
-
-	if len(candidates) == 0 {
-		return nil, ErrNoCleanSession
+		candidates = append(candidates, candidate{
+			folder: filepath.Join(dir, entry.Name()),
+			mtime:  info.ModTime(),
+		})
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].mtime.After(candidates[j].mtime)
 	})
 
-	return Load(candidates[0].folder)
+	for _, c := range candidates {
+		s, err := Load(c.folder)
+		if err != nil {
+			continue
+		}
+		if s.ClosedCleanly {
+			return s, nil
+		}
+	}
+	return nil, ErrNoCleanSession
 }

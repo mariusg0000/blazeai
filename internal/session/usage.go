@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/mariusg0000/blazeai/internal/atomicfile"
 )
 
 const usageFileName = "token-usage.json"
@@ -54,7 +56,7 @@ var usageMu sync.Mutex
 // PARAMS: folder — session directory; modelID — provider/model identifier; usage — provider usage data.
 // RETURNS: error when the report cannot be read or written.
 func RecordUsage(folder, modelID string, usage UsageData) error {
-	if modelID == "" {
+	if folder == "" || modelID == "" {
 		return fmt.Errorf("usage folder and model ID are required")
 	}
 	usageMu.Lock()
@@ -101,13 +103,8 @@ func RecordUsage(folder, modelID string, usage UsageData) error {
 	if err != nil {
 		return fmt.Errorf("cannot encode token usage report: %w", err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0600); err != nil {
+	if err := atomicfile.Write(path, append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("cannot write token usage report: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("cannot replace token usage report: %w", err)
 	}
 	return nil
 }
