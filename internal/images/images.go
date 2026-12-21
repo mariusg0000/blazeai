@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/jpeg"
@@ -29,8 +30,11 @@ const (
 //
 // WHAT:  Normalizes arbitrary JPEG/PNG/GIF bytes to bounded JPEG.
 // HOW:   Rejects data over maxImageBytes and images declaring over
-// maxImagePixels pixels (via DecodeConfig) before full decode, then
-// longest-side proportional scaling, rounded to nearest (min 1), CatmullRom.
+// maxImagePixels pixels (via DecodeConfig) before full decode, flattens
+// transparency onto an opaque white background, then longest-side
+// proportional scaling, rounded to nearest (min 1), CatmullRom.
+// GIF decodes first frame only (image.Decode), EXIF orientation is not
+// applied, and transparency is flattened onto a white background.
 // RETURNS: JPEG bytes; error if maxLong < 1, data or declared pixels exceed
 // the limits, or decoding fails.
 func ResizeToJPEG(data []byte, maxLong int) ([]byte, error) {
@@ -52,6 +56,12 @@ func ResizeToJPEG(data []byte, maxLong int) ([]byte, error) {
 		return nil, fmt.Errorf("cannot decode image: %w", err)
 	}
 	bounds := img.Bounds()
+	if opaque, ok := img.(interface{ Opaque() bool }); ok && !opaque.Opaque() {
+		flattened := image.NewRGBA(bounds)
+		draw.Draw(flattened, bounds, &image.Uniform{color.White}, image.Point{}, draw.Src)
+		draw.Draw(flattened, bounds, img, bounds.Min, draw.Over)
+		img = flattened
+	}
 	width := bounds.Dx()
 	height := bounds.Dy()
 

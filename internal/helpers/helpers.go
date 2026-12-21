@@ -1,6 +1,7 @@
 package helpers
 
 import (
+	"errors"
 	"os/exec"
 	"sort"
 )
@@ -29,8 +30,9 @@ type Status struct {
 	Path      string
 }
 
-// Known is the static catalog of cross-platform helper utilities.
-var Known = []Helper{
+// known is the static catalog of cross-platform helper utilities.
+// Unexported so the catalog cannot be mutated from outside this package.
+var known = []Helper{
 	{
 		Name:        "rg",
 		Description: "fast recursive code and text search",
@@ -72,16 +74,18 @@ var Known = []Helper{
 //
 // WHAT:  Detects which helpers are installed on the host.
 // WHY:   The prompt builder needs live availability, not config assumptions.
-// HOW:   Runs lookup (typically exec.LookPath) for each known helper.
+// HOW:   Runs lookup (typically exec.LookPath) for each known helper. A result
+// wrapping exec.ErrDot (found via a relative PATH entry) still counts as
+// available, with Path preserved; relative-PATH results surface as ErrDot with path.
 // PARAMS: lookup — binary resolution function.
 // RETURNS: []Status — one entry per known helper with availability.
 func Detect(lookup LookupFunc) []Status {
-	statuses := make([]Status, 0, len(Known))
-	for _, h := range Known {
+	statuses := make([]Status, 0, len(known))
+	for _, h := range known {
 		path, err := lookup(h.Name)
 		statuses = append(statuses, Status{
 			Helper:    h,
-			Available: err == nil,
+			Available: err == nil || errors.Is(err, exec.ErrDot),
 			Path:      path,
 		})
 	}
@@ -92,11 +96,17 @@ func Detect(lookup LookupFunc) []Status {
 //
 // RETURNS: []Status — helper statuses from the host.
 func DetectDefault() []Status {
-	return Detect(DefaultLookup)
+	return Detect(DefaultLookup())
 }
 
-// DefaultLookup is the real OS binary resolution, overridable for tests.
-var DefaultLookup LookupFunc = exec.LookPath
+// defaultLookup is the real OS binary resolution. Unexported so the lookup
+// cannot be mutated from outside this package.
+var defaultLookup LookupFunc = exec.LookPath
+
+// DefaultLookup returns the real OS binary resolution (exec.LookPath).
+func DefaultLookup() LookupFunc {
+	return defaultLookup
+}
 
 // Available returns the relevant helpers that are currently installed.
 //

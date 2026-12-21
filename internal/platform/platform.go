@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 // OS represents a supported operating system identifier.
@@ -122,6 +123,9 @@ func AppHome() (string, error) {
 // WHY:   Each project (working directory) gets its own folder under app_home/projects/.
 // HOW:   Replaces path separators and colons with underscores, lowercases, trims edge underscores,
 // then appends "-" plus the first 16 hex chars of sha256(filepath.Clean(workDir)).
+// The total name is capped at 255 bytes: the sanitized name is truncated on a rune
+// boundary to at most 238 bytes (255 - len("-") - 16 hex) with trailing underscores
+// trimmed after truncation. Names already fitting stay byte-identical.
 // If the sanitized name is empty, the hash alone is the name (never "").
 // PARAMS: workDir — absolute working directory path.
 // RETURNS: string — sanitized folder name with hash suffix (e.g., "mnt_data_work_ai_projects_blazeai-<16hex>").
@@ -131,6 +135,13 @@ func ProjectFolderName(workDir string) string {
 	name = strings.ReplaceAll(name, ":", "_")
 	name = strings.ToLower(name)
 	name = strings.Trim(name, "_")
+	if len(name) > 238 {
+		name = name[:238]
+		for len(name) > 0 && !utf8.ValidString(name) {
+			name = name[:len(name)-1]
+		}
+		name = strings.TrimRight(name, "_")
+	}
 	sum := sha256.Sum256([]byte(filepath.Clean(workDir)))
 	suffix := hex.EncodeToString(sum[:])[:16]
 	if name == "" {
@@ -158,6 +169,8 @@ func ProjectDir(workDir string) (string, error) {
 //
 // WHAT:  Ensures the project-specific directory structure exists on disk.
 // WHY:   Sessions and project-scoped skills both live under app_home/projects/<project>/.
+// New directories are created with 0700; existing directories are untouched
+// (not chmodded). Files inside carry their own 0600 permissions.
 // PARAMS: workDir — absolute working directory path.
 // RETURNS: string — absolute path to the project sessions directory; error if creation fails.
 func EnsureProjectDir(workDir string) (string, error) {
@@ -166,11 +179,11 @@ func EnsureProjectDir(workDir string) (string, error) {
 		return "", err
 	}
 	sessionsDir := filepath.Join(projectDir, "sessions")
-	if err := os.MkdirAll(sessionsDir, 0755); err != nil {
+	if err := os.MkdirAll(sessionsDir, 0700); err != nil {
 		return "", fmt.Errorf("cannot create project sessions dir %s: %w", sessionsDir, err)
 	}
 	skillsDir := filepath.Join(projectDir, "skills")
-	if err := os.MkdirAll(skillsDir, 0755); err != nil {
+	if err := os.MkdirAll(skillsDir, 0700); err != nil {
 		return "", fmt.Errorf("cannot create project skills dir %s: %w", skillsDir, err)
 	}
 	return sessionsDir, nil
@@ -182,14 +195,16 @@ func EnsureProjectDir(workDir string) (string, error) {
 //
 // WHAT:  Ensures app home and standard subfolders exist on disk.
 // WHY:   The runtime needs these directories to store config, skills, memory, etc.
-// HOW:   Calls os.MkdirAll on app home and each subfolder with 0755 permissions.
+// HOW:   Calls os.MkdirAll on app home and each subfolder with 0700 permissions.
+// New directories are created with 0700; existing directories are untouched
+// (not chmodded). Files inside carry their own 0600 permissions.
 // RETURNS: error if any directory creation fails.
 func Bootstrap() error {
 	home, err := AppHome()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(home, 0755); err != nil {
+	if err := os.MkdirAll(home, 0700); err != nil {
 		return fmt.Errorf("cannot create app home %s: %w", home, err)
 	}
 
@@ -203,7 +218,7 @@ func Bootstrap() error {
 
 	for _, sub := range subfolders {
 		dir := filepath.Join(home, sub)
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return fmt.Errorf("cannot create %s: %w", dir, err)
 		}
 	}

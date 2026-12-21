@@ -8,6 +8,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"strings"
@@ -82,6 +83,83 @@ func TestResizeToJPEGFromPNG(t *testing.T) {
 	w, h, format := decodeDims(t, out)
 	if format != "jpeg" || w != 1024 || h != 512 {
 		t.Fatalf("resized = %s %dx%d, want jpeg 1024x512", format, w, h)
+	}
+}
+
+func decodeFirstPixel(t *testing.T, data []byte) (uint32, uint32, uint32) {
+	t.Helper()
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("decode output JPEG: %v", err)
+	}
+	r, g, b, _ := img.At(0, 0).RGBA()
+	return r >> 8, g >> 8, b >> 8
+}
+
+func TestResizeToJPEGTransparentFlattenedOntoWhite(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 0, B: 0, A: 0})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode transparent PNG: %v", err)
+	}
+	out, err := ResizeToJPEG(buf.Bytes(), 1024)
+	if err != nil {
+		t.Fatalf("ResizeToJPEG(transparent) error: %v", err)
+	}
+	r, g, b := decodeFirstPixel(t, out)
+	if r < 240 || g < 240 || b < 240 {
+		t.Fatalf("transparent pixel flattened = (%d,%d,%d), want near-white", r, g, b)
+	}
+}
+
+func TestResizeToJPEGOpaquePixelPreserved(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, solidImage(8, 8)); err != nil {
+		t.Fatalf("encode opaque PNG: %v", err)
+	}
+	out, err := ResizeToJPEG(buf.Bytes(), 1024)
+	if err != nil {
+		t.Fatalf("ResizeToJPEG(opaque) error: %v", err)
+	}
+	r, g, b := decodeFirstPixel(t, out)
+	if diff := int(r) - 200; diff < -6 || diff > 6 {
+		t.Fatalf("opaque pixel R = %d, want near 200", r)
+	}
+	if diff := int(g) - 50; diff < -6 || diff > 6 {
+		t.Fatalf("opaque pixel G = %d, want near 50", g)
+	}
+	if diff := int(b) - 20; diff < -6 || diff > 6 {
+		t.Fatalf("opaque pixel B = %d, want near 20", b)
+	}
+}
+
+func TestResizeToJPEGAnimatedGIFFirstFrame(t *testing.T) {
+	palette := color.Palette{color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}}
+	frame := func(idx uint8) *image.Paletted {
+		img := image.NewPaletted(image.Rect(0, 0, 8, 8), palette)
+		for y := 0; y < 8; y++ {
+			for x := 0; x < 8; x++ {
+				img.SetColorIndex(x, y, idx)
+			}
+		}
+		return img
+	}
+	var buf bytes.Buffer
+	if err := gif.EncodeAll(&buf, &gif.GIF{Image: []*image.Paletted{frame(0), frame(1)}, Delay: []int{0, 0}}); err != nil {
+		t.Fatalf("encode animated GIF: %v", err)
+	}
+	out, err := ResizeToJPEG(buf.Bytes(), 1024)
+	if err != nil {
+		t.Fatalf("ResizeToJPEG(GIF) error: %v", err)
+	}
+	r, g, b := decodeFirstPixel(t, out)
+	if r < 200 || g > 55 || b > 55 {
+		t.Fatalf("GIF pixel = (%d,%d,%d), want first-frame red near (255,0,0)", r, g, b)
 	}
 }
 

@@ -466,7 +466,7 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 	// 3. Host helpers (optional).
 	lookup := b.HelperLookup
 	if lookup == nil {
-		lookup = helpers.DefaultLookup
+		lookup = helpers.DefaultLookup()
 	}
 	helperStatuses := helpers.Detect(lookup)
 	helperAvailable := b.buildHostHelpersSection(helperStatuses)

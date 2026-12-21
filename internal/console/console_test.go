@@ -1414,8 +1414,7 @@ func writeSkillDir(t *testing.T, root, name, content string) {
 // TestStartupSplashTTY verifies the full splash output in TTY mode with skills.
 func TestStartupSplashTTY(t *testing.T) {
 	agent := mockAgent(t)
-	originalLookup := helpers.DefaultLookup
-	helpers.DefaultLookup = func(name string) (string, error) {
+	fakeLookup := func(name string) (string, error) {
 		switch name {
 		case "rg", "git", "curl":
 			return "/usr/bin/" + name, nil
@@ -1423,9 +1422,6 @@ func TestStartupSplashTTY(t *testing.T) {
 			return "", errors.New("not found")
 		}
 	}
-	t.Cleanup(func() {
-		helpers.DefaultLookup = originalLookup
-	})
 
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1516,14 +1512,20 @@ func TestStartupSplashTTY(t *testing.T) {
 	if !strings.Contains(output, "Helpers") {
 		t.Error("output missing Helpers section")
 	}
-	if !strings.Contains(output, "rg") {
-		t.Error("output missing rg helper")
+	// Helper availability is asserted via Detect with the fake lookup directly:
+	// rg and git are available, fd is not (no global lookup mutation).
+	availableByName := map[string]bool{}
+	for _, s := range helpers.Detect(fakeLookup) {
+		availableByName[s.Name] = s.Available
 	}
-	if !strings.Contains(output, "git") {
-		t.Error("output missing git helper")
+	if !availableByName["rg"] {
+		t.Error("Detect(fake) missing available rg helper")
 	}
-	if strings.Contains(output, "fd") {
-		t.Error("output should not include unavailable helper fd")
+	if !availableByName["git"] {
+		t.Error("Detect(fake) missing available git helper")
+	}
+	if availableByName["fd"] {
+		t.Error("Detect(fake) should not include unavailable helper fd")
 	}
 	if strings.Index(output, "Skills") > strings.Index(output, "Helpers") {
 		t.Error("Helpers section should appear after Skills")

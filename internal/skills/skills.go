@@ -1,7 +1,8 @@
 // skills.go — skill discovery, parsing, validation, and scoping.
-// Builtin skills remain in the embedded filesystem; disk skills are discovered from
-// project (app_home/projects/<project>/skills/). Both use subdirectory layout:
-// <scope>/<name>/skill.md. Skills are keyed with scope prefix: global/name, project/name.
+// Builtin skills are flat files <name>.md at the embedded FS root; disk global
+// (app_home/skills/) and project (app_home/projects/<project>/skills/) skills use
+// subdirectory layout: <dir>/<name>/skill.md. Skills are keyed with scope prefix:
+// builtin/name, global/name, project/name.
 // Skill files are plain text: the entire (trimmed) file content is the body.
 // Resolution: unqualified names resolve if unique across scopes; ambiguous names error.
 // Layer: skill management. Dependencies: internal/platform.
@@ -237,24 +238,6 @@ func SortedNames(skills map[string]*Skill) []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-// DiscoverGlobalFromDir discovers global-scoped skills from a directory with
-// subdirectory layout: <dir>/<name>/skill.md. Keys use global/ prefix.
-//
-// WHAT:  Test-friendly discovery from an explicit global skills directory.
-// WHY:   Tests can point to a temp directory without setting HOME.
-// PARAMS: dir — path to the skills directory containing skill subdirectories.
-// RETURNS: map[string]*Skill — discovered skills keyed as global/name; error on read failure.
-func DiscoverGlobalFromDir(dir string) (map[string]*Skill, error) {
-	var diags []CompatDiag
-	skills := make(map[string]*Skill)
-	if err := discoverFromSubdirs(dir, skills, ScopeGlobal, &diags); err != nil {
-		return nil, err
-	}
-	// discoverFromSubdirs continues on compat errors in the new flow, so
-	// DiscoverGlobalFromDir keeps its original contract: no diags returned.
-	return skills, nil
 }
 
 // readSkillFile reads a disk skill file with a size cap.

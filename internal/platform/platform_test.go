@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestDetect returns the current OS and verifies it is Linux.
@@ -276,6 +277,124 @@ func ProjectDirTest(t *testing.T) {
 	if !strings.HasSuffix(got, wantSuffix) {
 		t.Errorf("ProjectDir() = %q, want path ending with %q", got, wantSuffix)
 	}
+}
+
+func assertDirMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("%s exists but is not a directory", path)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Errorf("mode of %s = %o, want %o", path, got, want)
+	}
+}
+
+func hashSuffix(workDir string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(workDir)))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+func TestProjectFolderNameLongTruncated(t *testing.T) {
+	workDirs := []string{
+		"/" + strings.Repeat("a", 300),
+		"/" + strings.Repeat("\u754c", 200),
+		"/" + strings.Repeat("a", 237) + "/" + strings.Repeat("b", 50),
+	}
+	for _, workDir := range workDirs {
+		got := ProjectFolderName(workDir)
+		if len(got) > 255 {
+			t.Errorf("ProjectFolderName(long) length = %d bytes, want <= 255: %q", len(got), got)
+		}
+		if !utf8.ValidString(got) {
+			t.Errorf("ProjectFolderName(%q) = %q, want valid UTF-8", workDir, got)
+		}
+		if want := "-" + hashSuffix(workDir); !strings.HasSuffix(got, want) {
+			t.Errorf("ProjectFolderName(%q) = %q, want suffix %q", workDir, got, want)
+		}
+		if strings.Contains(got, "_-") {
+			t.Errorf("ProjectFolderName(%q) = %q, want no trailing underscore before suffix", workDir, got)
+		}
+	}
+}
+
+func TestProjectFolderNameLongSharedPrefixDistinct(t *testing.T) {
+	prefix := "/" + strings.Repeat("a", 250)
+	firstWorkDir := prefix + "/first"
+	secondWorkDir := prefix + "/second"
+	first := ProjectFolderName(firstWorkDir)
+	second := ProjectFolderName(secondWorkDir)
+	if len(first) > 255 || len(second) > 255 {
+		t.Errorf("lengths = %d, %d, want <= 255", len(first), len(second))
+	}
+	if first == second {
+		t.Errorf("ProjectFolderName(%q) == ProjectFolderName(%q) = %q, want distinct", firstWorkDir, secondWorkDir, first)
+	}
+	if !strings.HasSuffix(first, "-"+hashSuffix(firstWorkDir)) {
+		t.Errorf("first = %q, want suffix of %q", first, firstWorkDir)
+	}
+	if !strings.HasSuffix(second, "-"+hashSuffix(secondWorkDir)) {
+		t.Errorf("second = %q, want suffix of %q", second, secondWorkDir)
+	}
+}
+
+func TestProjectFolderNameShortGoldenUnchanged(t *testing.T) {
+	tests := []struct {
+		workDir string
+		want    string
+	}{
+		{"/mnt/DATA/Projects/BlazeAI", "mnt_data_projects_blazeai-f6ce53ece5ebea1b"},
+		{"/home/user/myproject", "home_user_myproject-f227ecb49a49cd6d"},
+	}
+	for _, tt := range tests {
+		if got := ProjectFolderName(tt.workDir); got != tt.want {
+			t.Errorf("ProjectFolderName(%q) = %q, want %q", tt.workDir, got, tt.want)
+		}
+	}
+}
+
+func TestBootstrapCreatesDirs0700(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home, err := AppHome()
+	if err != nil {
+		t.Fatalf("AppHome() unexpected error: %v", err)
+	}
+	if err := Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap() unexpected error: %v", err)
+	}
+	assertDirMode(t, home, 0700)
+	for _, sub := range subfolders {
+		assertDirMode(t, filepath.Join(home, sub), 0700)
+	}
+	preexisting := filepath.Join(home, "skills")
+	if err := os.Chmod(preexisting, 0755); err != nil {
+		t.Fatalf("chmod pre-existing dir: %v", err)
+	}
+	if err := Bootstrap(); err != nil {
+		t.Fatalf("second Bootstrap() unexpected error: %v", err)
+	}
+	assertDirMode(t, preexisting, 0755)
+}
+
+func TestEnsureProjectDirCreatesDirs0700(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home, err := AppHome()
+	if err != nil {
+		t.Fatalf("AppHome() unexpected error: %v", err)
+	}
+	sessionsDir, err := EnsureProjectDir("/home/user/testproject")
+	if err != nil {
+		t.Fatalf("EnsureProjectDir() unexpected error: %v", err)
+	}
+	projectDir := filepath.Dir(sessionsDir)
+	assertDirMode(t, home, 0700)
+	assertDirMode(t, filepath.Join(home, "projects"), 0700)
+	assertDirMode(t, projectDir, 0700)
+	assertDirMode(t, sessionsDir, 0700)
+	assertDirMode(t, filepath.Join(projectDir, "skills"), 0700)
 }
 
 // TestEnsureProjectDir verifies that the project directory and sessions subfolder are created.

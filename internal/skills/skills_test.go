@@ -39,17 +39,32 @@ func writeCustomSkill(t *testing.T, root, name, content string) string {
 	return path
 }
 
-// discoverFromRoots merges two explicit global-scope skill directories for test coverage.
-func discoverFromRoots(primaryRoot, overrideRoot string) (map[string]*Skill, error) {
+// discoverGlobalForTest discovers global-scoped skills from an explicit
+// directory via discoverFromSubdirs. Diagnostics are discarded: empty or
+// invalid skills are skipped.
+func discoverGlobalForTest(dir string) (map[string]*Skill, error) {
+	skills := make(map[string]*Skill)
+	var diags []CompatDiag
+	if err := discoverFromSubdirs(dir, skills, ScopeGlobal, &diags); err != nil {
+		return nil, err
+	}
+	return skills, nil
+}
+
+// mergeGlobalRootsForTest merges two explicit global-scope skill directories
+// for tests: the second root overrides the first on key collision.
+// Test fixture semantics only; NOT production precedence (production
+// Resolve: builtin > global > project).
+func mergeGlobalRootsForTest(primaryRoot, overrideRoot string) (map[string]*Skill, error) {
 	merged := make(map[string]*Skill)
-	primary, err := DiscoverGlobalFromDir(primaryRoot)
+	primary, err := discoverGlobalForTest(primaryRoot)
 	if err != nil {
 		return nil, err
 	}
 	for id, skill := range primary {
 		merged[id] = skill
 	}
-	override, err := DiscoverGlobalFromDir(overrideRoot)
+	override, err := discoverGlobalForTest(overrideRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -143,9 +158,9 @@ func TestDiscoverFromDirs(t *testing.T) {
 	writeCustomSkill(t, builtin, "skill-creator", "Builtin skill creator details.")
 	writeCustomSkill(t, custom, "my-skill", "Custom details.")
 
-	skills, err := discoverFromRoots(builtin, custom)
+	skills, err := mergeGlobalRootsForTest(builtin, custom)
 	if err != nil {
-		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
+		t.Fatalf("mergeGlobalRootsForTest() unexpected error: %v", err)
 	}
 	if len(skills) != 3 {
 		t.Fatalf("discovered %d skills, want 3", len(skills))
@@ -161,23 +176,25 @@ func TestDiscoverFromDirs(t *testing.T) {
 	}
 }
 
-// TestDiscoverCollisionCustomWins verifies that custom skills override builtin by name.
-func TestDiscoverCollisionCustomWins(t *testing.T) {
+// TestMergeGlobalRootsOverrideWins verifies the second root overrides the
+// first on key collision in mergeGlobalRootsForTest. Test fixture semantics
+// only; NOT production precedence (production Resolve: builtin > global > project).
+func TestMergeGlobalRootsOverrideWins(t *testing.T) {
 	builtin := filepath.Join(t.TempDir(), "builtin")
 	custom := filepath.Join(t.TempDir(), "custom")
 
 	writeCustomSkill(t, builtin, "memory-manager", "Builtin details.")
 	writeCustomSkill(t, custom, "memory-manager", "Custom details.")
 
-	skills, err := discoverFromRoots(builtin, custom)
+	skills, err := mergeGlobalRootsForTest(builtin, custom)
 	if err != nil {
-		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
+		t.Fatalf("mergeGlobalRootsForTest() unexpected error: %v", err)
 	}
 	if len(skills) != 1 {
 		t.Fatalf("discovered %d skills, want 1 (collision resolved)", len(skills))
 	}
 	if skills["global/memory-manager"].Body != "Custom details." {
-		t.Errorf("collision: Body = %q, want 'Custom details.'", skills["global/memory-manager"].Body)
+		t.Errorf("override: Body = %q, want 'Custom details.'", skills["global/memory-manager"].Body)
 	}
 }
 
@@ -190,9 +207,9 @@ func TestDiscoverSkipsInvalid(t *testing.T) {
 	writeCustomSkill(t, builtin, "valid", "Valid details.")
 	writeCustomSkill(t, builtin, "invalid", "")
 
-	skills, err := discoverFromRoots(builtin, custom)
+	skills, err := mergeGlobalRootsForTest(builtin, custom)
 	if err != nil {
-		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
+		t.Fatalf("mergeGlobalRootsForTest() unexpected error: %v", err)
 	}
 	if skills["global/valid"] == nil {
 		t.Error("valid skill not found after compat skip")
@@ -209,9 +226,9 @@ func TestDiscoverCustomSkillFolder(t *testing.T) {
 
 	writeCustomSkill(t, custom, "project-hub", "Folder details.")
 
-	discovered, err := discoverFromRoots(builtin, custom)
+	discovered, err := mergeGlobalRootsForTest(builtin, custom)
 	if err != nil {
-		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
+		t.Fatalf("mergeGlobalRootsForTest() unexpected error: %v", err)
 	}
 	skill := discovered["global/project-hub"]
 	if skill == nil {
@@ -230,9 +247,9 @@ func TestDiscoverCustomSkillFolderMissingMainFile(t *testing.T) {
 		t.Fatalf("cannot create broken skill dir: %v", err)
 	}
 
-	discovered, err := discoverFromRoots(builtin, custom)
+	discovered, err := mergeGlobalRootsForTest(builtin, custom)
 	if err != nil {
-		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
+		t.Fatalf("mergeGlobalRootsForTest() unexpected error: %v", err)
 	}
 	if len(discovered) != 0 {
 		t.Fatalf("discovered %d skills, want 0", len(discovered))
@@ -244,9 +261,9 @@ func TestDiscoverMissingDir(t *testing.T) {
 	builtin := filepath.Join(t.TempDir(), "nonexistent_builtin")
 	custom := filepath.Join(t.TempDir(), "nonexistent_custom")
 
-	skills, err := discoverFromRoots(builtin, custom)
+	skills, err := mergeGlobalRootsForTest(builtin, custom)
 	if err != nil {
-		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
+		t.Fatalf("mergeGlobalRootsForTest() unexpected error: %v", err)
 	}
 	if len(skills) != 0 {
 		t.Errorf("discovered %d skills from missing dirs, want 0", len(skills))
@@ -261,9 +278,9 @@ func TestDiscoverSkipsNonMd(t *testing.T) {
 	writeCustomSkill(t, builtin, "valid", "Valid details.")
 	writeSkill(t, builtin, "readme.txt", "not a skill")
 
-	skills, err := discoverFromRoots(builtin, custom)
+	skills, err := mergeGlobalRootsForTest(builtin, custom)
 	if err != nil {
-		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
+		t.Fatalf("mergeGlobalRootsForTest() unexpected error: %v", err)
 	}
 	if len(skills) != 1 {
 		t.Errorf("discovered %d skills, want 1 (txt skipped)", len(skills))
@@ -281,9 +298,9 @@ func TestDiscoverSkipsDirs(t *testing.T) {
 		t.Fatalf("cannot create subdir: %v", err)
 	}
 
-	skills, err := discoverFromRoots(builtin, custom)
+	skills, err := mergeGlobalRootsForTest(builtin, custom)
 	if err != nil {
-		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
+		t.Fatalf("mergeGlobalRootsForTest() unexpected error: %v", err)
 	}
 	if len(skills) != 1 {
 		t.Errorf("discovered %d skills, want 1 (subdir skipped)", len(skills))
@@ -519,8 +536,8 @@ func TestDiscoverAllValidSmallSkill(t *testing.T) {
 	}
 }
 
-// TestDiscoverGlobalFromDirSymlinkSkill verifies a symlinked skill.md is rejected.
-func TestDiscoverGlobalFromDirSymlinkSkill(t *testing.T) {
+// TestDiscoverFromSubdirsSymlinkSkill verifies a symlinked skill.md is rejected.
+func TestDiscoverFromSubdirsSymlinkSkill(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	target := writeCustomSkill(t, outside, "target-tool", "Target body.")
@@ -531,8 +548,8 @@ func TestDiscoverGlobalFromDirSymlinkSkill(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(skillDir, "skill.md")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DiscoverGlobalFromDir(root); err == nil || !strings.Contains(err.Error(), "not a regular file") {
-		t.Fatalf("DiscoverGlobalFromDir(symlink) err = %v, want not a regular file", err)
+	if _, err := discoverGlobalForTest(root); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("discoverGlobalForTest(symlink skill.md) err = %v, want not a regular file", err)
 	}
 }
 
@@ -573,8 +590,8 @@ func TestDiscoverInvalidSkillNames(t *testing.T) {
 	}
 }
 
-// TestDiscoverGlobalFromDirSymlinkSkillDir verifies a symlinked skill directory is skipped, never followed.
-func TestDiscoverGlobalFromDirSymlinkSkillDir(t *testing.T) {
+// TestDiscoverFromSubdirsSymlinkSkillDir verifies a symlinked skill directory is skipped, never followed.
+func TestDiscoverFromSubdirsSymlinkSkillDir(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	targetDir := filepath.Join(outside, "real-tool")
@@ -582,11 +599,11 @@ func TestDiscoverGlobalFromDirSymlinkSkillDir(t *testing.T) {
 	if err := os.Symlink(targetDir, filepath.Join(root, "linked-tool")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := DiscoverGlobalFromDir(root)
+	got, err := discoverGlobalForTest(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 0 {
-		t.Fatalf("DiscoverGlobalFromDir(symlinked dir) = %v, want empty (skipped)", got)
+		t.Fatalf("discoverGlobalForTest(symlinked dir) = %v, want empty (skipped)", got)
 	}
 }

@@ -3,6 +3,7 @@ package helpers
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"testing"
 )
 
@@ -22,13 +23,13 @@ func fakeLookup(availableNames []string) LookupFunc {
 
 // TestDetectAllAvailable verifies all helpers report Available when present.
 func TestDetectAllAvailable(t *testing.T) {
-	names := make([]string, len(Known))
-	for i, h := range Known {
+	names := make([]string, len(known))
+	for i, h := range known {
 		names[i] = h.Name
 	}
 	statuses := Detect(fakeLookup(names))
-	if len(statuses) != len(Known) {
-		t.Fatalf("Detect() returned %d statuses, want %d", len(statuses), len(Known))
+	if len(statuses) != len(known) {
+		t.Fatalf("Detect() returned %d statuses, want %d", len(statuses), len(known))
 	}
 	for _, s := range statuses {
 		if !s.Available {
@@ -43,6 +44,24 @@ func TestDetectNoneAvailable(t *testing.T) {
 	for _, s := range statuses {
 		if s.Available {
 			t.Errorf("Detect() helper %q is Available when it should not be", s.Name)
+		}
+	}
+}
+
+// TestDetectErrDotAvailable verifies a lookup returning (path, exec.ErrDot) is available with path preserved.
+func TestDetectErrDotAvailable(t *testing.T) {
+	statuses := Detect(func(name string) (string, error) {
+		return fmt.Sprintf("./bin/%s", name), exec.ErrDot
+	})
+	if len(statuses) == 0 {
+		t.Fatal("Detect() returned no statuses")
+	}
+	for _, s := range statuses {
+		if !s.Available {
+			t.Errorf("Detect() helper %q with ErrDot not Available", s.Name)
+		}
+		if s.Path != fmt.Sprintf("./bin/%s", s.Name) {
+			t.Errorf("Detect() helper %q Path = %q with ErrDot, want preserved path", s.Name, s.Path)
 		}
 	}
 }
