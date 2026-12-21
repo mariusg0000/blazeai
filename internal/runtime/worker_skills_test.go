@@ -50,7 +50,7 @@ func TestWorkerSkillsNewRendersAndPersists(t *testing.T) {
 	agent.Builder.PromptsFS = workerPromptsFS()
 	skillDir := writeWorkerGlobalSkill(t, "a", "Body A {SKILL_DIR}/x\n")
 
-	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task", Skills: []string{"a"}})
+	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task", Skills: []string{"a"}})
 	if strings.HasPrefix(result, "error:") {
 		t.Fatalf("runWorker() = %q, want success", result)
 	}
@@ -82,7 +82,7 @@ func TestWorkerSkillsNoneOmitsSectionAndFile(t *testing.T) {
 	defer server.Close()
 	agent.Builder.PromptsFS = workerPromptsFS()
 
-	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task"})
+	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task"})
 	if strings.HasPrefix(result, "error:") {
 		t.Fatalf("runWorker() = %q, want success", result)
 	}
@@ -102,7 +102,7 @@ func TestWorkerSkillsUnknownNewNoFolder(t *testing.T) {
 	defer server.Close()
 	agent.Builder.PromptsFS = workerPromptsFS()
 
-	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task", Skills: []string{"zz"}})
+	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task", Skills: []string{"zz"}})
 	if want := `error: unknown skill "zz"; use a name from [SKILLS]`; result != want {
 		t.Fatalf("runWorker() = %q, want %q", result, want)
 	}
@@ -127,7 +127,7 @@ func TestWorkerSkillsResumeMerge(t *testing.T) {
 	writeWorkerGlobalSkill(t, "a", "Body A\n")
 	writeWorkerGlobalSkill(t, "b", "Body B\n")
 
-	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task", Skills: []string{"a"}})
+	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task", Skills: []string{"a"}})
 	id := workerSessionIDFromResult(t, result)
 	skillsPath := filepath.Join(agent.Session.Folder, "workers", id, "skills")
 	before, err := os.Stat(skillsPath)
@@ -155,7 +155,7 @@ func TestWorkerSkillsResumeMerge(t *testing.T) {
 	}
 
 	// Absent param on resume: unchanged.
-	if out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task2", SessionID: id}); strings.HasPrefix(out, "error:") {
+	if out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task2", SessionID: id}); strings.HasPrefix(out, "error:") {
 		t.Fatalf("resume absent skills = %q, want success", out)
 	}
 	unchanged("resume absent")
@@ -164,13 +164,13 @@ func TestWorkerSkillsResumeMerge(t *testing.T) {
 	}
 
 	// Same names on resume: unchanged.
-	if out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task3", SessionID: id, Skills: []string{"a"}}); strings.HasPrefix(out, "error:") {
+	if out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task3", SessionID: id, Skills: []string{"a"}}); strings.HasPrefix(out, "error:") {
 		t.Fatalf("resume same skills = %q, want success", out)
 	}
 	unchanged("resume same")
 
 	// Stored a + ["a","b"]: merged deduped.
-	if out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task4", SessionID: id, Skills: []string{"a", "b"}}); strings.HasPrefix(out, "error:") {
+	if out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task4", SessionID: id, Skills: []string{"a", "b"}}); strings.HasPrefix(out, "error:") {
 		t.Fatalf("resume merged skills = %q, want success", out)
 	}
 	if got := readSkills(); got != "global/a\nglobal/b\n" {
@@ -183,7 +183,7 @@ func TestWorkerSkillsResumeMerge(t *testing.T) {
 	before = merged
 
 	// Unknown on resume: exact error, file unchanged.
-	out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task5", SessionID: id, Skills: []string{"zz"}})
+	out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task5", SessionID: id, Skills: []string{"zz"}})
 	if want := `error: unknown skill "zz"; use a name from [SKILLS]`; out != want {
 		t.Fatalf("resume unknown = %q, want %q", out, want)
 	}
@@ -203,12 +203,12 @@ func TestWorkerSkillsRemovedFromDisk(t *testing.T) {
 	agent.Builder.PromptsFS = workerPromptsFS()
 	skillDir := writeWorkerGlobalSkill(t, "a", "Body A\n")
 
-	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task", Skills: []string{"a"}})
+	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task", Skills: []string{"a"}})
 	id := workerSessionIDFromResult(t, result)
 	if err := os.RemoveAll(skillDir); err != nil {
 		t.Fatal(err)
 	}
-	out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task2", SessionID: id})
+	out := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task2", SessionID: id})
 	if !strings.Contains(out, `skill "global/a" of this worker no longer exists`) {
 		t.Fatalf("resume with removed skill = %q, want no-longer-exists error", out)
 	}
@@ -224,7 +224,7 @@ func TestWorkerSkillsBuiltinResolves(t *testing.T) {
 	agent.Builder.PromptsFS = workerPromptsFS()
 	agent.Builder.BuiltinSkillsFS = fstest.MapFS{"bskill.md": &fstest.MapFile{Data: []byte("Builtin body.\n")}}
 
-	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Task: "task", Skills: []string{"bskill"}})
+	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "p", Name: "Generalist", Task: "task", Skills: []string{"bskill"}})
 	if strings.HasPrefix(result, "error:") {
 		t.Fatalf("runWorker() = %q, want success", result)
 	}

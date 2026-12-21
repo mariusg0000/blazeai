@@ -76,6 +76,7 @@ func Execute(ctx context.Context, env Env, req Request) int {
 		Root:             root,
 		SessionID:        req.Args.SessionID,
 		Task:             req.Prompt,
+		Name:             req.Settings.Name,
 		Config:           env.Cfg,
 		Model:            req.Settings.Model,
 		ReasoningLevel:   req.Settings.Reasoning,

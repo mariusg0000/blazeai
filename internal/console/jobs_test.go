@@ -37,9 +37,9 @@ func TestJobRowFormatting(t *testing.T) {
 		{ID: 3, Kind: "shell", Purpose: "build", Done: true, Started: now.Add(-3720 * time.Second)},
 	}
 	want := []string{
-		"  ⠼ #1 shell     14s  sleep 2",
-		"  ⠼ #2 worker  2m14s  audit · reading files now",
-		"  ✓ #3 shell    done  build",
+		"⠼ #1 shell           14s  sleep 2",
+		"⠼ #2 worker        2m14s  audit · reading files now",
+		"✓ #3 shell          done  build",
 	}
 	rows := jobLaneRows(jobs, 24, 80, now)
 	if len(rows) != len(want) {
@@ -48,6 +48,37 @@ func TestJobRowFormatting(t *testing.T) {
 	for i := range want {
 		if got := plainRow(rows[i]); got != want[i] {
 			t.Fatalf("row %d = %q, want %q", i, got, want[i])
+		}
+	}
+}
+
+// TestJobLaneKindColumnFixedWidth verifies the kind column is exactly 12 display chars for every row.
+func TestJobLaneKindColumnFixedWidth(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	jobs := []runtime.JobInfo{
+		{ID: 1, Kind: "shell", Purpose: "p1", Started: now.Add(-14 * time.Second)},
+		{ID: 2, Kind: "Coder", Purpose: "p2", Started: now.Add(-14 * time.Second)},
+		{ID: 3, Kind: "VeryLongWorkerName", Purpose: "p3", Started: now.Add(-14 * time.Second)},
+	}
+	wantCols := []string{"shell       ", "Coder       ", "VeryLongWor…"}
+	rows := jobLaneRows(jobs, 24, 80, now)
+	if len(rows) != len(wantCols) {
+		t.Fatalf("rows = %d, want %d", len(rows), len(wantCols))
+	}
+	for i, row := range rows {
+		runes := []rune(plainRow(row))
+		// Prefix "<glyph> #N " is 5 runes; kind column follows.
+		if len(runes) < 19 {
+			t.Fatalf("row %d too short: %q", i, plainRow(row))
+		}
+		if got := string(runes[5:17]); got != wantCols[i] {
+			t.Fatalf("row %d kind column = %q, want %q: %q", i, got, wantCols[i], plainRow(row))
+		}
+		if w := displayWidth(string(runes[5:17])); w != 12 {
+			t.Fatalf("row %d kind column width = %d, want 12: %q", i, w, plainRow(row))
+		}
+		if got := string(runes[17:19]); got != "  " {
+			t.Fatalf("row %d after kind column = %q, want two spaces: %q", i, got, plainRow(row))
 		}
 	}
 }
@@ -80,7 +111,7 @@ func TestJobLaneMoreRow(t *testing.T) {
 		jobs     int
 		wantRows int
 		wantMore string
-	}{{4, 4, ""}, {5, 5, ""}, {6, 6, "  +1 more"}, {9, 6, "  +4 more"}} {
+	}{{4, 4, ""}, {5, 5, ""}, {6, 6, "+1 more"}, {9, 6, "+4 more"}} {
 		rows := jobLaneRows(mk(tc.jobs), 24, 80, now)
 		if len(rows) != tc.wantRows {
 			t.Fatalf("%d jobs: rows = %d, want %d", tc.jobs, len(rows), tc.wantRows)
@@ -110,7 +141,7 @@ func TestJobRowAlignment(t *testing.T) {
 	if a, b := col(rows[0], "Test"), col(rows[1], "Test"); a != b {
 		t.Fatalf("purpose columns %d and %d differ: %q / %q", a, b, plainRow(rows[0]), plainRow(rows[1]))
 	}
-	if got, want := plainRow(rows[0]), "  ⠹ #4  worker   12s  Test worker 1/10 · shell: sleep 3"; got != want {
+	if got, want := plainRow(rows[0]), "⠹ #4  worker         12s  Test worker 1/10 · shell: sleep 3"; got != want {
 		t.Fatalf("row 0 = %q, want %q", got, want)
 	}
 }
@@ -164,7 +195,7 @@ func TestJobLaneRowLimitByHeight(t *testing.T) {
 		{ID: 2, Kind: "shell", Purpose: "b", Started: now},
 		{ID: 3, Kind: "shell", Purpose: "c", Started: now},
 	}
-	if rows := jobLaneRows(jobs, 5, 80, now); len(rows) != 2 || plainRow(rows[1]) != "  +2 more" {
+	if rows := jobLaneRows(jobs, 5, 80, now); len(rows) != 2 || plainRow(rows[1]) != "+2 more" {
 		t.Fatalf("height 5 rows = %q, want one job plus +2 more", rows)
 	}
 	if rows := jobLaneRows(jobs, 3, 80, now); rows != nil {

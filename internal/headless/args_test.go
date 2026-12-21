@@ -8,11 +8,11 @@ import (
 
 func TestParseArgs(t *testing.T) {
 	dir := t.TempDir()
-	got, err := Parse([]string{"-p", "fast", "-session", "abc", "-dir", dir, "task"})
+	got, err := Parse([]string{"-w", "fast", "-session", "abc", "-dir", dir, "task"})
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if got.Profile != "fast" || !got.ProfileSet || got.SessionID != "abc" || got.Dir != dir || len(got.Positional) != 1 {
+	if got.Worker != "fast" || !got.WorkerSet || got.SessionID != "abc" || got.Dir != dir || len(got.Positional) != 1 {
 		t.Fatalf("Parse() = %+v", got)
 	}
 }
@@ -36,20 +36,20 @@ func TestParseArgsErrors(t *testing.T) {
 	}
 }
 
-func TestParseDefaultsDirAndDetectsEmptyProfileFlag(t *testing.T) {
+func TestParseDefaultsDirAndDetectsEmptyWorkerFlag(t *testing.T) {
 	got, err := Parse([]string{"task"})
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if !filepath.IsAbs(got.Dir) || got.ProfileSet {
-		t.Fatalf("Parse() = %+v, want absolute default dir and no profile", got)
+	if !filepath.IsAbs(got.Dir) || got.WorkerSet {
+		t.Fatalf("Parse() = %+v, want absolute default dir and no worker", got)
 	}
-	empty, err := Parse([]string{"-p", "", "task"})
+	empty, err := Parse([]string{"-w", "", "task"})
 	if err != nil {
-		t.Fatalf("Parse(-p \"\") error = %v", err)
+		t.Fatalf("Parse(-w \"\") error = %v", err)
 	}
-	if !empty.ProfileSet {
-		t.Fatal("-p \"\" not marked as set")
+	if !empty.WorkerSet || empty.Worker != "" {
+		t.Fatalf("Parse(-w \"\") = %+v, want WorkerSet with empty Worker", empty)
 	}
 }
 

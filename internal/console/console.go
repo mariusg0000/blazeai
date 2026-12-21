@@ -25,11 +25,13 @@ import (
 	"github.com/mariusg0000/blazeai/internal/config"
 	"github.com/mariusg0000/blazeai/internal/connect"
 	"github.com/mariusg0000/blazeai/internal/helpers"
+	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/provider"
 	"github.com/mariusg0000/blazeai/internal/runtime"
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/skills"
 	"github.com/mariusg0000/blazeai/internal/tools"
+	"github.com/mariusg0000/blazeai/internal/workerdef"
 
 	"golang.org/x/term"
 )
@@ -858,11 +860,11 @@ func (c *Console) writeFlowList(names []string, width int) {
 	}
 }
 
-// showStartupSplash prints the welcome screen with title, commands, skills, model and work folder.
+// showStartupSplash prints the welcome screen with title, commands, skills, workers, model and work folder.
 //
 // WHAT:  Renders the startup welcome screen once at session start.
-// WHY:   Gives the user an immediate overview of available commands, skills, and current state.
-// HOW:   Unboxed header with the build version at the prose width, bold blue section headings, aligned key columns, flowing skill and helper lists, session info; all rows fit proseWidth.
+// WHY:   Gives the user an immediate overview of available commands, skills, workers, and current state.
+// HOW:   Unboxed header with the build version at the prose width, bold blue section headings, aligned key columns, flowing skill, worker, and helper lists, session info; all rows fit proseWidth.
 //
 //	While no session exists (fresh start) a "Resume with <n>" section lists up to 3
 //	recent sessions of the project; the list is kept in c.resumable for tryResume.
@@ -923,6 +925,20 @@ func (c *Console) showStartupSplash() {
 		} else {
 			fmt.Fprintln(c.Out, "  (none)")
 		}
+	}
+	fmt.Fprintln(c.Out)
+
+	// Workers section.
+	c.splashHeading("Workers")
+	appHome, err := platform.AppHome()
+	if err != nil {
+		fmt.Fprintf(c.Out, "  unavailable: %v\n", err)
+	} else if names, err := workerdef.List(appHome); err != nil {
+		fmt.Fprintf(c.Out, "  unavailable: %v\n", err)
+	} else if len(names) == 0 {
+		fmt.Fprintln(c.Out, "  (none)")
+	} else {
+		c.writeFlowList(names, width)
 	}
 	fmt.Fprintln(c.Out)
 
@@ -1260,6 +1276,19 @@ func (c *Console) writeJobNotice(message string) bool {
 	return false
 }
 
+// workerFooterLabel returns worker name from Agent "[<Name>_<id>]", or "Worker" when Agent has no such name.
+func workerFooterLabel(agent string) string {
+	if len(agent) < 2 || agent[0] != '[' || agent[len(agent)-1] != ']' {
+		return "Worker"
+	}
+	inner := agent[1 : len(agent)-1]
+	idx := strings.LastIndex(inner, "_")
+	if idx <= 0 {
+		return "Worker"
+	}
+	return inner[:idx]
+}
+
 // OnAgentActivity renders a worker run as a demarcated indented block in the console transport.
 // WHAT:  Header/footer demarcate the worker run; child tools render as indented main-style lines.
 // HOW:   tool_call/compaction rows wrap with proseRow keeping the dim "│ " gutter on continuations;
@@ -1275,7 +1304,7 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 		c.ensureLineBreakBeforeBlock()
 		c.startTurnOutput()
 		c.toolsStarted = true
-		text := "┌ Worker " + activity.Agent + " started"
+		text := "┌ " + activity.Agent + " started"
 		if activity.Text != "" {
 			text += ": " + activity.Text
 		}
@@ -1320,7 +1349,7 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 		if text == "" {
 			text = "completed"
 		}
-		fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "└ Worker finished: "+text))
+		fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "└ "+workerFooterLabel(activity.Agent)+" finished: "+text))
 		return
 	}
 	if activity.Status == "error" {
@@ -1333,7 +1362,7 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 			c.agentToolAgent = ""
 			c.lastToolArgs = ""
 		}
-		fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "└ Worker finished: "+activity.Kind+": "+activity.Text))
+		fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "└ "+workerFooterLabel(activity.Agent)+" finished: "+activity.Kind+": "+activity.Text))
 		return
 	}
 

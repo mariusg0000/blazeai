@@ -15,10 +15,10 @@ import (
 // Args holds the parsed exec command line.
 //
 // WHAT: Flags plus positional arguments; Dir is absolute and points to an existing directory.
-// HOW: ProfileSet distinguishes `-p ""` (an error) from no -p (defaults).
+// HOW: WorkerSet distinguishes `-w ""` (an error) from no -w (defaults).
 type Args struct {
-	Profile    string
-	ProfileSet bool
+	Worker     string
+	WorkerSet  bool
 	SessionID  string
 	Dir        string
 	Skills     []string
@@ -39,12 +39,12 @@ func (s *skillList) Set(value string) error {
 
 // Parse reads exec arguments (those after the `exec` word).
 //
-// WHAT: Accepts -p, -session, -dir, repeatable -skill, and positional prompt arguments.
+// WHAT: Accepts -w, -session, -dir, repeatable -skill, and positional prompt arguments.
 // HOW: -dir defaults to the current directory and must be an existing directory; empty -skill values are an error.
 func Parse(args []string) (Args, error) {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	profile := fs.String("p", "", "worker definition name")
+	worker := fs.String("w", "", "worker definition name")
 	session := fs.String("session", "", "session id to resume")
 	dir := fs.String("dir", "", "working directory")
 	var skills skillList
@@ -57,12 +57,12 @@ func Parse(args []string) (Args, error) {
 			return Args{}, fmt.Errorf("-skill requires a skill name")
 		}
 	}
-	result := Args{Profile: *profile, SessionID: *session, Skills: []string(skills), Positional: fs.Args()}
+	result := Args{Worker: *worker, SessionID: *session, Skills: []string(skills), Positional: fs.Args()}
 	dirSet := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "p":
-			result.ProfileSet = true
+		case "w":
+			result.WorkerSet = true
 		case "dir":
 			dirSet = true
 		}

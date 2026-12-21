@@ -1503,8 +1503,8 @@ func TestStartupSplashTTY(t *testing.T) {
 		t.Error("Helpers section should appear before Session")
 	}
 
-	// Verify full section order: Commands < Shortcuts < Skills < Helpers < Session.
-	sections := []string{"Commands", "Shortcuts", "Skills", "Helpers", "Session"}
+	// Verify full section order: Commands < Shortcuts < Skills < Workers < Helpers < Session.
+	sections := []string{"Commands", "Shortcuts", "Skills", "Workers", "Helpers", "Session"}
 	for i := 0; i < len(sections)-1; i++ {
 		a := strings.Index(plain, sections[i])
 		b := strings.Index(plain, sections[i+1])
@@ -1576,6 +1576,51 @@ func TestStartupSplashSkillsExcludeBuiltins(t *testing.T) {
 	writeSkillDir(t, filepath.Join(home, "blazeai", "skills"), "disk-skill", "Disk body.\n")
 	if section := renderSkills(); !strings.Contains(section, "disk-skill") || strings.Contains(section, "hiddenbuiltin") {
 		t.Errorf("splash Skills section = %q, want disk-skill without builtin", section)
+	}
+}
+
+// TestStartupSplashWorkers verifies splash lists named worker definitions like Skills.
+func TestStartupSplashWorkers(t *testing.T) {
+	agent := mockAgent(t)
+	renderWorkers := func() string {
+		out := &bytes.Buffer{}
+		c := &Console{Out: out, Agent: agent}
+		c.showStartupSplash()
+		plain := stripANSICodes(out.String())
+		start := strings.Index(plain, "Workers")
+		end := strings.Index(plain[start:], "Helpers")
+		if start < 0 || end < 0 {
+			t.Fatalf("splash missing Workers/Helpers sections:\n%s", plain)
+		}
+		if skillsIdx := strings.Index(plain, "Skills"); skillsIdx < 0 || skillsIdx > start {
+			t.Fatalf("splash Workers section is not after Skills:\n%s", plain)
+		}
+		return plain[start : start+end]
+	}
+	if section := renderWorkers(); !strings.Contains(section, "Generalist") || strings.Contains(section, "(none)") {
+		t.Errorf("empty splash Workers section = %q, want Generalist without (none)", section)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+	workersDir := filepath.Join(home, "blazeai", "workers")
+	if err := os.MkdirAll(workersDir, 0755); err != nil {
+		t.Fatalf("MkdirAll workers: %v", err)
+	}
+	for _, name := range []string{"beta-worker.md", "alpha-worker.md", "bad name.md", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(workersDir, name), []byte("Worker body.\n"), 0644); err != nil {
+			t.Fatalf("WriteFile %s: %v", name, err)
+		}
+	}
+	section := renderWorkers()
+	alpha := strings.Index(section, "alpha-worker")
+	beta := strings.Index(section, "beta-worker")
+	if alpha < 0 || beta < 0 || alpha > beta {
+		t.Errorf("splash Workers section = %q, want sorted alpha-worker before beta-worker", section)
+	}
+	if strings.Contains(section, "bad name") || strings.Contains(section, "notes") {
+		t.Errorf("splash Workers section = %q, want invalid/non-.md files skipped", section)
 	}
 }
 
@@ -1701,21 +1746,21 @@ func TestOnAgentActivityResultStandaloneCTX(t *testing.T) {
 
 func TestOnAgentActivityStartedWithPurpose(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
-	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "started", Status: "running", Text: "check the thing"})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[Coder_a1b2c3]", Kind: "started", Status: "running", Text: "check the thing"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "Worker [worker_") || !strings.Contains(plain, "started: check the thing") {
+	if !strings.Contains(plain, "[Coder_") || !strings.Contains(plain, "started: check the thing") {
 		t.Errorf("started header missing worker id/purpose: %q", plain)
 	}
-	if !strings.Contains(plain, "┌ Worker [worker_ab12cd] started: check the thing") {
+	if !strings.Contains(plain, "┌ [Coder_a1b2c3] started: check the thing") {
 		t.Errorf("started header format unexpected: %q", plain)
 	}
 }
 
 func TestOnAgentActivityStartedWithoutText(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
-	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "started", Status: "running"})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[Coder_a1b2c3]", Kind: "started", Status: "running"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "┌ Worker [worker_ab12cd] started") {
+	if !strings.Contains(plain, "┌ [Coder_a1b2c3] started") {
 		t.Errorf("started header without purpose unexpected: %q", plain)
 	}
 	if strings.Contains(plain, "started:") {
@@ -1725,10 +1770,10 @@ func TestOnAgentActivityStartedWithoutText(t *testing.T) {
 
 func TestOnAgentActivityCompletedFooter(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
-	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_call", Tool: "shell", Status: "running", Text: "list files"})
-	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "completed", Status: "ok", Text: "completed"})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[Coder_a1b2c3]", Kind: "tool_call", Tool: "shell", Status: "running", Text: "list files"})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[Coder_a1b2c3]", Kind: "completed", Status: "ok", Text: "completed"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "└ Worker finished: completed") {
+	if !strings.Contains(plain, "└ Coder finished: completed") {
 		t.Errorf("completed footer missing: %q", plain)
 	}
 	if c.agentToolAgent != "" || c.lastToolArgs != "" {
@@ -1736,21 +1781,30 @@ func TestOnAgentActivityCompletedFooter(t *testing.T) {
 	}
 }
 
+func TestOnAgentActivityCompletedFooterWithoutName(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "worker", Kind: "completed", Status: "ok", Text: "done"})
+	plain := stripANSICodes(out.String())
+	if !strings.Contains(plain, "└ Worker finished: done") {
+		t.Errorf("fallback footer missing: %q", plain)
+	}
+}
+
 func TestOnAgentActivityCompletedWithWarningFooter(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
-	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "completed", Status: "ok", Text: "completed-with-warning"})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[Coder_a1b2c3]", Kind: "completed", Status: "ok", Text: "completed-with-warning"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "└ Worker finished: completed-with-warning") {
+	if !strings.Contains(plain, "└ Coder finished: completed-with-warning") {
 		t.Errorf("completed-with-warning footer missing: %q", plain)
 	}
 }
 
 func TestOnAgentActivityErrorFooter(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
-	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "tool_call", Tool: "shell", Status: "running", Text: "list files"})
-	c.OnAgentActivity(runtime.AgentActivity{Agent: "[worker_ab12cd]", Kind: "failed", Status: "error", Text: "boom"})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[Coder_a1b2c3]", Kind: "tool_call", Tool: "shell", Status: "running", Text: "list files"})
+	c.OnAgentActivity(runtime.AgentActivity{Agent: "[Coder_a1b2c3]", Kind: "failed", Status: "error", Text: "boom"})
 	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "└ Worker finished: failed: boom") {
+	if !strings.Contains(plain, "└ Coder finished: failed: boom") {
 		t.Errorf("error footer missing kind+message: %q", plain)
 	}
 	if c.agentToolAgent != "" || c.lastToolArgs != "" {

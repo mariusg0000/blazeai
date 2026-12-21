@@ -15,6 +15,7 @@ import (
 
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/tools"
+	"github.com/mariusg0000/blazeai/internal/workerdef"
 )
 
 // JobNotificationPrefix starts every job notification message in the session.
@@ -43,18 +44,19 @@ type JobInfo struct {
 // HOW:  killed is set before cancellation, so a killed job queues no completion notice.
 // sessionID is the worker session a resume names; empty for shell jobs and new workers.
 type job struct {
-	id        int
-	kind      string
-	purpose   string
-	args      json.RawMessage
-	started   time.Time
-	cancel    context.CancelFunc
-	done      chan struct{}
-	activity  string
-	sessionID string
-	result    string
-	finished  bool
-	killed    bool
+	id         int
+	kind       string
+	workerName string
+	purpose    string
+	args       json.RawMessage
+	started    time.Time
+	cancel     context.CancelFunc
+	done       chan struct{}
+	activity   string
+	sessionID  string
+	result     string
+	finished   bool
+	killed     bool
 }
 
 // jobNotice is a queued notification waiting for delivery on the turn goroutine.
@@ -203,7 +205,7 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 	if a.Builder.Worker {
 		return "error: background is not available in workers"
 	}
-	var purpose, sessionID string
+	var purpose, sessionID, workerName string
 	switch name {
 	case "shell":
 		parsed, err := tools.ParseToolCallArgs[tools.ShellArgs](args)
@@ -219,8 +221,12 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 		if msg := tools.ValidateWorkerArgs(parsed); msg != "" {
 			return msg
 		}
-		if parsed.Name != "" {
-			if _, err := prepareWorkerLaunch(a.childParent(nil, nil), parsed.Name, parsed.Skills); err != nil {
+		workerName = effectiveWorkerName(parsed.Name)
+		if err := checkWorkerResumeName(a.Session.Folder, parsed.SessionID, workerName); err != nil {
+			return "error: " + err.Error()
+		}
+		if workerName != workerdef.BuiltinName {
+			if _, err := prepareWorkerLaunch(a.childParent(nil, nil), workerName, parsed.Skills); err != nil {
 				return "error: " + err.Error()
 			}
 		} else if _, err := resolveWorkerSkills(a.WorkDir, a.Builder.BuiltinSkillsFS, parsed.Skills); err != nil {
@@ -244,15 +250,16 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 	reg.nextID++
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	j := &job{
-		id:        reg.nextID,
-		kind:      name,
-		purpose:   purpose,
-		args:      args,
-		started:   time.Now(),
-		cancel:    cancel,
-		done:      make(chan struct{}),
-		activity:  purpose,
-		sessionID: sessionID,
+		id:         reg.nextID,
+		kind:       name,
+		workerName: workerName,
+		purpose:    purpose,
+		args:       args,
+		started:    time.Now(),
+		cancel:     cancel,
+		done:       make(chan struct{}),
+		activity:   purpose,
+		sessionID:  sessionID,
 	}
 	reg.jobs[j.id] = j
 	reg.mu.Unlock()
@@ -358,7 +365,11 @@ func (a *Agent) Jobs() []JobInfo {
 	a.jobs.initLocked()
 	out := make([]JobInfo, 0, len(a.jobs.jobs))
 	for _, j := range a.jobs.sortedLocked() {
-		out = append(out, JobInfo{ID: j.id, Kind: j.kind, Purpose: j.purpose, Activity: j.activity, Started: j.started, Done: j.finished})
+		kind := j.kind
+		if j.workerName != "" {
+			kind = j.workerName
+		}
+		out = append(out, JobInfo{ID: j.id, Kind: kind, Purpose: j.purpose, Activity: j.activity, Started: j.started, Done: j.finished})
 	}
 	return out
 }

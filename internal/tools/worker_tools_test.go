@@ -22,11 +22,11 @@ func TestWorkerToolSingleTaskCallback(t *testing.T) {
 	if tool.Name() != "worker" {
 		t.Fatalf("Name() = %q, want %q", tool.Name(), "worker")
 	}
-	wantParams := `{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}},"name":{"type":"string"}}}`
+	wantParams := `{"type":"object","required":["purpose","task","name"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}},"name":{"type":"string"}}}`
 	if gotParams := string(tool.Parameters()); gotParams != wantParams {
 		t.Fatalf("Parameters() = %q, want %q", gotParams, wantParams)
 	}
-	payload, err := json.Marshal(map[string]string{"purpose": "Run the worker.", "task": workerTestTask, "session_id": "sess-1"})
+	payload, err := json.Marshal(map[string]string{"purpose": "Run the worker.", "task": workerTestTask, "session_id": "sess-1", "name": "Generalist"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestWorkerToolTaskRequired(t *testing.T) {
 
 func TestWorkerToolNilCallbackError(t *testing.T) {
 	tool := NewWorkerTool(nil)
-	payload, err := json.Marshal(map[string]string{"purpose": "Run.", "task": workerTestTask})
+	payload, err := json.Marshal(map[string]string{"purpose": "Run.", "task": workerTestTask, "name": "Generalist"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestWorkerToolTimeoutRange(t *testing.T) {
 	})
 	want := "error: timeout must be between 5 and 120 minutes; the worker was not started"
 	for _, n := range []int{4, 121} {
-		raw := json.RawMessage(fmt.Sprintf(`{"purpose":"p","task":"t","timeout":%d}`, n))
+		raw := json.RawMessage(fmt.Sprintf(`{"purpose":"p","task":"t","name":"Generalist","timeout":%d}`, n))
 		if result := tool.Execute(context.Background(), raw); result != want {
 			t.Fatalf("timeout %d result = %q, want %q", n, result, want)
 		}
@@ -265,12 +265,12 @@ func TestWorkerToolTimeoutRange(t *testing.T) {
 		t.Fatalf("callback called %d times for invalid timeouts", calls)
 	}
 	for _, n := range []int{5, 120} {
-		raw := json.RawMessage(fmt.Sprintf(`{"purpose":"p","task":"t","timeout":%d}`, n))
+		raw := json.RawMessage(fmt.Sprintf(`{"purpose":"p","task":"t","name":"Generalist","timeout":%d}`, n))
 		if result := tool.Execute(context.Background(), raw); result != "ok" || got.Timeout == nil || *got.Timeout != n {
 			t.Fatalf("timeout %d: result = %q, got = %+v", n, result, got)
 		}
 	}
-	if result := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t"}`)); result != "ok" || got.Timeout != nil {
+	if result := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","name":"Generalist"}`)); result != "ok" || got.Timeout != nil {
 		t.Fatalf("absent timeout: result = %q, got = %+v", result, got)
 	}
 }
@@ -282,13 +282,13 @@ func TestWorkerArgsSkillsParses(t *testing.T) {
 		got = args
 		return "ok"
 	})
-	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","skills":["a","b"]}`)); out != "ok" {
+	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","name":"Generalist","skills":["a","b"]}`)); out != "ok" {
 		t.Fatalf("Execute() = %q, want ok", out)
 	}
 	if len(got.Skills) != 2 || got.Skills[0] != "a" || got.Skills[1] != "b" {
 		t.Fatalf("callback Skills = %v, want [a b]", got.Skills)
 	}
-	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","skills":"a"}`)); !strings.HasPrefix(out, "error: ") {
+	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","name":"Generalist","skills":"a"}`)); !strings.HasPrefix(out, "error: ") {
 		t.Fatalf("non-array skills result = %q, want error prefix", out)
 	}
 }
@@ -341,7 +341,7 @@ func TestWorkerArgsBackgroundParsesAndValidates(t *testing.T) {
 		got = args
 		return "ok"
 	})
-	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","background":true}`)); out != "ok" {
+	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","task":"t","background":true,"name":"Generalist"}`)); out != "ok" {
 		t.Fatalf("Execute() = %q, want ok", out)
 	}
 	if !got.Background {
@@ -351,10 +351,17 @@ func TestWorkerArgsBackgroundParsesAndValidates(t *testing.T) {
 		t.Fatalf("ValidateWorkerArgs(empty task) = %q", msg)
 	}
 	timeout := 4
-	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t", Timeout: &timeout}); msg == "" {
+	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t", Name: "Generalist", Timeout: &timeout}); msg == "" {
 		t.Fatal("ValidateWorkerArgs(timeout 4) = valid, want error")
 	}
-	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t"}); msg != "" {
+	wantNameErr := "error: name is required; pass a worker name from [WORKERS] (Generalist for the builtin worker); the worker was not started"
+	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t"}); msg != wantNameErr {
+		t.Fatalf("ValidateWorkerArgs(empty name) = %q, want %q", msg, wantNameErr)
+	}
+	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t", Name: "  "}); msg != wantNameErr {
+		t.Fatalf("ValidateWorkerArgs(blank name) = %q, want %q", msg, wantNameErr)
+	}
+	if msg := ValidateWorkerArgs(WorkerArgs{Task: "t", Name: "Generalist"}); msg != "" {
 		t.Fatalf("ValidateWorkerArgs(valid) = %q, want empty", msg)
 	}
 }

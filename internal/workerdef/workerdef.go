@@ -19,6 +19,8 @@ import (
 	"github.com/mariusg0000/blazeai/internal/config"
 )
 
+const BuiltinName = "Generalist"
+
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Definition is one named worker definition.
@@ -45,9 +47,18 @@ func Dir(appHome string) string {
 }
 
 // Load reads and parses {appHome}/workers/<name>.md.
+// Load(BuiltinName) returns the builtin empty definition, unless a regular
+// {appHome}/workers/Generalist.md file exists, which is reserved.
 func Load(appHome, name string) (Definition, error) {
 	if !ValidName(name) {
 		return Definition{}, fmt.Errorf("invalid worker name %q: must contain only letters, digits, '-', '_'", name)
+	}
+	if name == BuiltinName {
+		path := filepath.Join(Dir(appHome), name+".md")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return Definition{}, fmt.Errorf("worker name %q is reserved for the builtin worker", BuiltinName)
+		}
+		return Definition{Name: BuiltinName}, nil
 	}
 	path := filepath.Join(Dir(appHome), name+".md")
 	data, err := os.ReadFile(path)
@@ -66,6 +77,9 @@ func Load(appHome, name string) (Definition, error) {
 func Parse(name string, content []byte) (Definition, error) {
 	if !ValidName(name) {
 		return Definition{}, fmt.Errorf("invalid worker name %q: must contain only letters, digits, '-', '_'", name)
+	}
+	if name == BuiltinName {
+		return Definition{}, fmt.Errorf("worker name %q is reserved for the builtin worker", BuiltinName)
 	}
 	text := strings.ReplaceAll(string(content), "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
@@ -154,13 +168,14 @@ func parseList(value string) []string {
 }
 
 // List returns sorted valid worker names from {appHome}/workers.
-// A missing directory returns nil, nil.
+// BuiltinName is always included; a Generalist.md file is skipped (reserved).
+// A missing directory returns [BuiltinName], nil.
 func List(appHome string) ([]string, error) {
 	dir := Dir(appHome)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return []string{BuiltinName}, nil
 		}
 		return nil, fmt.Errorf("cannot read workers directory %s: %w", dir, err)
 	}
@@ -178,11 +193,12 @@ func List(appHome string) ([]string, error) {
 			continue
 		}
 		name := strings.TrimSuffix(file, ".md")
-		if !ValidName(name) {
+		if !ValidName(name) || name == BuiltinName {
 			continue
 		}
 		names = append(names, name)
 	}
+	names = append(names, BuiltinName)
 	sort.Strings(names)
 	return names, nil
 }

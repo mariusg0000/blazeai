@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mariusg0000/blazeai/internal/config"
+	"github.com/mariusg0000/blazeai/internal/workerdef"
 )
 
 // testConfig builds a config with one provider and two adapters, one with declared reasoning levels.
@@ -66,8 +67,8 @@ func TestLoadSettingsWithoutDefinitionUsesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSettings() error = %v", err)
 	}
-	want := Settings{Model: "opencode01/plain-model", Reasoning: "", MaxContextTokens: 100000, Timeout: 20 * time.Minute, MaxTurns: 60, Rules: ""}
-	if got.Model != want.Model || got.Reasoning != want.Reasoning || got.MaxContextTokens != want.MaxContextTokens || got.Timeout != want.Timeout || got.MaxTurns != want.MaxTurns || got.Rules != want.Rules {
+	want := Settings{Name: workerdef.BuiltinName, Model: "opencode01/plain-model", Reasoning: "", MaxContextTokens: 100000, Timeout: 20 * time.Minute, MaxTurns: 60, Rules: ""}
+	if got.Name != want.Name || got.Model != want.Model || got.Reasoning != want.Reasoning || got.MaxContextTokens != want.MaxContextTokens || got.Timeout != want.Timeout || got.MaxTurns != want.MaxTurns || got.Rules != want.Rules {
 		t.Fatalf("LoadSettings() = %+v, want %+v", got, want)
 	}
 	if len(got.Skills) != 0 {
@@ -79,6 +80,9 @@ func TestLoadSettingsWorkerConfigDefaults(t *testing.T) {
 	got, err := LoadSettings(workerCfg(t), t.TempDir(), "", false)
 	if err != nil {
 		t.Fatalf("LoadSettings() error = %v", err)
+	}
+	if got.Name != workerdef.BuiltinName {
+		t.Fatalf("Name = %q, want %q", got.Name, workerdef.BuiltinName)
 	}
 	if got.Model != "opencode01/shared-model" || got.Reasoning != "low" {
 		t.Fatalf("worker base = %q/%q, want opencode01/shared-model/low", got.Model, got.Reasoning)
@@ -94,8 +98,8 @@ func TestLoadSettingsFullDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSettings() error = %v", err)
 	}
-	want := Settings{Model: "opencode01/shared-model", Reasoning: "high", MaxContextTokens: 50000, Timeout: 20 * time.Minute, MaxTurns: 10, Rules: "definition body", Skills: []string{"a", "b"}}
-	if got.Model != want.Model || got.Reasoning != want.Reasoning || got.MaxContextTokens != want.MaxContextTokens || got.Timeout != want.Timeout || got.MaxTurns != want.MaxTurns || got.Rules != want.Rules || !reflect.DeepEqual(got.Skills, want.Skills) {
+	want := Settings{Name: "full", Model: "opencode01/shared-model", Reasoning: "high", MaxContextTokens: 50000, Timeout: 20 * time.Minute, MaxTurns: 10, Rules: "definition body", Skills: []string{"a", "b"}}
+	if got.Name != want.Name || got.Model != want.Model || got.Reasoning != want.Reasoning || got.MaxContextTokens != want.MaxContextTokens || got.Timeout != want.Timeout || got.MaxTurns != want.MaxTurns || got.Rules != want.Rules || !reflect.DeepEqual(got.Skills, want.Skills) {
 		t.Fatalf("LoadSettings() = %+v, want %+v", got, want)
 	}
 }
@@ -142,6 +146,24 @@ func TestLoadSettingsDefinitionInheritance(t *testing.T) {
 			t.Fatalf("Rules = %q, want %q", got.Rules, "body only")
 		}
 	})
+}
+
+func TestLoadSettingsGeneralistBuiltin(t *testing.T) {
+	got, err := LoadSettings(workerCfg(t), t.TempDir(), "Generalist", true)
+	if err != nil {
+		t.Fatalf("LoadSettings(Generalist) error = %v", err)
+	}
+	if got.Name != "Generalist" || got.Model != "opencode01/shared-model" || got.Reasoning != "low" || got.MaxContextTokens != 100000 || got.Timeout != 20*time.Minute || got.MaxTurns != 60 || got.Rules != "" || len(got.Skills) != 0 {
+		t.Fatalf("LoadSettings(Generalist) = %+v, want config defaults with Name=Generalist", got)
+	}
+	appHome := writeDefinition(t, "Generalist", "body\n")
+	_, err = LoadSettings(testConfig(t), appHome, "Generalist", true)
+	if err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("LoadSettings(Generalist) with file error = %v, want reserved error", err)
+	}
+	if !strings.Contains(err.Error(), `worker name "Generalist" is reserved for the builtin worker`) {
+		t.Fatalf("LoadSettings(Generalist) with file error = %v, want exact reserved error", err)
+	}
 }
 
 func TestLoadSettingsBodyOnlyDefinition(t *testing.T) {

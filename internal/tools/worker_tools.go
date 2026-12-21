@@ -38,7 +38,7 @@ func (t *WorkerTool) Name() string { return "worker" }
 
 // Parameters returns the JSON schema accepted by the tool.
 func (t *WorkerTool) Parameters() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["purpose","task"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}},"name":{"type":"string"}}}`)
+	return json.RawMessage(`{"type":"object","required":["purpose","task","name"],"properties":{"purpose":{"type":"string"},"task":{"type":"string"},"session_id":{"type":"string"},"timeout":{"type":"integer"},"background":{"type":"boolean"},"skills":{"type":"array","items":{"type":"string"}},"name":{"type":"string"}}}`)
 }
 
 // Execute validates arguments and delegates execution to runtime.
@@ -62,6 +62,9 @@ func (t *WorkerTool) Execute(ctx context.Context, raw json.RawMessage) string {
 func ValidateWorkerArgs(args WorkerArgs) string {
 	if strings.TrimSpace(args.Task) == "" {
 		return "error: task is required"
+	}
+	if strings.TrimSpace(args.Name) == "" {
+		return "error: name is required; pass a worker name from [WORKERS] (Generalist for the builtin worker); the worker was not started"
 	}
 	if args.Timeout != nil && (*args.Timeout < 5 || *args.Timeout > 120) {
 		return "error: timeout must be between 5 and 120 minutes; the worker was not started"

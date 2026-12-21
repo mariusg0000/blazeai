@@ -92,7 +92,7 @@ func runExec(args []string) int {
 	if err != nil {
 		return execFail(err)
 	}
-	settings, err := headless.LoadSettings(cfg, appHome, parsed.Profile, parsed.ProfileSet)
+	settings, err := headless.LoadSettings(cfg, appHome, parsed.Worker, parsed.WorkerSet)
 	if err != nil {
 		return execFail(err)
 	}

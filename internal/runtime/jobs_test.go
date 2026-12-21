@@ -322,6 +322,10 @@ func TestJobListingStates(t *testing.T) {
 	if got := agent.JobListing(); got != "#1 shell done · p" {
 		t.Fatalf("JobListing() finished = %q", got)
 	}
+	agent.jobs.jobs[2] = &job{id: 2, kind: "worker", workerName: "Coder", purpose: "code", started: time.Now(), finished: true}
+	if jobs := agent.Jobs(); len(jobs) != 2 || jobs[0].Kind != "shell" || jobs[1].Kind != "Coder" {
+		t.Fatalf("Jobs() kinds = %+v, want shell and Coder", jobs)
+	}
 }
 
 // TestJobsToolStopsProcessGroupWithoutNotice checks kill, its not-running texts, and the absence of a notice.
@@ -497,7 +501,7 @@ func workerRouter(rec *llmRecorder, release <-chan struct{}, steps ...func(http.
 
 // workerStep answers with one worker tool call.
 func workerStep(purpose, task, sessionID string, background bool) func(http.ResponseWriter) {
-	args, _ := json.Marshal(map[string]any{"purpose": purpose, "task": task, "session_id": sessionID, "background": background})
+	args, _ := json.Marshal(map[string]any{"purpose": purpose, "task": task, "session_id": sessionID, "background": background, "name": "Generalist"})
 	return func(w http.ResponseWriter) { writeSSEToolCall(w, "c", "worker", string(args)) }
 }
 
@@ -562,8 +566,8 @@ func TestBackgroundWorkerDeliversNotification(t *testing.T) {
 func TestBackgroundWorkersTwoInOneResponseStart(t *testing.T) {
 	rec := &llmRecorder{}
 	agent := newWorkerJobAgent(t, rec, nil, func(w http.ResponseWriter) {
-		args1, _ := json.Marshal(map[string]any{"purpose": "a", "task": "task a", "background": true})
-		args2, _ := json.Marshal(map[string]any{"purpose": "b", "task": "task b", "background": true})
+		args1, _ := json.Marshal(map[string]any{"purpose": "a", "task": "task a", "background": true, "name": "Generalist"})
+		args2, _ := json.Marshal(map[string]any{"purpose": "b", "task": "task b", "background": true, "name": "Generalist"})
 		writeSSEToolCalls(w, [][3]string{{"c1", "worker", string(args1)}, {"c2", "worker", string(args2)}})
 	})
 	if err := agent.RunTurn(context.Background(), "go"); err != nil {
@@ -579,8 +583,8 @@ func TestBackgroundWorkersTwoInOneResponseStart(t *testing.T) {
 func TestForegroundWorkersStillOnePerResponse(t *testing.T) {
 	rec := &llmRecorder{}
 	agent := newWorkerJobAgent(t, rec, nil, func(w http.ResponseWriter) {
-		args1, _ := json.Marshal(map[string]any{"purpose": "a", "task": "task a"})
-		args2, _ := json.Marshal(map[string]any{"purpose": "b", "task": "task b", "background": false})
+		args1, _ := json.Marshal(map[string]any{"purpose": "a", "task": "task a", "name": "Generalist"})
+		args2, _ := json.Marshal(map[string]any{"purpose": "b", "task": "task b", "background": false, "name": "Generalist"})
 		writeSSEToolCalls(w, [][3]string{{"c1", "worker", string(args1)}, {"c2", "worker", string(args2)}})
 	})
 	if err := agent.RunTurn(context.Background(), "go"); err != nil {
@@ -596,7 +600,7 @@ func TestForegroundWorkersStillOnePerResponse(t *testing.T) {
 func resumeBackgroundStep(t *testing.T, agent func() *Agent, background bool) func(http.ResponseWriter) {
 	return func(w http.ResponseWriter) {
 		id := filepath.Base(workerSessionFolder(t, agent()))
-		writeSSEToolCall(w, "c2", "worker", fmt.Sprintf(`{"purpose":"again","task":"more","session_id":%q,"background":%t}`, id, background))
+		writeSSEToolCall(w, "c2", "worker", fmt.Sprintf(`{"purpose":"again","task":"more","session_id":%q,"background":%t,"name":"Generalist"}`, id, background))
 	}
 }
 
@@ -684,7 +688,7 @@ func TestBackgroundWorkerUnknownSkillRefusedBeforeRegistration(t *testing.T) {
 	agent.Builder.PromptsFS = workerPromptsFS()
 
 	got := agent.startBackgroundCall(context.Background(), "worker", nil,
-		json.RawMessage(`{"purpose":"p","task":"t","background":true,"skills":["zz"]}`), "")
+		json.RawMessage(`{"purpose":"p","task":"t","background":true,"name":"Generalist","skills":["zz"]}`), "")
 	if want := `error: unknown skill "zz"; use a name from [SKILLS]`; got != want {
 		t.Fatalf("startBackgroundCall() = %q, want %q", got, want)
 	}

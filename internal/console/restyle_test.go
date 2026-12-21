@@ -149,7 +149,7 @@ func TestWorkerBlockRows(t *testing.T) {
 	c.stopSpinner()
 
 	plain := stripANSICodes(out.String())
-	for _, want := range []string{"  ┌ Worker [worker_ab12cd] started: check\n", "  │ ▸ ls … ✓\n", "  └ Worker finished: done\n"} {
+	for _, want := range []string{"  ┌ [worker_ab12cd] started: check\n", "  │ ▸ ls … ✓\n", "  └ worker finished: done\n"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing %q in %q", want, plain)
 		}

@@ -23,6 +23,7 @@ import (
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/skills"
 	"github.com/mariusg0000/blazeai/internal/tools"
+	"github.com/mariusg0000/blazeai/internal/workerdef"
 )
 
 const defaultChildOverallTimeout = 20 * time.Minute
@@ -249,6 +250,7 @@ type WorkerRequest struct {
 	Root             string
 	SessionID        string
 	Task             string
+	Name             string
 	Config           *config.Config
 	Model            string
 	ReasoningLevel   string
@@ -299,7 +301,7 @@ func RunWorker(ctx context.Context, req WorkerRequest) (WorkerResult, error) {
 		rules:          req.Rules,
 		emit:           emit,
 	}
-	run, err := runChildCore(ctx, parent, childCall{task: req.Task, sessionID: req.SessionID, timeout: req.Timeout, onStart: req.OnStart, skills: req.Skills})
+	run, err := runChildCore(ctx, parent, childCall{task: req.Task, sessionID: req.SessionID, timeout: req.Timeout, onStart: req.OnStart, skills: req.Skills, name: req.Name, standalone: true})
 	result := WorkerResult{SessionID: run.sessionID, Status: run.status, Outcome: run.outcome, Answer: run.answer, NotesPath: run.notesPath}
 	return result, err
 }
@@ -316,6 +318,43 @@ type childCall struct {
 	onStart     func(sessionID, folder string) error
 	skills      []string
 	name        string
+	standalone  bool
+}
+
+// effectiveWorkerName returns the trimmed name, or the builtin name when empty.
+func effectiveWorkerName(name string) string {
+	if n := strings.TrimSpace(name); n != "" {
+		return n
+	}
+	return workerdef.BuiltinName
+}
+
+// checkWorkerResumeName refuses a resume whose persisted worker name differs from the call name.
+// WHAT: Missing folder leaves the not-found error to openWorkerSession; missing or empty persisted name and mismatch are *workerDefinitionError stating call and persisted names.
+func checkWorkerResumeName(mainFolder, sessionID, effective string) error {
+	id := strings.TrimSpace(sessionID)
+	if id == "" || !validChildID(id) {
+		return nil
+	}
+	folder := filepath.Join(mainFolder, "workers", id)
+	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(folder, "worker"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &workerDefinitionError{err: fmt.Errorf("worker %q cannot resume session %s: missing persisted worker name", effective, id)}
+		}
+		return &workerDefinitionError{err: fmt.Errorf("cannot read persisted worker name: %w", err)}
+	}
+	persisted := strings.TrimSpace(string(data))
+	if persisted == "" {
+		return &workerDefinitionError{err: fmt.Errorf("worker %q cannot resume session %s: missing persisted worker name", effective, id)}
+	}
+	if persisted != effective {
+		return &workerDefinitionError{err: fmt.Errorf("worker name mismatch for session %s: persisted worker %q, call worker %q", id, persisted, effective)}
+	}
+	return nil
 }
 
 // unknownSkillError refuses a worker call naming a skill that cannot be resolved.
@@ -427,8 +466,13 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	if strings.TrimSpace(call.task) == "" {
 		return run, fmt.Errorf("worker task is empty")
 	}
-	// Named calls load and gate the definition before any session folder is created or changed;
-	// unnamed calls keep the existing skill-resolution path exactly.
+	// Named tool calls load and gate the definition before any session folder is created or changed.
+	// Standalone calls carry headless-resolved settings; empty/Generalist names take the plain skill path.
+	effectiveName := effectiveWorkerName(call.name)
+	run.sessionID = childID
+	if err := checkWorkerResumeName(parent.sessionFolder, call.sessionID, effectiveName); err != nil {
+		return run, err
+	}
 	effectiveModel := parent.model
 	effectiveReasoning := parent.reasoning
 	effectiveMaxTurns := parent.workerMaxTurns
@@ -436,9 +480,9 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	var defBody string
 	var named bool
 	var incomingSkills []string
-	if call.name != "" {
+	if !call.standalone && strings.TrimSpace(call.name) != "" && effectiveName != workerdef.BuiltinName {
 		named = true
-		plan, err := prepareWorkerLaunch(parent, call.name, call.skills)
+		plan, err := prepareWorkerLaunch(parent, effectiveName, call.skills)
 		if err != nil {
 			return run, err
 		}
@@ -465,6 +509,11 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 		return run, err
 	}
 	run.folder = childFolder
+	if !resumed {
+		if err := atomicfile.Write(filepath.Join(childFolder, "worker"), []byte(effectiveName+"\n"), 0644); err != nil {
+			return run, fmt.Errorf("cannot save worker name: %w", err)
+		}
+	}
 	storedSkills, err := readWorkerSkills(childFolder)
 	if err != nil {
 		return run, err
@@ -473,7 +522,7 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	if err != nil {
 		return run, err
 	}
-	displayID := fmt.Sprintf("[worker_%s]", childID)
+	displayID := fmt.Sprintf("[%s_%s]", effectiveName, childID)
 
 	parent.emit(AgentActivity{Agent: displayID, Kind: "started", Status: "running", Text: strings.TrimSpace(call.purpose)})
 	completionStatus := "completed"

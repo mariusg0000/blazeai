@@ -132,6 +132,9 @@ func TestRunOneChildFailureReportsSavedProgress(t *testing.T) {
 			if err != nil {
 				t.Fatalf("openWorkerSession() error: %v", err)
 			}
+			if err := os.WriteFile(filepath.Join(folder, "worker"), []byte("Generalist\n"), 0644); err != nil {
+				t.Fatalf("write worker: %v", err)
+			}
 			summary := filepath.Join(folder, "summary.md")
 			if withSummary {
 				if err := os.WriteFile(summary, []byte("progress"), 0644); err != nil {
@@ -192,6 +195,9 @@ func TestRunOneChildFailureReportsSavedNotes(t *testing.T) {
 			folder, _, id, _, err := openWorkerSession(agent.Session.Folder, "")
 			if err != nil {
 				t.Fatalf("openWorkerSession() error: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(folder, "worker"), []byte("Generalist\n"), 0644); err != nil {
+				t.Fatalf("write worker: %v", err)
 			}
 			notes := filepath.Join(folder, "notes.md")
 			if withNotes {
@@ -292,7 +298,7 @@ func TestRunOneChildParentCancelledReturnsCancelled(t *testing.T) {
 func TestChildHandlerOnUsageStoresPromptTokens(t *testing.T) {
 	var emitted []AgentActivity
 	h := &childHandler{
-		agentID: "[worker_abc]",
+		agentID: "[Generalist_abc]",
 		emit: func(a AgentActivity) {
 			emitted = append(emitted, a)
 		},
@@ -313,7 +319,7 @@ func TestChildHandlerOnUsageStoresPromptTokens(t *testing.T) {
 func TestChildHandlerToolResultWithoutUsageShowsZeroTokens(t *testing.T) {
 	var emitted []AgentActivity
 	h := &childHandler{
-		agentID: "[worker_abc]",
+		agentID: "[Generalist_abc]",
 		emit: func(a AgentActivity) {
 			emitted = append(emitted, a)
 		},
@@ -333,7 +339,7 @@ func TestChildHandlerToolResultWithoutUsageShowsZeroTokens(t *testing.T) {
 func TestChildHandlerOnUsageUpdatesAcrossCalls(t *testing.T) {
 	var emitted []AgentActivity
 	h := &childHandler{
-		agentID: "[worker_abc]",
+		agentID: "[Generalist_abc]",
 		emit: func(a AgentActivity) {
 			emitted = append(emitted, a)
 		},
@@ -355,7 +361,7 @@ func TestChildHandlerOnUsageUpdatesAcrossCalls(t *testing.T) {
 func TestChildHandlerToolCallDoesNotCarryTokens(t *testing.T) {
 	var emitted []AgentActivity
 	h := &childHandler{
-		agentID: "[worker_abc]",
+		agentID: "[Generalist_abc]",
 		emit: func(a AgentActivity) {
 			emitted = append(emitted, a)
 		},
@@ -856,7 +862,7 @@ func TestWorkerDoneMemoryPathBlockedReturnsError(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(agent.Session.Folder, "memory"), []byte("not a directory"), 0644); err != nil {
 		t.Fatalf("write blocking memory file: %v", err)
 	}
-	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "report", Task: "task"})
+	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "report", Task: "task", Name: "Generalist"})
 	if !strings.HasPrefix(result, "error: ") || !strings.Contains(result, "worker session id:") {
 		t.Fatalf("result = %q, want error with worker session id", result)
 	}
@@ -1071,7 +1077,7 @@ func TestRunWorkerUnknownSessionID(t *testing.T) {
 	defer server.Close()
 	agent.Builder.PromptsFS = workerPromptsFS()
 
-	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "resume missing", Task: "resume task", SessionID: "nosuch1"})
+	result := agent.runWorker(context.Background(), tools.WorkerArgs{Purpose: "resume missing", Task: "resume task", SessionID: "nosuch1", Name: "Generalist"})
 	for _, want := range []string{
 		"worker session id: nosuch1",
 		"worker session not found: nosuch1",
@@ -1174,6 +1180,9 @@ func TestRunOneChildResumeRebuildsWithWorkerOrientation(t *testing.T) {
 	folder, _, id, _, err := openWorkerSession(agent.Session.Folder, "")
 	if err != nil {
 		t.Fatalf("openWorkerSession() error: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "worker"), []byte("Generalist\n"), 0644); err != nil {
+		t.Fatalf("write worker: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(folder, "summary.md"), []byte(validWorkerSummaryForRuntime("resume state")), 0644); err != nil {
 		t.Fatalf("write summary: %v", err)

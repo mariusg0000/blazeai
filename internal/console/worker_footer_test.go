@@ -9,7 +9,7 @@ import (
 )
 
 // TestOnAgentActivityWorkerFooterAfterOpenToolLine verifies a completed footer never joins an open child tool row.
-// WHAT: The open tool row ends with "…" and "└ Worker finished" starts on the next row.
+// WHAT: The open tool row ends with "…" and "└ worker finished" starts on the next row.
 // HOW: Sends worker started, a child tool_call without result, then completed; checks row boundaries.
 func TestOnAgentActivityWorkerFooterAfterOpenToolLine(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
@@ -22,10 +22,10 @@ func TestOnAgentActivityWorkerFooterAfterOpenToolLine(t *testing.T) {
 	found := false
 	for i, row := range rows {
 		if strings.Contains(row, "run script") {
-			if !strings.HasSuffix(row, "…") || strings.Contains(row, "Worker finished") {
+			if !strings.HasSuffix(row, "…") || strings.Contains(row, "worker finished") {
 				t.Fatalf("open tool row malformed: %q", row)
 			}
-			if i+1 >= len(rows) || !strings.HasPrefix(strings.TrimSpace(rows[i+1]), "└ Worker finished: done") {
+			if i+1 >= len(rows) || !strings.HasPrefix(strings.TrimSpace(rows[i+1]), "└ worker finished: done") {
 				t.Fatalf("footer not on next row: %q", plain)
 			}
 			found = true
@@ -37,7 +37,7 @@ func TestOnAgentActivityWorkerFooterAfterOpenToolLine(t *testing.T) {
 }
 
 // TestOnAgentActivityWorkerErrorFooterAfterOpenToolLine verifies an error footer never joins an open child tool row.
-// WHAT: The open tool row ends with "…" and "└ Worker finished: error: …" starts on the next row.
+// WHAT: The open tool row ends with "…" and "└ worker finished: error: …" starts on the next row.
 // HOW: Sends a child tool_call without result, then an error-status activity; checks row boundaries.
 func TestOnAgentActivityWorkerErrorFooterAfterOpenToolLine(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
@@ -53,7 +53,7 @@ func TestOnAgentActivityWorkerErrorFooterAfterOpenToolLine(t *testing.T) {
 			if !strings.HasSuffix(row, "…") {
 				t.Fatalf("open tool row malformed: %q", row)
 			}
-			if i+1 >= len(rows) || !strings.HasPrefix(strings.TrimSpace(rows[i+1]), "└ Worker finished: failed: boom") {
+			if i+1 >= len(rows) || !strings.HasPrefix(strings.TrimSpace(rows[i+1]), "└ worker finished: failed: boom") {
 				t.Fatalf("error footer not on next row: %q", plain)
 			}
 			found = true
@@ -78,7 +78,7 @@ func TestOnAgentActivityWorkerFooterAfterClosedToolLine(t *testing.T) {
 	if strings.Contains(plain, "\n\n") {
 		t.Errorf("unexpected blank row before footer: %q", plain)
 	}
-	if !strings.Contains(plain, "└ Worker finished: done") {
+	if !strings.Contains(plain, "└ worker finished: done") {
 		t.Errorf("footer missing: %q", plain)
 	}
 }

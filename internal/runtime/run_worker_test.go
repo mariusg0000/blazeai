@@ -24,6 +24,7 @@ func runWorkerRequest(agent *Agent, root, task string) WorkerRequest {
 	return WorkerRequest{
 		Root:             root,
 		Task:             task,
+		Name:             "Generalist",
 		Config:           agent.Config,
 		Model:            agent.ModelID,
 		OS:               agent.OS,
@@ -47,6 +48,8 @@ func TestRunWorkerDoneReturnsStructuredResultWithoutMemoryReport(t *testing.T) {
 	root := t.TempDir()
 	var startID, startFolder string
 	req := runWorkerRequest(agent, root, "do it")
+	var activities []string
+	req.OnActivity = func(a AgentActivity) { activities = append(activities, a.Agent) }
 	req.OnStart = func(id, folder string) error {
 		startID, startFolder = id, folder
 		return nil
@@ -65,6 +68,9 @@ func TestRunWorkerDoneReturnsStructuredResultWithoutMemoryReport(t *testing.T) {
 	wantFolder := filepath.Join(root, "workers", result.SessionID)
 	if startFolder != wantFolder {
 		t.Fatalf("OnStart folder = %q, want %q", startFolder, wantFolder)
+	}
+	if want := "[Generalist_" + result.SessionID + "]"; len(activities) == 0 || activities[0] != want {
+		t.Fatalf("activities = %v, want first agent %q", activities, want)
 	}
 	if info, err := os.Stat(wantFolder); err != nil || !info.IsDir() {
 		t.Fatalf("worker folder missing: %v", err)
@@ -147,6 +153,45 @@ func TestRunWorkerResumeAppendsUpdate(t *testing.T) {
 	}
 	if result.SessionID != "nosuch1" {
 		t.Fatalf("unknown session SessionID = %q, want nosuch1", result.SessionID)
+	}
+}
+
+// TestRunWorkerResumeNameMismatchAndMissing verifies resume requires the persisted worker name.
+func TestRunWorkerResumeNameMismatchAndMissing(t *testing.T) {
+	calls := 0
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		writeSSEToolCall(w, "c1", "worker_done", `{"status":"followup","answer":"ok"}`)
+	})
+	defer server.Close()
+	root := t.TempDir()
+	req := runWorkerRequest(agent, root, "first")
+	req.Name = "Coder"
+	first, err := RunWorker(context.Background(), req)
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	callsAfterLaunch := calls
+	bad := runWorkerRequest(agent, root, "second")
+	bad.SessionID = first.SessionID
+	bad.Name = "Reviewer"
+	if _, err := RunWorker(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "Coder") || !strings.Contains(err.Error(), "Reviewer") {
+		t.Fatalf("mismatch resume error = %v, want both names", err)
+	}
+	if calls != callsAfterLaunch {
+		t.Fatalf("mismatch resume called provider %d times, want no result turn", calls-callsAfterLaunch)
+	}
+	if err := os.Remove(filepath.Join(root, "workers", first.SessionID, "worker")); err != nil {
+		t.Fatalf("remove worker file: %v", err)
+	}
+	missing := runWorkerRequest(agent, root, "third")
+	missing.SessionID = first.SessionID
+	missing.Name = "Coder"
+	if _, err := RunWorker(context.Background(), missing); err == nil || !strings.Contains(err.Error(), "missing persisted worker name") {
+		t.Fatalf("missing worker file resume error = %v, want missing persisted name", err)
+	}
+	if calls != callsAfterLaunch {
+		t.Fatalf("missing-file resume called provider, want no result turn")
 	}
 }
 

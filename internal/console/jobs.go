@@ -20,6 +20,7 @@ import (
 
 const (
 	maxJobRows      = 5
+	jobKindWidth    = 12
 	jobRowColor     = "\033[2m"
 	jobBold         = "\033[1m"
 	jobRowReset     = "\033[0m"
@@ -44,8 +45,8 @@ func (c *Console) idleStatusLine() string {
 // WHAT:  One aligned row per job: glyph, #id, kind, state, purpose, and activity when it differs.
 // HOW:   Up to maxJobRows jobs are shown when they fit height-3 rows. Otherwise the last row
 // is "+k more" and the rows before it show the first jobs: maxJobRows, or height-4 when the
-// terminal is smaller. Id, kind, and state columns are padded to the widest value among
-// the shown rows only. Rows are cut to width display columns (the prose width).
+// terminal is smaller. Id and state columns are padded to the widest value among
+// the shown rows only; the kind column is fixed at jobKindWidth. Rows are cut to width display columns (the prose width).
 func jobLaneRows(jobs []runtime.JobInfo, height, width int, now time.Time) []string {
 	limit := min(maxJobRows, height-3)
 	if len(jobs) == 0 || limit <= 0 {
@@ -56,19 +57,18 @@ func jobLaneRows(jobs []runtime.JobInfo, height, width int, now time.Time) []str
 		shown = min(maxJobRows, height-4)
 	}
 	cells := make([]jobCells, shown)
-	idW, kindW, stateW := 0, 0, 0
+	idW, stateW := 0, 0
 	for i, j := range jobs[:shown] {
 		cells[i] = jobCellsOf(j, now)
 		idW = max(idW, displayWidth(cells[i].id))
-		kindW = max(kindW, displayWidth(cells[i].kind))
 		stateW = max(stateW, displayWidth(cells[i].state))
 	}
 	rows := make([]string, 0, limit)
 	for _, c := range cells {
-		rows = append(rows, jobRow(c, idW, kindW, stateW, width))
+		rows = append(rows, jobRow(c, idW, jobKindWidth, stateW, width))
 	}
 	if shown < len(jobs) {
-		more := fmt.Sprintf("  +%d more", len(jobs)-shown)
+		more := fmt.Sprintf("+%d more", len(jobs)-shown)
 		rows = append(rows, jobRowColor+cutDisplay(more, width)+jobRowReset)
 	}
 	return rows
@@ -88,9 +88,13 @@ type jobCells struct {
 // WHAT:  Running: spinner frame chosen by elapsed seconds, elapsed state. Done: check mark, "done".
 // HOW:   Activity is kept only for running jobs, when non-empty and different from the purpose.
 func jobCellsOf(j runtime.JobInfo, now time.Time) jobCells {
+	kind := normalizeText(j.Kind)
+	if displayWidth(kind) > jobKindWidth {
+		kind = cutDisplay(kind, jobKindWidth-1) + "…"
+	}
 	c := jobCells{
 		id:      fmt.Sprintf("#%d", j.ID),
-		kind:    normalizeText(j.Kind),
+		kind:    kind,
 		purpose: normalizeText(j.Purpose),
 	}
 	if j.Done {
@@ -114,7 +118,6 @@ func jobCellsOf(j runtime.JobInfo, now time.Time) jobCells {
 // given by the caller, which covers all shown rows.
 func jobRow(c jobCells, idW, kindW, stateW, width int) string {
 	spans := []jobSpan{
-		{"", "  "},
 		{c.glyphSGR, c.glyph},
 		{"", " "},
 		{jobBold, c.id},

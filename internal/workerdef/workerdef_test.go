@@ -271,8 +271,53 @@ func TestListMissingDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() error = %v, want nil", err)
 	}
-	if got != nil {
-		t.Fatalf("List() = %v, want nil", got)
+	if want := []string{BuiltinName}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("List() = %v, want %v", got, want)
+	}
+}
+
+func TestBuiltinReserved(t *testing.T) {
+	const reserved = `worker name "Generalist" is reserved for the builtin worker`
+	if _, err := Parse(BuiltinName, []byte("body")); err == nil || err.Error() != reserved {
+		t.Fatalf("Parse(Generalist) error = %v, want %q", err, reserved)
+	}
+	appHome := t.TempDir()
+	got, err := Load(appHome, BuiltinName)
+	if err != nil {
+		t.Fatalf("Load(Generalist) error = %v", err)
+	}
+	if want := (Definition{Name: BuiltinName}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Load(Generalist) = %#v, want %#v", got, want)
+	}
+	dir := Dir(appHome)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Generalist.md"), []byte("body"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(appHome, BuiltinName); err == nil || err.Error() != reserved {
+		t.Fatalf("Load(Generalist) with file error = %v, want %q", err, reserved)
+	}
+}
+
+func TestListIncludesBuiltin(t *testing.T) {
+	appHome := t.TempDir()
+	dir := Dir(appHome)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Coder.md", "Generalist.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := List(appHome)
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if want := []string{"Coder", "Generalist"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("List() = %v, want %v", got, want)
 	}
 }
 
@@ -285,8 +330,8 @@ func TestListEmptyDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	if len(got) != 0 {
-		t.Fatalf("List() = %v, want empty", got)
+	if want := []string{BuiltinName}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("List() = %v, want %v", got, want)
 	}
 }
 
@@ -319,7 +364,7 @@ func TestListSkipsInvalid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	want := []string{"Mid-1_x", "alpha", "zeta"}
+	want := []string{"Generalist", "Mid-1_x", "alpha", "zeta"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("List() = %v, want %v", got, want)
 	}
