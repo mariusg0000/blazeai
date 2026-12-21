@@ -108,7 +108,11 @@ func (e *LineEditor) keyForByte(ctx context.Context, b byte) (keyEvent, error) {
 	return e.decodeRune(ctx, b)
 }
 
-// readEscape parses a CSI escape sequence; a lone ESC is ignored.
+// readEscape parses a CSI or SS3 escape sequence; a lone ESC is ignored.
+//
+// WHAT:  SS3 (ESC O final, application cursor keys) consumes one extra byte and
+// maps finals A/B/C/D/H/F to the same keys as CSI finals; unknown finals are
+// keyUnknown, never inserted as text.
 func (e *LineEditor) readEscape(ctx context.Context) (keyEvent, error) {
 	b, ok, err := e.readByte(ctx)
 	if err != nil {
@@ -118,6 +122,33 @@ func (e *LineEditor) readEscape(ctx context.Context) (keyEvent, error) {
 		return keyEvent{key: keyUnknown}, err
 	}
 	if !ok {
+		return keyEvent{key: keyUnknown}, nil
+	}
+	if b == 'O' {
+		final, ok, err := e.readByte(ctx)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return keyEvent{key: keyUnknown}, nil
+			}
+			return keyEvent{key: keyUnknown}, err
+		}
+		if !ok {
+			return keyEvent{key: keyUnknown}, nil
+		}
+		switch final {
+		case 'A':
+			return keyEvent{key: keyUp}, nil
+		case 'B':
+			return keyEvent{key: keyDown}, nil
+		case 'C':
+			return keyEvent{key: keyRight}, nil
+		case 'D':
+			return keyEvent{key: keyLeft}, nil
+		case 'H':
+			return keyEvent{key: keyHome}, nil
+		case 'F':
+			return keyEvent{key: keyEnd}, nil
+		}
 		return keyEvent{key: keyUnknown}, nil
 	}
 	if b != '[' {
@@ -236,6 +267,10 @@ func (e *LineEditor) readModifiedKey(ctx context.Context, param string) (keyEven
 // readPasteKey reads one event while bracketed paste is active.
 //
 // WHAT:  Returns literal runes, including newlines, until the paste end marker.
+// Inserts only printable runes (via the rune path) and tab as '\t'; CR/LF
+// become '\n'. Every other control byte (including 0x03 and 0x7f) is
+// explicitly ignored as keyUnknown, never routed to keyForByte, so pasted
+// text cannot trigger Ctrl+C or editing keys.
 func (e *LineEditor) readPasteKey(ctx context.Context) (keyEvent, error) {
 	b, ok, err := e.readByte(ctx)
 	if err != nil {
@@ -250,8 +285,14 @@ func (e *LineEditor) readPasteKey(ctx context.Context) (keyEvent, error) {
 	if b == 0x0d || b == 0x0a {
 		return keyEvent{runes: []rune{'\n'}}, nil
 	}
+	if b == 0x09 {
+		return keyEvent{runes: []rune{'\t'}}, nil
+	}
 	if b != 0x1b {
-		return e.keyForByte(ctx, b)
+		if b < 0x20 || b == 0x7f {
+			return keyEvent{key: keyUnknown}, nil
+		}
+		return e.decodeRune(ctx, b)
 	}
 
 	marker := []byte("\x1b[201~")

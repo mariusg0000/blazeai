@@ -246,6 +246,7 @@ func TestTurnContextThreshold(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.Agent.SetMaxContextTokens(50000)
 	c.turnContextThreshold(contextThresholdStep)
+	c.applyPendingContextThreshold()
 	if got := c.Agent.MaxContextTokens(); got != 51000 {
 		t.Fatalf("agent threshold = %d, want 51000", got)
 	}

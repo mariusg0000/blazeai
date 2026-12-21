@@ -92,11 +92,15 @@ func TestPickZeroCancels(t *testing.T) {
 	}
 }
 
-func TestPickReadFailureCancels(t *testing.T) {
+func TestPickReadFailureReturnsRealError(t *testing.T) {
 	items := []PickItem{{Label: "a"}}
-	failing := func() (string, error) { return "", errors.New("broken") }
-	if _, err := Pick(&bytes.Buffer{}, failing, "Pick", items, -1, 80); !errors.Is(err, ErrPickCancelled) {
-		t.Errorf("err = %v, want ErrPickCancelled", err)
+	boom := errors.New("broken")
+	failing := func() (string, error) { return "", boom }
+	if _, err := Pick(&bytes.Buffer{}, failing, "Pick", items, -1, 80); !errors.Is(err, boom) || errors.Is(err, ErrPickCancelled) {
+		t.Errorf("err = %v, want %v (not ErrPickCancelled)", err, boom)
+	}
+	if _, err := Pick(&bytes.Buffer{}, lineSource(), "Pick", items, -1, 80); !errors.Is(err, ErrPickCancelled) {
+		t.Errorf("EOF err = %v, want ErrPickCancelled", err)
 	}
 }
 

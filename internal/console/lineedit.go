@@ -37,43 +37,42 @@ const (
 
 // LineEditor owns raw-mode input for one console REPL.
 type LineEditor struct {
-	out             io.Writer
-	in              *os.File
-	prompt          func() string
-	statusLine      func() string
-	history         []string
-	histPos         int
-	histDraft       string
-	histActive      bool
-	buf             []rune
-	pos             int
-	notify          string
-	notifyActive    bool
-	header          string
-	submitStyle     func(string) string
-	submitWidth     func() int
-	startCols       int
-	rows            int
-	cols            int
-	lastCursorRow   int
-	laneRows        int
-	raw             bool
-	savedState      *term.State
-	savedFlags      int
-	flagsSaved      bool
-	rawFd           int
-	sizeErrReported bool
-	pasteArmed      bool
-	actions         map[byte]func()
-	keyActions      map[int]func()
-	mu              sync.Mutex
-	wakeCh          chan struct{}
-	wakeArmed       bool
-	lastKey         time.Time
-	idleDelay       time.Duration
-	draft           []rune
-	draftPos        int
-	hasDraft        bool
+	out           io.Writer
+	in            *os.File
+	prompt        func() string
+	statusLine    func() string
+	history       []string
+	histPos       int
+	histDraft     string
+	histActive    bool
+	buf           []rune
+	pos           int
+	notify        string
+	notifyActive  bool
+	header        string
+	submitStyle   func(string) string
+	submitWidth   func() int
+	startCols     int
+	rows          int
+	cols          int
+	lastCursorRow int
+	laneRows      int
+	raw           bool
+	savedState    *term.State
+	savedFlags    int
+	flagsSaved    bool
+	rawFd         int
+	pasteArmed    bool
+	actions       map[byte]func()
+	keyActions    map[int]func()
+	mu            sync.Mutex
+	wakeCh        chan struct{}
+	wakeArmed     bool
+	lastKey       time.Time
+	idleDelay     time.Duration
+	draft         []rune
+	draftPos      int
+	hasDraft      bool
 }
 
 // NewLineEditor creates a line editor writing to out and reading raw keys from in.
@@ -82,7 +81,7 @@ type LineEditor struct {
 // PARAMS: out — output writer; in — raw terminal input; prompt — prompt callback, may be nil.
 // RETURNS: configured editor.
 func NewLineEditor(out io.Writer, in *os.File, prompt func() string) *LineEditor {
-	return &LineEditor{out: out, in: in, prompt: prompt, cols: 80, idleDelay: wakeIdleDelay}
+	return &LineEditor{out: out, in: in, prompt: prompt, idleDelay: wakeIdleDelay}
 }
 
 // ReadLine reads one line in raw mode until Enter, Ctrl+C, Ctrl+D, or context cancel.
@@ -123,7 +122,9 @@ func (e *LineEditor) ReadLine(ctx context.Context) (line string, err error) {
 	e.lastCursorRow = 0
 	e.mu.Unlock()
 
-	e.updateSize()
+	if err := e.updateSize(); err != nil {
+		return "", err
+	}
 	e.render()
 
 	for {
@@ -592,27 +593,29 @@ func (e *LineEditor) inputFd() int {
 
 // updateSize refreshes the terminal dimensions used for cursor math.
 //
-// WHAT:  Keeps the stale size on failure and reports the failure to e.out once per
-// consecutive failure; a later success clears the reported guard.
-func (e *LineEditor) updateSize() {
+// WHAT:  Stores the terminal size, or clears it and returns an explicit error
+// when the size is unavailable; there is no default or stale-size fallback.
+func (e *LineEditor) updateSize() error {
 	width, height, err := term.GetSize(e.inputFd())
-	if err != nil || width <= 0 {
-		if err == nil {
-			err = errors.New("terminal size unavailable")
-		}
+	if err != nil {
 		e.mu.Lock()
-		defer e.mu.Unlock()
-		if !e.sizeErrReported {
-			e.sizeErrReported = true
-			fmt.Fprintf(e.out, "line editor: cannot get terminal size: %v\n", err)
-		}
-		return
+		e.cols = 0
+		e.rows = 0
+		e.mu.Unlock()
+		return fmt.Errorf("line editor: cannot get terminal size: %w", err)
+	}
+	if width <= 0 {
+		e.mu.Lock()
+		e.cols = 0
+		e.rows = 0
+		e.mu.Unlock()
+		return errors.New("line editor: cannot get terminal size: width unavailable")
 	}
 	e.mu.Lock()
 	e.cols = width
 	e.rows = height
-	e.sizeErrReported = false
 	e.mu.Unlock()
+	return nil
 }
 
 // render draws the frame under the editor lock.

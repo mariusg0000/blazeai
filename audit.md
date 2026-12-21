@@ -453,86 +453,86 @@ Verificare: fiecare finding confruntat cu sursa; `file:line` verificate. Nicio r
 - Fișier: `internal/telegram/telegram.go:190-195` (`runPolling`).
 - Defect: când `loop.run` returnează eroare (de ex. `getUpdates` cu 401, eroare non-retryable), `runPolling` așteaptă `<-loop.turn.done` fără să apeleze `loop.turn.cancel()`. Contextul turei e derivat din contextul procesului, care nu e anulat.
 - Scenariu: o tură rulează comenzi shell când polling-ul moare. Procesul așteaptă până la finalul turei (potențial minute, cu timeout-uri de provider), iar tura continuă să ruleze tool-uri cu side-effect-uri fără răspuns către chat. Specul `specs/telegram/telegram.md` spune că erorile de autentificare „terminate”.
-- Recomandare: înainte de `<-loop.turn.done`, apelează `loop.turn.cancel()` când `loop.turn != nil`.
+- Recomandare: înainte de `<-loop.turn.done`, apelează `loop.turn.cancel()` când `loop.turn != nil`. **DONE.**
 
 #### 4. MEDIUM — Race: acțiunile de shortcut scriu starea agentului în timp ce ticker-ul de lane o citește
 
 - Fișiere: `internal/console/lineedit.go:239-241` și `:355-361` (`runAction` rulează fără `e.mu`), `internal/console/console.go:2802-2827` (`shortcutNextFavoriteModel`, `shortcutCycleReasoning`) și `:690-703` (`refreshContextMax` scrie `c.contextMax`), `internal/console/console.go:403-455` (`buildStatusBar` citește `Agent.ModelID`, `Agent.ReasoningLevel`, `c.contextMax`), `internal/console/lineedit.go:960-967` (`RefreshLane` sub `e.mu`), `internal/console/jobs.go:241-258` (ticker-ul apelează `RefreshLane` de pe alt goroutine).
 - Defect: `buildStatusBar` rulează în `renderBody` (sub `e.mu`), chemat de ticker. Shortcut-urile scriu `Agent.ModelID`, `Agent.ReasoningLevel`, `contextMax` din goroutine-ul editorului, fără `e.mu` și fără `outMu`. Nu există sincronizare între cele două.
 - Scenariu: există cel puțin un job de fundal listat și utilizatorul apasă Ctrl+\ sau Ctrl+]. Ticker-ul (1 Hz) citește `ModelID` exact când e scris. Race-ul e detectat de `go test -race` și poate produce un string citit parțial.
-- Recomandare: execută mutațiile de shortcut sub `e.mu` sau sub `outMu`, sau fă ca ticker-ul să ceară reîmprospătarea prin canalul de wake în loc să randeze direct. Test: shortcut concurent cu `tickJobLanes` sub `-race`.
+- Recomandare: execută mutațiile de shortcut sub `e.mu` sau sub `outMu`, sau fă ca ticker-ul să ceară reîmprospătarea prin canalul de wake în loc să randeze direct. Test: shortcut concurent cu `tickJobLanes` sub `-race`. **DONE.**
 
 #### 5. MEDIUM — Ctrl+Up/Down în timpul turei modifică Config și Compactor din alt goroutine
 
 - Fișiere: `internal/console/console.go:3040-3042` (tasta ajunge în select-ul de pe goroutine-ul consolei, cât timp `run(ctx)` rulează pe altul), `:2895-2903` (`turnContextThreshold`), `:2909-2919` (`setContextThreshold` scrie `c.Agent.Config.Compaction.MaxContextTokens` și apelează `Config.Save()`; `c.Agent.SetMaxContextTokens` → `internal/runtime/runtime.go:211-213` → `Compactor.SetMaxContextTokens`).
 - Defect: CLAUDE.md (regula single-goroutine) cere ca `Config` și managerul de compactare să fie folosite serializat de apelant. Aici tura rulează concurent cu mutarea și salvarea config-ului. Doc-ul `turnContextThreshold` spune doar că nu repictează editorul.
 - Scenariu: utilizatorul apasă Ctrl+Down în timp ce tura citește pragul de compactare sau serializează config-ul pentru un apel de provider. Race pe `int`/struct și `Save()` poate serializa config-ul în mijlocul unei modificări.
-- Recomandare: pune schimbarea pragului în coadă și aplic-o între ture (sau pe goroutine-ul turei), sau documentează explicit excepția față de contractul single-goroutine și serializează accesul.
+- Recomandare: pune schimbarea pragului în coadă și aplic-o între ture (sau pe goroutine-ul turei), sau documentează explicit excepția față de contractul single-goroutine și serializează accesul. **DONE.**
 
 #### 6. MEDIUM — `bridge.json` cu `bot_token` nu e verificat pentru permisiuni când nu există `sudo_password`
 
 - Fișier: `internal/telegram/config.go:94-107` (verificarea modului 0600 e doar în blocul `if cfg.SudoPassword != ""`).
 - Defect: `bot_token` (credențial complet al botului) se acceptă la încărcare indiferent de modul fișierului. Un `bridge.json` 0644 (umask implicit) e acceptat și citibil de alți utilizatori locali.
 - Scenariu: pe o mașină multi-user, un alt utilizator citește `bridge.json` și preia botul (poate trimite comenzi sau citi mesaje către chat). Testele `config_test.go` scriu mereu 0600, deci nu prind cazul.
-- Recomandare: cere modul 0600 pentru `bridge.json` întotdeauna (sau scrie fișierul la 0600 și refuză mod mai lax), nu doar când există `sudo_password`. Notă: specul `specs/telegram/telegram.md` [X] „Sudo approval” impune 0600 doar pentru `sudo_password`; schimbarea specului e decizie a proprietarului.
+- Recomandare: cere modul 0600 pentru `bridge.json` întotdeauna (sau scrie fișierul la 0600 și refuză mod mai lax), nu doar când există `sudo_password`. Notă: specul `specs/telegram/telegram.md` [X] „Sudo approval” impune 0600 doar pentru `sudo_password`; schimbarea specului e decizie a proprietarului. **DONE.**
 
 #### 7. LOW — `finishTurn` scrie în output fără `outMu`
 
 - Fișier: `internal/console/console.go:2785-2797` (`finishTurn`: `Fprintln`, `closeOutputLine`, `lineOpen`), concurent cu ticker-ul de lane care poate redesena bara fixată sub `outMu` (`jobs.go:241-258`, `console.go:595-615`).
 - Defect: scrierile sunt făcute fără lock, după ieșirea din `runAgentRun`, dar înainte de `finishStatusBar`, deci bara e încă fixată.
 - Scenariu: tick-ul de 1 s cade în fereastra dintre eroarea de tură și `finishStatusBar`; secvențele DECSTBM/save-restore cursor se intercalează cu linia de eroare și cursorul ajunge la poziție greșită.
-- Recomandare: ține `outMu` pe tot corpul `finishTurn` (sau dezactivează pin-ul înainte de scrieri).
+- Recomandare: ține `outMu` pe tot corpul `finishTurn` (sau dezactivează pin-ul înainte de scrieri). **DONE.**
 
 #### 8. LOW — `settle()` blochează polling-ul până la trimiterea răspunsului turei
 
 - Fișier: `internal/telegram/telegram.go:225-240` (`settle` așteaptă `<-l.turn.done` la linia 229), față de `:359-368` și `:379` (idle închis înainte de reply, `done` închis după trimiterea reply-ului).
 - Defect: contrar comentariului „so the wait is short” și doc-ului „idle closes … so input is accepted without waiting for the network”, `settle` așteaptă și trimiterea reply-ului (până la 35 s timeout HTTP).
 - Scenariu: reply-ul de final de tură e lent; `/stop` sau mesajele noi sunt citite cu întârziere.
-- Recomandare: `settle` să aștepte doar `idle`; `done` să fie așteptat doar la oprire (în `runPolling`).
+- Recomandare: `settle` să aștepte doar `idle`; `done` să fie așteptat doar la oprire (în `runPolling`). **DONE.**
 
 #### 9. LOW — Erorile de trimitere a notificărilor între ture se pierd
 
 - Fișiere: `internal/telegram/handler.go:527-547` (`sendNotice` setează `lastErr` și în afara turei), `:113-119` (`BeginTurn` resetează `lastErr`), `:130-146`.
 - Defect: `sendNotice` apelat cu `h.active == false` (notificările de job, `runtime/jobs.go:382-385`) memorează eroarea, dar nimeni n-o citește: `FinishTurn` nu rulează, iar `BeginTurn` o șterge. Eroarea e înghițită tăcut.
-- Recomandare: loghează eroarea sau păstreaz-o până la următorul `FinishTurn`, nu o șterge la `BeginTurn` fără raportare.
+- Recomandare: loghează eroarea sau păstreaz-o până la următorul `FinishTurn`, nu o șterge la `BeginTurn` fără raportare. **DONE.**
 
 #### 10. LOW — `connectModel` returnează `"cancelled"` în loc de sentinela `connect.ErrCancelled`
 
 - Fișier: `internal/console/console.go:3186-3191`.
 - Defect: EOF la „Switch to … ? [Y/n]” întoarce `fmt.Errorf("cancelled")`. `handleCommand` (`console.go:3069-3071`) compară cu `connect.ErrCancelled`, deci mesajul „cancelled” e afișat în roșu. Abaterea față de fix-ul #15 din auditul anterior (sentinelă) e doar în consolă.
-- Recomandare: returnează `connect.ErrCancelled` (sau `io.EOF` tratat ca anulare).
+- Recomandare: returnează `connect.ErrCancelled` (sau `io.EOF` tratat ca anulare). **DONE.**
 
 #### 11. LOW — Editorul de linie folosește 80 de coloane implicit și păstrează dimensiunea veche; mesaj plain în afara excepției
 
 - Fișiere: `internal/console/lineedit.go:85` (`cols: 80` implicit), `:597-616` (`updateSize` păstrează dimensiunea anterioară la eroare, afișează o dată `line editor: cannot get terminal size` în output, `:607`).
 - Defect: CLAUDE.md autorizează 80 de coloane doar pentru layout-ul barei de status, nu pentru cursor math-ul editorului; și autorizează linie plain doar pentru bară („does not authorize plain-line output anywhere else”). Aici ambele apar în afara excepției.
 - Scenariu: `GetSize` eșuează (rar); cursor math-ul folosește 80 sau dimensiunea veche și redesenarea frame-ului se decalează.
-- Recomandare: decizie a proprietarului: fie amendament în CLAUDE.md, fie eroare explicită la dimensiune necunoscută.
+- Recomandare: decizie a proprietarului: fie amendament în CLAUDE.md, fie eroare explicită la dimensiune necunoscută. **DONE.**
 
 #### 12. LOW — Fix-ul anterior #28 e incomplet: `reader_input_unix.go` mai comută flag-urile per octet
 
 - Fișier: `internal/console/reader_input_unix.go:38-50` (`tryReadTerminalByte`) și `:89-101` (`readTerminalByte`): `F_GETFL`/`F_SETFL(O_NONBLOCK)`/restaurare la fiecare octet.
 - Defect: `LineEditor` a fost reparat (flag-ul de sesiune, `lineedit_unix.go`), dar căile de citire pentru aprobări și input ascuns (`/dev/tty`) rămân per octet. Recomandarea anterioară era „setează o dată per sesiune”.
-- Recomandare: setează O_NONBLOCK o dată pe durata `readLineCore` și restaurează la ieșire (ca în `enterRaw`).
+- Recomandare: setează O_NONBLOCK o dată pe durata `readLineCore` și restaurează la ieșire (ca în `enterRaw`). **DONE.**
 
 #### 13. LOW — Secvențele SS3 (ESC O …) introduc „O” + litera în buffer
 
 - Fișier: `internal/console/lineedit_keys.go:123-127` (`readEscape`: pentru `b != '['` ramura trimite octetul la `keyForByte`).
 - Defect: în modul „application cursor keys” terminalele trimit `ESC O A`/`B`/`C`/`D`/`H`/`F`. Codul inserează `O` apoi litera ca text. `readEscapeSequence` din `reader.go` tratează deja `O` corect.
 - Scenariu: o aplicație anterioară a lăsat terminalul în DECCKM; săgeata sus inserează `OA` în prompt.
-- Recomandare: tratează `O` ca în `readEscapeSequence` (consumă un octet suplimentar și produce cheia).
+- Recomandare: tratează `O` ca în `readEscapeSequence` (consumă un octet suplimentar și produce cheia). **DONE.**
 
 #### 14. LOW — Lipirea (paste) elimină tab-urile și tratează octeții de control ca taste
 
 - Fișiere: `internal/console/lineedit_keys.go:254` (`readPasteKey` → `keyForByte` pentru orice octet ≠ ESC), `:78` (`readKey` pentru `b < 0x20` → `keyUnknown`).
 - Defect: în paste, un `0x03` din text declanșează `keyCtrlC` → `ErrInterrupt` și întrerupe linia; tab (`0x09`) e eliminat tăcut.
-- Recomandare: în mod paste inserează doar caractere imprimabile și tab; ignoră restul explicit.
+- Recomandare: în mod paste inserează doar caractere imprimabile și tab; ignoră restul explicit. **DONE.**
 
 #### 15. LOW — Erorile de citire în picker devin „cancel” tăcut
 
 - Fișiere: `internal/console/picker.go:146-147` (`readPickFromSource`, `src.next` cu orice eroare), `:180-181` (`readPickCooked`).
 - Defect: orice eroare de citire (nu doar EOF) e mapată la `ErrPickCancelled`, deci o eroare de I/O apare ca anulare fără mesaj. Documentat în doc-ul funcției, dar contrar regulii de erori explicite.
-- Recomandare: păstrează `ErrPickCancelled` pentru EOF/ESC/Ctrl+C și returnează eroarea reală pentru restul.
+- Recomandare: păstrează `ErrPickCancelled` pentru EOF/ESC/Ctrl+C și returnează eroarea reală pentru restul. **DONE.**
 
 ### Conflicte spec/cod (semnalate, nereconciliate)
 

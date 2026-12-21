@@ -112,6 +112,13 @@ type Console struct {
 
 	outMu sync.Mutex
 
+	// agentMu guards Agent.ModelID/ReasoningLevel, Config favorite/default/
+	// compaction writes and saves, and contextMax/contextMaxModel. Leaf
+	// functions (refreshContextMax, persistActiveModel, setContextThreshold)
+	// lock it internally; callers must not hold it when calling them or the
+	// show* helpers, and must never re-acquire it nested.
+	agentMu sync.Mutex
+
 	contentStarted           bool
 	turnOutputStarted        bool // first output of the turn has been separated from the user line
 	bulletPending            bool // next non-empty content row is the block's first row (● marker)
@@ -171,8 +178,15 @@ type Console struct {
 	cachedSudoPassword string
 
 	// contextMax is the probed local or declared context window for contextMaxModel; 0 means unknown.
+	// Guarded by agentMu.
 	contextMax      int
 	contextMaxModel string
+
+	// pendingContextDelta accumulates Ctrl+Up/Down deltas pressed during a
+	// turn. Only the runAgentRun goroutine (the turn caller) writes it during
+	// the turn and only the main loop applies it after the turn, so it needs
+	// no lock.
+	pendingContextDelta int
 }
 
 // NewConsole creates a Console for terminal interaction.
@@ -415,9 +429,16 @@ func (c *Console) buildStatusBar() string {
 	ctx := formatStatusTokens(int(c.lastPromptTokens.Load()))
 	thresholdTokens := c.Agent.MaxContextTokens()
 	threshold := formatStatusTokens(thresholdTokens)
+	c.agentMu.Lock()
+	modelID := c.Agent.ModelID
+	reasoningLevel := c.Agent.ReasoningLevel
+	workDirValue := c.Agent.WorkDir
+	contextMax := c.contextMax
+	contextMaxModel := c.contextMaxModel
+	c.agentMu.Unlock()
 	maxTokens := 0
-	if c.contextMax > 0 && c.contextMaxModel == c.Agent.ModelID {
-		maxTokens = c.contextMax
+	if contextMax > 0 && contextMaxModel == modelID {
+		maxTokens = contextMax
 	}
 	maxText := ""
 	thresholdColor := colorGreen
@@ -428,7 +449,7 @@ func (c *Console) buildStatusBar() string {
 		}
 	}
 
-	reasoning := c.Agent.ReasoningLevel
+	reasoning := reasoningLevel
 	if reasoning == "medium" {
 		reasoning = "med"
 	} else if reasoning == "minimal" {
@@ -448,12 +469,12 @@ func (c *Console) buildStatusBar() string {
 		budget = 0
 	}
 
-	model := c.Agent.ModelID
+	model := modelID
 	if model == "" {
 		model = "no model"
 	}
 	model = truncateModelTail(model, statusModelWidth)
-	workDir := truncatePathTail(c.Agent.WorkDir, 30)
+	workDir := truncatePathTail(workDirValue, 30)
 
 	modelWidth := visibleWidth([]rune(model))
 	workDirWidth := visibleWidth([]rune(workDir))
@@ -671,6 +692,7 @@ func (c *Console) showSwitchStatus(msg string) {
 //
 // WHAT:  Caps the compaction threshold at min(contextMax*88/100, MaxContextTokensControl) for a matching model.
 // RETURNS: cap in tokens; 0 = no cap (unknown max, or known for another model).
+// The caller must hold agentMu.
 func (c *Console) contextThresholdCap() int {
 	if c.contextMax > 0 && c.contextMaxModel == c.Agent.ModelID {
 		return min(c.contextMax*88/100, config.MaxContextTokensControl)
@@ -692,23 +714,29 @@ func (c *Console) contextThresholdCap() int {
 //
 // A threshold over the cap is lowered to the cap immediately.
 func (c *Console) refreshContextMax() {
+	c.agentMu.Lock()
 	c.contextMax = 0
 	c.contextMaxModel = c.Agent.ModelID
+	modelID := c.Agent.ModelID
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	n, err := provider.LocalContextWindow(ctx, c.Agent.Config, c.Agent.ModelID)
+	n, err := provider.LocalContextWindow(ctx, c.Agent.Config, modelID)
 	if err != nil || n <= 0 {
-		definition, resolveErr := c.Agent.Config.ResolveModelAdapter(c.Agent.ModelID)
+		definition, resolveErr := c.Agent.Config.ResolveModelAdapter(modelID)
 		if resolveErr != nil || definition.ContextTokens <= 0 {
+			c.agentMu.Unlock()
 			return
 		}
 		n = definition.ContextTokens
 	}
 	c.contextMax = n
+	var thresholdErr error
 	if cap := c.contextThresholdCap(); cap > 0 && c.Agent.MaxContextTokens() > cap {
-		if err := c.setContextThreshold(cap); err != nil {
-			c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Context threshold error: %v", err)))
-		}
+		thresholdErr = c.setContextThresholdLocked(cap)
+	}
+	c.agentMu.Unlock()
+	if thresholdErr != nil {
+		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Context threshold error: %v", thresholdErr)))
 	}
 }
 
@@ -2809,29 +2837,41 @@ func (c *Console) runTTY() error {
 // finishTurn prints the outcome of one turn: an error line, or the abort notice
 // that session replay renders from history.
 func (c *Console) finishTurn(turnErr error) {
+	// Queued threshold presses from the finished turn apply here, on the main
+	// loop goroutine and before any finish output, for both turn paths.
+	c.applyPendingContextThreshold()
 	aborted := errors.Is(turnErr, runtime.ErrTurnAborted)
+	c.lockOutput()
 	if turnErr != nil && !aborted {
 		fmt.Fprintln(c.Out, c.color(colorRed, formatTurnError(turnErr)))
 		c.captureProviderRepairContext(turnErr)
 		c.lineOpen = false
 	}
 	c.closeOutputLine()
+	c.unlockOutput()
+	// OnSystem locks the output itself; call it outside the held region.
 	if aborted {
 		c.OnSystem("aborted by user")
 	}
+	c.lockOutput()
 	fmt.Fprintln(c.Out)
+	c.unlockOutput()
 }
 
 // shortcutNextFavoriteModel cycles the favorite model and shows the updated status bar.
 //
 // WHAT:  Ctrl+\ action success path; errors stay on the notify lane.
 func (c *Console) shortcutNextFavoriteModel() {
+	c.agentMu.Lock()
 	before := c.Agent.ModelID
-	if err := c.Agent.NextFavoriteModel(); err != nil {
+	err := c.Agent.NextFavoriteModel()
+	changed := err == nil && c.Agent.ModelID != before
+	c.agentMu.Unlock()
+	if err != nil {
 		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Model switch error: %v", err)))
 		return
 	}
-	if c.Agent.ModelID != before {
+	if changed {
 		if err := c.persistActiveModel(); err != nil {
 			c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Save config error: %v", err)))
 			return
@@ -2845,7 +2885,10 @@ func (c *Console) shortcutNextFavoriteModel() {
 //
 // WHAT:  Ctrl+] action success path; errors stay on the notify lane.
 func (c *Console) shortcutCycleReasoning() {
-	if _, err := c.Agent.CycleReasoningLevel(); err != nil {
+	c.agentMu.Lock()
+	_, err := c.Agent.CycleReasoningLevel()
+	c.agentMu.Unlock()
+	if err != nil {
 		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Reasoning level error: %v", err)))
 		return
 	}
@@ -2856,24 +2899,29 @@ func (c *Console) shortcutCycleReasoning() {
 //
 // WHAT:  Ctrl+F action. It does not switch models, so the confirmation stays.
 func (c *Console) shortcutAddFavorite() {
+	c.agentMu.Lock()
+	modelID := c.Agent.ModelID
 	already := false
 	for _, m := range c.Agent.Config.FavoriteModels {
-		if m == c.Agent.ModelID {
+		if m == modelID {
 			already = true
 			break
 		}
 	}
-	if err := c.Agent.Config.AddFavorite(c.Agent.ModelID); err != nil {
-		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Add favorite error: %v", err)))
+	action := "Add favorite"
+	err := c.Agent.Config.AddFavorite(modelID)
+	if err == nil {
+		action = "Save config"
+		err = c.Agent.Config.Save()
+	}
+	c.agentMu.Unlock()
+	if err != nil {
+		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("%s error: %v", action, err)))
 		return
 	}
-	if err := c.Agent.Config.Save(); err != nil {
-		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Save config error: %v", err)))
-		return
-	}
-	msg := fmt.Sprintf("Model %s added to favorites", c.Agent.ModelID)
+	msg := fmt.Sprintf("Model %s added to favorites", modelID)
 	if already {
-		msg = fmt.Sprintf("Model %s already in favorites", c.Agent.ModelID)
+		msg = fmt.Sprintf("Model %s already in favorites", modelID)
 	}
 	c.showSwitchStatus(c.color(colorGreen, msg))
 }
@@ -2882,20 +2930,27 @@ func (c *Console) shortcutAddFavorite() {
 //
 // WHAT:  Ctrl+R action. It does not switch models, so the confirmation stays.
 func (c *Console) shortcutRemoveFavorite() {
-	removed, err := c.Agent.Config.RemoveFavorite(c.Agent.ModelID)
+	c.agentMu.Lock()
+	modelID := c.Agent.ModelID
+	removed, err := c.Agent.Config.RemoveFavorite(modelID)
+	if err == nil && removed {
+		err = c.Agent.Config.Save()
+		if err != nil {
+			c.agentMu.Unlock()
+			c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Save config error: %v", err)))
+			return
+		}
+	}
+	c.agentMu.Unlock()
 	if err != nil {
 		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Remove favorite error: %v", err)))
 		return
 	}
 	if !removed {
-		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Not a favorite: %s", c.Agent.ModelID)))
+		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Not a favorite: %s", modelID)))
 		return
 	}
-	if err := c.Agent.Config.Save(); err != nil {
-		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Save config error: %v", err)))
-		return
-	}
-	c.showSwitchStatus(c.color(colorGreen, fmt.Sprintf("Model %s removed from favorites", c.Agent.ModelID)))
+	c.showSwitchStatus(c.color(colorGreen, fmt.Sprintf("Model %s removed from favorites", modelID)))
 }
 
 // contextThresholdStep is the change per Ctrl+Up / Ctrl+Down press, in tokens.
@@ -2914,11 +2969,28 @@ func (c *Console) shortcutContextThreshold(delta int) {
 	c.showLiveStatusBar()
 }
 
-// turnContextThreshold moves the threshold while a turn runs.
+// turnContextThreshold queues a threshold delta pressed while a turn runs.
 //
-// WHAT:  Same change as shortcutContextThreshold, without repainting the editor.
-// HOW:   Errors print as a red line under the output lock; the status bar shows the value at the next prompt.
+// WHAT:  Accumulates delta without touching Config or the Compactor, both of
+// which the running turn may be reading on its own goroutine.
+// HOW:   applyPendingContextThreshold applies the summed delta once, between
+// turns on the main loop goroutine.
 func (c *Console) turnContextThreshold(delta int) {
+	c.pendingContextDelta += delta
+}
+
+// applyPendingContextThreshold applies queued turn threshold deltas once.
+//
+// WHAT:  Clamps the current threshold plus the queued delta to the shared
+// bounds, saves it via setContextThreshold, and clears the queue.
+// HOW:   Runs on the main loop goroutine after runAgentRun returns; a save
+// error prints as a red line under the output lock.
+func (c *Console) applyPendingContextThreshold() {
+	delta := c.pendingContextDelta
+	if delta == 0 {
+		return
+	}
+	c.pendingContextDelta = 0
 	tokens := min(max(c.Agent.MaxContextTokens()+delta, config.MinContextTokensControl), config.MaxContextTokensControl)
 	if err := c.setContextThreshold(tokens); err != nil {
 		c.lockOutput()
@@ -2933,6 +3005,13 @@ func (c *Console) turnContextThreshold(delta int) {
 // WHAT:  Updates the live agent threshold and the console compaction setting, then saves config.
 // PARAMS: tokens — validated threshold within the shared bounds.
 func (c *Console) setContextThreshold(tokens int) error {
+	c.agentMu.Lock()
+	defer c.agentMu.Unlock()
+	return c.setContextThresholdLocked(tokens)
+}
+
+// setContextThresholdLocked applies a threshold; the caller holds agentMu.
+func (c *Console) setContextThresholdLocked(tokens int) error {
 	if cap := c.contextThresholdCap(); cap > 0 && tokens > cap {
 		tokens = cap
 	}
@@ -2949,6 +3028,13 @@ func (c *Console) setContextThreshold(tokens int) error {
 // WHAT:  Sets DefaultModel to the active model and saves config.
 // HOW:   Console switches are in-memory only and NewAgent starts from DefaultModel, so the console persists after a successful switch; a save error surfaces with no fallback.
 func (c *Console) persistActiveModel() error {
+	c.agentMu.Lock()
+	defer c.agentMu.Unlock()
+	return c.persistActiveModelLocked()
+}
+
+// persistActiveModelLocked records the active model; the caller holds agentMu.
+func (c *Console) persistActiveModelLocked() error {
 	c.Agent.Config.DefaultModel = c.Agent.ModelID
 	if err := c.Agent.Config.Save(); err != nil {
 		return fmt.Errorf("cannot save config: %w", err)
@@ -3215,11 +3301,14 @@ func (c *Console) connectModel() error {
 	fmt.Fprintf(c.Out, "Switch to %s now? [Y/n] ", modelID)
 	answer, err := c.readInteractiveLine()
 	if err != nil {
-		return fmt.Errorf("cancelled")
+		return connect.ErrCancelled
 	}
 	switch strings.ToLower(answer) {
 	case "", "y", "yes":
-		if err := c.Agent.SetModel(modelID); err != nil {
+		c.agentMu.Lock()
+		err := c.Agent.SetModel(modelID)
+		c.agentMu.Unlock()
+		if err != nil {
 			return err
 		}
 		return c.persistActiveModel()
@@ -3284,7 +3373,10 @@ func (c *Console) interactiveSelectModel() error {
 	}
 	modelID := selectedProvider.ModelPrefix() + "/" + models[idx]
 	// Step 4: set the model and persist it as the startup default; the next prompt lane shows the updated bar.
-	if err := c.Agent.SetModel(modelID); err != nil {
+	c.agentMu.Lock()
+	err = c.Agent.SetModel(modelID)
+	c.agentMu.Unlock()
+	if err != nil {
 		return err
 	}
 	return c.persistActiveModel()

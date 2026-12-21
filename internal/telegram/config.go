@@ -91,14 +91,14 @@ func LoadBridgeConfigFrom(path string) (*BridgeConfig, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid telegram bridge config %s: %w", path, err)
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("cannot stat telegram bridge config %s: %w", path, err)
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return nil, fmt.Errorf("telegram bridge config %s contains bot_token and must have mode 0600 (mode 0600 required)", path)
+	}
 	if cfg.SudoPassword != "" {
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, fmt.Errorf("cannot stat telegram bridge config %s: %w", path, err)
-		}
-		if info.Mode().Perm()&0077 != 0 {
-			return nil, fmt.Errorf("telegram bridge config %s contains sudo_password and must have mode 0600", path)
-		}
 		if err := validateSudoPasswordFn(context.Background(), cfg.SudoPassword); err != nil {
 			return nil, fmt.Errorf("invalid telegram bridge config %s: sudo_password is invalid: %w", path, err)
 		}

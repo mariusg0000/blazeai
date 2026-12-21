@@ -26,7 +26,8 @@ type PickItem struct{ Label, Detail string }
 // WHAT:  Renders title and items, then reads input until a valid choice, Enter on the current item, or cancel.
 // HOW:   On a terminal each line is read in raw mode so ESC cancels without Enter; otherwise readLine supplies lines. Invalid input prints a red error and re-prompts without re-rendering the list.
 // PARAMS: out — destination; readLine — line source off-terminal; current — active item index, -1 for none; width — block width for the column layout.
-// RETURNS: zero-based index, or ErrPickCancelled on 0, ESC, Ctrl+C, Ctrl+D on empty input, or any read failure.
+// RETURNS: zero-based index, or ErrPickCancelled on 0, ESC, Ctrl+C, Ctrl+D on empty input, or EOF;
+// any other read error is returned as that real error.
 func Pick(out io.Writer, readLine func() (string, error), title string, items []PickItem, current int, width int) (int, error) {
 	renderPick(out, title, items, current, width)
 	for {
@@ -104,7 +105,8 @@ func renderPick(out io.Writer, title string, items []PickItem, current, width in
 //
 // WHAT:  Reads raw bytes on a terminal, otherwise one line from readLine.
 // HOW:   Raw mode is entered per call and restored before returning, so the caller's output stays in cooked mode. ESC, Ctrl+C, and Ctrl+D on empty input cancel.
-// RETURNS: trimmed input (may be empty); ErrPickCancelled on cancel or read failure; wrapped "cannot enter raw mode" error when MakeRaw fails on a terminal.
+// RETURNS: trimmed input (may be empty); ErrPickCancelled on cancel or EOF; any other read
+// error as that real error; wrapped "cannot enter raw mode" error when MakeRaw fails on a terminal.
 func readPickLine(out io.Writer, readLine func() (string, error)) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
@@ -115,19 +117,12 @@ func readPickLine(out io.Writer, readLine func() (string, error)) (string, error
 		return "", fmt.Errorf("cannot enter raw mode: %w", err)
 	}
 	defer term.Restore(fd, state)
-	src := byteSource{
-		next: func() (byte, error) {
-			one := make([]byte, 1)
-			n, err := os.Stdin.Read(one)
-			if err != nil {
-				return 0, err
-			}
-			if n == 0 {
-				return 0, io.EOF
-			}
-			return one[0], nil
-		},
-		try: ttyByteSource(context.Background(), os.Stdin).try,
+	// One O_NONBLOCK session for the whole line: the polling next honors the
+	// session flags (a blocking Read would surface EAGAIN), and
+	// readPickFromSource closes the session on exit.
+	src, err := ttyByteSource(context.Background(), os.Stdin)
+	if err != nil {
+		return "", err
 	}
 	return readPickFromSource(src, out)
 }
@@ -138,13 +133,27 @@ func readPickLine(out io.Writer, readLine func() (string, error)) (string, error
 // readEscapeSequence, same semantics as the line core), so CSI tail bytes
 // such as "[A" never leak into the next prompt. Enter submits; Ctrl+C and
 // Ctrl+D on empty input cancel; Backspace drops the whole last rune.
-// RETURNS: trimmed input (may be empty); ErrPickCancelled on cancel or read failure.
-func readPickFromSource(src byteSource, out io.Writer) (string, error) {
+// RETURNS: trimmed input (may be empty); ErrPickCancelled on ESC, Ctrl+C,
+// Ctrl+D on empty input, or EOF from src.next; any other src.next error is
+// returned as that real error. A session source (src.close set) is closed on
+// every exit, and a restore failure replaces a successful result.
+func readPickFromSource(src byteSource, out io.Writer) (value string, err error) {
+	if src.close != nil {
+		defer func() {
+			if cerr := src.close(); cerr != nil && err == nil {
+				value = ""
+				err = cerr
+			}
+		}()
+	}
 	var buf []byte
 	for {
 		b, err := src.next()
 		if err != nil {
-			return "", ErrPickCancelled
+			if errors.Is(err, io.EOF) {
+				return "", ErrPickCancelled
+			}
+			return "", err
 		}
 		switch {
 		case b == 0x1b:
@@ -174,11 +183,16 @@ func readPickFromSource(src byteSource, out io.Writer) (string, error) {
 	}
 }
 
-// readPickCooked reads one line via readLine, mapping read failure to cancel.
+// readPickCooked reads one line via readLine.
+//
+// WHAT:  EOF maps to ErrPickCancelled; any other read error is returned as that real error.
 func readPickCooked(readLine func() (string, error)) (string, error) {
 	line, err := readLine()
 	if err != nil {
-		return "", ErrPickCancelled
+		if errors.Is(err, io.EOF) {
+			return "", ErrPickCancelled
+		}
+		return "", err
 	}
 	return strings.TrimSpace(line), nil
 }

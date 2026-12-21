@@ -153,7 +153,8 @@ type activeTurn struct {
 //
 // WHAT:  Keeps polling during a turn; /stop cancels it and other input gets the busy reply.
 // WHY:   Updates must not wait behind a long turn, while the agent stays single-owner.
-// HOW:   Agent, state, and session are touched by the turn goroutine only while turn is non-nil.
+// HOW:   Agent, state, and session are touched by the turn goroutine only while turn is attached;
+// after idle the detached goroutine only sends its reply and reports a fatal error.
 // Fatal turn errors reach fatal and are returned by the loop after the current poll at the latest.
 type turnLoop struct {
 	ctx        context.Context
@@ -167,6 +168,7 @@ type turnLoop struct {
 	handler    *Handler
 	fatal      chan error
 	turn       *activeTurn
+	detached   []*activeTurn
 }
 
 // runPolling blocks in the polling loop and waits for a running turn before returning.
@@ -189,7 +191,16 @@ func runPolling(ctx context.Context, client telegramClient, bridgeCfg *BridgeCon
 	}
 	err = loop.run(offset)
 	if loop.turn != nil {
+		loop.turn.cancel()
+	}
+	for _, detached := range loop.detached {
+		detached.cancel()
+	}
+	if loop.turn != nil {
 		<-loop.turn.done
+	}
+	for _, detached := range loop.detached {
+		<-detached.done
 	}
 	agent.StopJobs()
 	return err
@@ -221,15 +232,30 @@ func (l *turnLoop) run(offset int) error {
 // settle releases a finished turn and returns a pending fatal turn error.
 //
 // WHAT:  Called before each update and after each poll.
-// HOW:   Waits for the goroutine to exit only after it has signaled idle, so the wait is short.
+// HOW:   Releases the turn after idle without waiting for done; the detached turn is kept
+// so runPolling can cancel and wait it at shutdown.
 func (l *turnLoop) settle() error {
 	if l.turn != nil {
 		select {
 		case <-l.turn.idle:
-			<-l.turn.done
+			l.detached = append(l.detached, l.turn)
 			l.turn = nil
 		default:
 		}
+	}
+	if len(l.detached) > 0 {
+		remaining := l.detached[:0]
+		for _, detached := range l.detached {
+			select {
+			case <-detached.done:
+			default:
+				remaining = append(remaining, detached)
+			}
+		}
+		for i := len(remaining); i < len(l.detached); i++ {
+			l.detached[i] = nil
+		}
+		l.detached = remaining
 	}
 	select {
 	case err := <-l.fatal:
@@ -364,7 +390,7 @@ func (l *turnLoop) runTurn(ctx context.Context, turn *activeTurn, run func(conte
 	flushErr := l.handler.FinishTurn()
 	close(turn.idle)
 	if flushErr != nil {
-		l.fatal <- flushErr
+		l.reportFatal(flushErr)
 		return
 	}
 	var reply string
@@ -377,7 +403,16 @@ func (l *turnLoop) runTurn(ctx context.Context, turn *activeTurn, run func(conte
 		reply = truncateTelegramMessage("error: " + turnErr.Error())
 	}
 	if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, reply); sendErr != nil {
-		l.fatal <- fmt.Errorf("cannot send telegram turn reply: %w", sendErr)
+		l.reportFatal(fmt.Errorf("cannot send telegram turn reply: %w", sendErr))
+	}
+}
+
+// reportFatal records a fatal turn error without blocking the turn goroutine.
+// A detached turn must still close done for the shutdown wait, even when an earlier fatal is pending.
+func (l *turnLoop) reportFatal(err error) {
+	select {
+	case l.fatal <- err:
+	default:
 	}
 }
 

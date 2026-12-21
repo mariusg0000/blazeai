@@ -758,6 +758,9 @@ func ptyEditor(t *testing.T, out io.Writer) (*LineEditor, *os.File) {
 		t.Fatalf("open pty slave: %v", err)
 	}
 	t.Cleanup(func() { slave.Close() })
+	if err := unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 80}); err != nil {
+		t.Fatalf("set winsize: %v", err)
+	}
 	return NewLineEditor(out, slave, nil), master
 }
 
@@ -892,9 +895,10 @@ func TestLineEditorEnterExitRawPerInstance(t *testing.T) {
 	}
 }
 
-// TestLineEditorUpdateSizeReportsOnce verifies a GetSize failure keeps the stale
-// size and reports to out once per consecutive failure.
-func TestLineEditorUpdateSizeReportsOnce(t *testing.T) {
+// TestLineEditorUpdateSizeErrorClearsSize verifies a GetSize failure on a
+// non-terminal fd returns an explicit error, clears cols/rows to 0, and
+// writes nothing to out: no stale-size fallback, no plain message.
+func TestLineEditorUpdateSizeErrorClearsSize(t *testing.T) {
 	out := &bytes.Buffer{}
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -903,32 +907,28 @@ func TestLineEditorUpdateSizeReportsOnce(t *testing.T) {
 	defer r.Close()
 	defer w.Close()
 	e := &LineEditor{out: out, in: r, cols: 80, rows: 7}
-	e.updateSize()
-	e.updateSize()
-	if n := strings.Count(out.String(), "cannot get terminal size"); n != 1 {
-		t.Fatalf("size error reported %d times, want 1; out=%q", n, out.String())
+	if err := e.updateSize(); err == nil {
+		t.Fatal("updateSize on pipe fd: err = nil, want explicit size error")
 	}
-	if e.cols != 80 || e.rows != 7 {
-		t.Fatalf("stale size not kept: cols=%d rows=%d", e.cols, e.rows)
+	if e.cols != 0 || e.rows != 0 {
+		t.Fatalf("size not cleared on failure: cols=%d rows=%d, want 0/0", e.cols, e.rows)
 	}
-	if !e.sizeErrReported {
-		t.Fatal("sizeErrReported not set after failure")
+	if out.Len() != 0 {
+		t.Fatalf("updateSize wrote to out on failure: %q", out.String())
 	}
 }
 
-// TestLineEditorUpdateSizeSuccessClearsGuard verifies a later GetSize success
-// updates cols/rows and clears the once-per-failure guard.
-func TestLineEditorUpdateSizeSuccessClearsGuard(t *testing.T) {
+// TestLineEditorUpdateSizeSuccessSetsSize verifies a GetSize success updates
+// cols/rows and returns no error.
+func TestLineEditorUpdateSizeSuccessSetsSize(t *testing.T) {
 	e, _ := ptyEditor(t, io.Discard)
 	if err := unix.IoctlSetWinsize(int(e.in.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 100}); err != nil {
 		t.Fatalf("IoctlSetWinsize: %v", err)
 	}
-	e.sizeErrReported = true
-	e.updateSize()
+	if err := e.updateSize(); err != nil {
+		t.Fatalf("updateSize: %v", err)
+	}
 	if e.cols != 100 || e.rows != 24 {
 		t.Fatalf("cols/rows = %d/%d, want 100/24", e.cols, e.rows)
-	}
-	if e.sizeErrReported {
-		t.Fatal("sizeErrReported not cleared on success")
 	}
 }

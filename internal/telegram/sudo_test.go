@@ -380,7 +380,7 @@ func TestLoadBridgeConfigNoSudoPasswordLoads(t *testing.T) {
 	writeJSONFile(t, path, map[string]any{
 		"bot_token": "123:abc", "allowed_chat_id": 42, "workdir": t.TempDir(), "max_context_tokens": 60000,
 	})
-	if err := os.Chmod(path, 0644); err != nil {
+	if err := os.Chmod(path, 0600); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
 	cfg, err := LoadBridgeConfigFrom(path)
