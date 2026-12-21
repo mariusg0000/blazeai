@@ -4,7 +4,7 @@
 - `skill-crud`
 - `blazeai-help-config`
 
-Create/modify worker definitions only on explicit user request. Modify: read complete file first, preserve unrelated keys/body, write full updated file, re-read to verify.
+Create/modify worker definitions only on explicit user request. New named worker: search depot first for similar copy/inspiration (see Depot). Modify: read complete file first, preserve unrelated keys/body, write full updated file, re-read to verify.
 
 ## Format
 
@@ -35,3 +35,14 @@ Create/modify worker definitions only on explicit user request. Modify: read com
 ## Remove
 
 - Delete the file: name leaves `[WORKERS]` at next prompt build; launches by that name then fail as missing definition.
+
+## Depot
+
+- Depot: `https://github.com/mariusg0000/blazeai-skill-depot`; sole depot source for workers in Blaze: this section. Catalog `catalog.md` repo root, `## Workers` section grouped by `### <Domain>/` subsections: one line/worker `name | description | keywords`; workers `workers/<Domain>/<Name>.md`. Catalog URL `{SKILL_CATALOG_URL}` from settings key `skill_catalog_url` (default this depot).
+- Only on explicit user request: new/find/install worker. Never startup; no auto-update/polling.
+- Search first, directly in remote catalog by shell term(s), OR semantics (e.g. `curl -fsSL {SKILL_CATALOG_URL} | rg -i 'term1|term2'`): 1–3 English request terms (+ English synonyms only), candidates from `## Workers` section. No local catalog copy/clone for search. Shortlist = candidate names+descriptions only; read full chosen worker only.
+- Depot = copy/inspiration source, never refusal gate: no/weak match, candidate rejected by user, or user asks adapt/combine/from-scratch → create/adapt locally freely; never refuse/block creation because depot lacks match. Search unavailable/fails/dead URL → say so; continue locally per user choice.
+- Before install/use: check compatibility vs local config (reserved name — never `Generalist.md`; depot copy must not pin personal `model`/`effort`; `skills`/`required_skills` resolvable; placeholders/tools available); adapt installed copy to local config (strip/adjust personal `model`/`effort`); state adaptations. Adaptation impossible/unsafe → do not install/use; report why.
+- Install only per user choice: copy chosen `workers/<Domain>/<Name>.md` flattened to `{APP_HOME}/workers/<Name>.md` (app-home only); apply adaptations before first launch.
+- After install: frontmatter check — `skills` must resolve installed (missing → install from depot, confirm with user; see Semantics). `required_skills`: installed and loaded in main session before `worker`-tool launch (Semantics). Declined/unavailable → state which part degraded.
+- Never push/PR/promote local/personalized worker to depot without separate explicit approval; depot additions: sanitized generic compressed variants (README criteria). Secrets: never in definition files.
