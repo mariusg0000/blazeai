@@ -22,7 +22,7 @@ Named worker definitions in `{APP_HOME}/workers/<name>.md` (frontmatter + prompt
 - Acceptance: tasks 2-6 unchecked and detailed enough to write contracts after compaction without discussion; planned sections describe desired behavior only; affected index entries marked `[~]`; base commit contains only `task.md` + the three spec files + `specs/specs.md`; daemon changes untouched.
 - Specs: themselves.
 
-### [ ] 2. Worker definition loader package (depends on 1)
+### [X] 2. Worker definition loader package (depends on 1)
 - Scope: new `internal/workerdef/workerdef.go`, `internal/workerdef/workerdef_test.go` only. Out: runtime, prompt, headless wiring.
 - API: `Definition{Name, Path, Model, Effort string; MaxTurns *int; Skills, RequiredSkills []string; Body string}`, `ValidName` (`^[A-Za-z0-9_-]+$`), `Dir(appHome)`, `Load(appHome, name)`, `Parse(name, content)`, `List(appHome)`, `(Definition).Check(cfg, effectiveModel)`.
 - Format: optional `---` frontmatter; keys only `model`, `effort`, `max_turns`, `skills`, `required_skills`; unknown/duplicate/malformed/missing-close = error; `max_turns` positive int; lists comma-separated, trimmed, deduped, empty entries dropped; empty scalar/list = unset; CRLF normalized; no frontmatter = body-only; empty body allowed; body trimmed. `List`: missing dir → `nil, nil`; only regular files with valid-name `.md`, sorted. `Check`: set `model` != effective model = error; set `effort` must be in the effective adapter's `ReasoningLevels`.
