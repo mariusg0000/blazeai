@@ -190,7 +190,6 @@ func EnsureProjectDir(workDir string) (string, error) {
 }
 
 // Bootstrap creates the app home directory and all standard subfolders if missing.
-// Also removes the legacy sessions/ directory if present (migrated to projects/).
 // Does NOT create scripts/venv — that is created lazily when Python is first needed.
 //
 // WHAT:  Ensures app home and standard subfolders exist on disk.
@@ -206,14 +205,6 @@ func Bootstrap() error {
 	}
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return fmt.Errorf("cannot create app home %s: %w", home, err)
-	}
-
-	// Remove legacy sessions/ directory (migrated to projects/).
-	legacySessions := filepath.Join(home, "sessions")
-	if _, statErr := os.Stat(legacySessions); statErr == nil {
-		if err := os.RemoveAll(legacySessions); err != nil {
-			return fmt.Errorf("cannot remove legacy sessions dir %s: %w", legacySessions, err)
-		}
 	}
 
 	for _, sub := range subfolders {

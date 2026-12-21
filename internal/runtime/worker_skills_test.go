@@ -73,8 +73,8 @@ func TestWorkerSkillsNewRendersAndPersists(t *testing.T) {
 	}
 }
 
-// TestWorkerSkillsNoneOmitsSectionAndFile verifies no skills → no [SKILLS] in the prompt and no skills file.
-func TestWorkerSkillsNoneOmitsSectionAndFile(t *testing.T) {
+// TestWorkerSkillsNoneEmptySectionAndFile verifies no skills → template [SKILLS] heading renders empty in the prompt and no skills file.
+func TestWorkerSkillsNoneEmptySectionAndFile(t *testing.T) {
 	var mu sync.Mutex
 	var model string
 	var messages []map[string]interface{}
@@ -86,8 +86,8 @@ func TestWorkerSkillsNoneOmitsSectionAndFile(t *testing.T) {
 	if strings.HasPrefix(result, "error:") {
 		t.Fatalf("runWorker() = %q, want success", result)
 	}
-	if system := capturedSystemPrompt(t, &messages, &mu); strings.Contains(system, "[SKILLS]") {
-		t.Fatalf("worker system prompt contains [SKILLS] without skills:\n%s", system)
+	if system := capturedSystemPrompt(t, &messages, &mu); !strings.Contains(system, "[SKILLS]\n\n[REQUEST]") {
+		t.Fatalf("worker system prompt missing empty [SKILLS] heading before [REQUEST]:\n%s", system)
 	}
 	id := workerSessionIDFromResult(t, result)
 	if _, err := os.Stat(filepath.Join(agent.Session.Folder, "workers", id, "skills")); !os.IsNotExist(err) {

@@ -117,6 +117,63 @@ func TestResizeToJPEGTransparentFlattenedOntoWhite(t *testing.T) {
 	}
 }
 
+func TestResizeToJPEGTransparentScaledOntoWhite(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 0, B: 0, A: 0})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode transparent PNG: %v", err)
+	}
+	out, err := ResizeToJPEG(buf.Bytes(), 4)
+	if err != nil {
+		t.Fatalf("ResizeToJPEG(transparent scaled) error: %v", err)
+	}
+	w, h, format := decodeDims(t, out)
+	if format != "jpeg" || w != 4 || h != 4 {
+		t.Fatalf("scaled = %s %dx%d, want jpeg 4x4", format, w, h)
+	}
+	decoded, err := jpeg.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatalf("decode output JPEG: %v", err)
+	}
+	for _, pt := range []image.Point{{0, 0}, {3, 0}, {0, 3}, {3, 3}} {
+		r, g, b, _ := decoded.At(pt.X, pt.Y).RGBA()
+		if r>>8 < 240 || g>>8 < 240 || b>>8 < 240 {
+			t.Fatalf("scaled transparent corner %v = (%d,%d,%d), want near-white", pt, r>>8, g>>8, b>>8)
+		}
+	}
+}
+
+func TestResizeToJPEGSemiTransparentFlattenedOntoWhite(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 0, B: 0, A: 128})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode semi-transparent PNG: %v", err)
+	}
+	out, err := ResizeToJPEG(buf.Bytes(), 1024)
+	if err != nil {
+		t.Fatalf("ResizeToJPEG(semi-transparent) error: %v", err)
+	}
+	r, g, b := decodeFirstPixel(t, out)
+	// Over white: (255,128,128) premultiplied-composited gives (255,127,127).
+	want := []uint32{255, 127, 127}
+	for c, got := range []uint32{r, g, b} {
+		diff := int(got) - int(want[c])
+		if diff < -12 || diff > 12 {
+			t.Fatalf("semi-transparent pixel = (%d,%d,%d), want channel %d near %d", r, g, b, c, want[c])
+		}
+	}
+}
+
 func TestResizeToJPEGOpaquePixelPreserved(t *testing.T) {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, solidImage(8, 8)); err != nil {

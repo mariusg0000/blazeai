@@ -632,76 +632,76 @@ Niciunul.
 #### M1. Scriere în căi `/tmp` previzibile, fără `mktemp`; clobber prin symlink — `deploy_nas.sh:10`, `:13`, `:15-16`, `:68`
 - Defect: scriptul folosește `/tmp/blazeai-bin` și `/tmp/blazeai_deploy/install.sh` cu nume fixe. `mkdir -p /tmp/blazeai_deploy` acceptă un director deja existent, iar `cat > .../install.sh` urmează symlink-uri.
 - Scenariu: pe o mașină cu mai mulți useri, un alt user creează `/tmp/blazeai_deploy/install.sh -> ~/.bashrc` (sau `/tmp/blazeai-bin` ca symlink). La rularea deploy-ului, `cat >` suprascrie fișierul țintă cu scriptul de instalare. Alternativ, un atacator înlocuiește `install.sh` între scriere și `scp`, iar scriptul trimis pe NAS/nodul este controlat de el.
-- Recomandare: `mktemp -d` pentru directorul de lucru și `mktemp` pentru binar; curățare cu `trap` pe EXIT; fără directoare fixe în `/tmp`.
+- Recomandare: `mktemp -d` pentru directorul de lucru și `mktemp` pentru binar; curățare cu `trap` pe EXIT; fără directoare fixe în `/tmp`. **DONE.**
 
 #### M2. `Bootstrap` șterge `~/blazeai/sessions/` fără backup și conține detecție de stare legacy — `internal/platform/platform.go:211-217` (comentariu `:193-198`); spec `specs/platform/config.md:12`
 - Defect: la fiecare pornire (inclusiv `exec` și daemoni), `os.RemoveAll` șterge `app_home/sessions/` dacă există. Nu există backup. `CLAUDE.md` (proiect, `Project Status: development`) cere: „no migrations, legacy detection, adapters, or fallbacks" și, pentru transformări de date, „backup first". Spec `[X]` documentează comportamentul, deci conflictul este între regula de proiect și spec/cod.
 - Scenariu: utilizatorul are în `~/blazeai/sessions/` date păstrate de o versiune veche (sau un director cu același nume creat manual); prima pornire a noii versiuni le șterge definitiv, fără copie de siguranță și fără mesaj.
-- Recomandare: de decis de Main. Opțiuni: (a) scoaterea curățării legacy din `Bootstrap` (regula de development), sau (b) backup în `backups/` înainte de ștergere și înregistrarea deciziei în spec. Conflictul este raportat, nu reconciliat.
+- Recomandare: de decis de Main. Opțiuni: (a) scoaterea curățării legacy din `Bootstrap` (regula de development), sau (b) backup în `backups/` înainte de ștergere și înregistrarea deciziei în spec. Conflictul este raportat, nu reconciliat. **DONE.**
 
 #### M3. Cod generează etichete și marcaje BEGIN/END, contrar specului `[X]` — `internal/prompt/prompt.go:410-415` (`wrapDataBlock`), `:356` (`[SKILLS]`), `:283-284` (`[SKILL COMPATIBILITY DIAGNOSTICS]`); comentarii `prompt.go:4`, `:70`, `:419`
 - Defect: `wrapDataBlock` emite `--- BEGIN DATA: <label> ---` și `--- END DATA: <label> ---` în jurul `USER INFO`, `USER RULES`, `PROJECT DIRECTIVES`. `buildWorkerSkillsSection` scrie heading-ul `[SKILLS]` în Go. Specul `specs/prompts/prompts.md:14` spune: „Builder values carry no generated labels or BEGIN/END markers" și „templates own headings". `prompts/readme.md:33-34` spune același lucru. Comentariile din cod spun „templates own headings", deci codul contrazice propria documentație.
 - Scenariu: schimbarea formatului de delimitare sau a titlului de secțiune necesită modificarea Go, nu a template-ului; specul și codul divergă și nimeni nu observă, pentru că testele (`prompt_test.go`) verifică textul generat de cod, nu regula din spec. Cost în tokeni: marcaje redundante la fiecare apel LLM.
-- Recomandare: de decis de Main. Opțiuni: (a) mutarea heading-urilor și a delimitatorilor în `prompts/sysprompt.md`, `prompts/worker.md`, cu `wrapDataBlock` eliminat; sau (b) actualizarea specului și a `prompts/readme.md` pentru a documenta markerele ca excepție. Conflictul este raportat, nu reconciliat.
+- Recomandare: de decis de Main. Opțiuni: (a) mutarea heading-urilor și a delimitatorilor în `prompts/sysprompt.md`, `prompts/worker.md`, cu `wrapDataBlock` eliminat; sau (b) actualizarea specului și a `prompts/readme.md` pentru a documenta markerele ca excepție. Conflictul este raportat, nu reconciliat. **DONE.**
 
 #### M4. Timeout total de 30 s aplicat și descărcării asset-ului de update — `internal/update/update.go:164` (`client()`), `:517-540` (`downloadToFile`), `:45` (`maxAssetBytes` 100 MB)
 - Defect: `http.Client{Timeout: 30 * time.Second}` limitează durata totală a requestului, inclusiv citirea corpului. Asset-ul poate avea până la 100 MB (`:45`); `downloadToFile` îl citește integral pe același client.
 - Scenariu: pe o conexiune lentă, un asset de câțiva zeci de MB nu se termină în 30 s; `install` întoarce `download asset: ... Client.Timeout exceeded`, update-ul eșuează la fiecare verificare (throttle 24 h), iar utilizatorul rămâne pe versiunea veche cu un aviz de eroare. Dimensiunea reală a asset-ului și viteza conexiunii nu sunt măsurate (vezi Neverificate).
-- Recomandare: timeout pe conexiune/header (de ex. `Transport` cu `ResponseHeaderTimeout`) sau context cu deadline doar pentru request-urile de metadate (`releases/latest`, `checksums.txt`), fără timeout total pe descărcarea asset-ului; păstrarea capului de 100 MB.
+- Recomandare: timeout pe conexiune/header (de ex. `Transport` cu `ResponseHeaderTimeout`) sau context cu deadline doar pentru request-urile de metadate (`releases/latest`, `checksums.txt`), fără timeout total pe descărcarea asset-ului; păstrarea capului de 100 MB. **DONE.**
 
 #### M5. Installerul de deploy seminează un catalog embedded `{"adapters":{}}` — `deploy_nas.sh:14`, `:63`
 - Defect: dacă `~/blazeai/config/model_adapters.json` lipsește, installerul scrie un catalog gol embedded. `CLAUDE.md` (proiect) spune că excepția pentru catalog nu autorizează „an embedded backup catalog", iar la lipsa unui catalog valid aplicația trebuie să pornească fără catalog, nu cu un catalog de rezervă.
 - Scenariu: pe un NAS nou, catalogul seminat intră în locul stării „fără catalog local" și poate fi tratat ca un catalog local (efectul exact în validarea config nu este verificat, vezi Neverificate). Modelele din catalog apar ca inexistente, în loc de eroarea „catalog unavailable".
-- Recomandare: de decis de Main. Eliminarea seminării (installerul nu scrie `model_adapters.json`; sincronizarea creează fișierul) sau documentarea excepției în `CLAUDE.md`.
+- Recomandare: de decis de Main. Eliminarea seminării (installerul nu scrie `model_adapters.json`; sincronizarea creează fișierul) sau documentarea excepției în `CLAUDE.md`. **DONE.**
 
 #### M6. Installerul embedded din `deploy_nas.sh` înlocuiește binarul non-atomic și fără verificare ELF, duplicând `scripts/install.sh` — `deploy_nas.sh:31-32` (doar `-s`), `:35-36` (`rm -f` apoi `cp`)
 - Defect: `rm -f -- "$target_bin"` și `cp -- "$temp_bin" "$target_bin"` lasă o fereastră în care `~/.local/bin/blazeai` lipsește sau este parțial scris. Verificarea intrării binare este doar `-s` (non-goală), nu magic ELF; `scripts/install.sh:34` are verificare ELF. Procedura de Deploy din `CLAUDE.md` cere copiere în nume temporar și `mv` atomic.
 - Scenariu: un tick de daemon sau un `exec` pornit în timpul `cp` execută un binar trunchiat și eșuează cu „exec format error"; un base64 corupt care produce un fișier non-goală trece verificarea și înlocuiește binarul funcțional cu gunoi.
 - Recomandare: în installerul embedded, `cp` în nume temporar din același director, verificare magic ELF și `mv -fT`, ca în `scripts/install.sh:118-123`; sau reutilizarea directă a `scripts/install.sh` în loc de duplicarea logicii.
 
-### LOW
+### LOW **DONE.**
 
 #### L1. Import duplicat `image/jpeg` — `internal/images/images.go:15-16`
 - Defect: `"image/jpeg"` și `_ "image/jpeg"` în același fișier. Compilează, dar e redundant.
-- Recomandare: păstrarea unui singur import; `jpeg.Encode` rămâne folosit.
+- Recomandare: păstrarea unui singur import; `jpeg.Encode` rămâne folosit. **DONE.**
 
 #### L2. Vârf de memorie mare pentru imagini până la limita de 50 M pixeli — `internal/images/images.go:47-64`, `:73-74`
 - Defect: limita de pixeli (`:25`) permite o imagine decodată de ~200 MB (RGBA, 4 B/px). Pentru PNG cu alpha, `:60` alocă o a doua copie RGBA de aceeași dimensiune pentru aplatizare. Vârf estimat ~400 MB+ per apel, neprobat.
 - Scenariu: un PNG 50 M px cu alpha, citit prin `read_file`, pe un NAS cu RAM mic, poate duce procesul la OOM. Estimare din layout-ul pixelilor Go; nu a fost măsurată.
-- Recomandare: dacă e confirmat la măsurare, scăderea limitei de pixeli sau aplatizarea direct în destinația redimensionată, fără copie completă.
+- Recomandare: dacă e confirmat la măsurare, scăderea limitei de pixeli sau aplatizarea direct în destinația redimensionată, fără copie completă. **DONE.**
 
 #### L3. Fișiere temporare cu imagini nu sunt șterse — `assets/mcp_client.py:130-134`
 - Defect: `content_text` scrie fiecare imagine cu `tempfile.mkstemp` (0600) și nu o șterge niciodată. Fiecare apel `client.py call` cu imagine lasă un fișier în `/tmp`.
 - Scenariu: un skill MCP care returnează imagini repetat umple `/tmp` și păstrează conținutul (potențial sensibil) după terminarea sesiunii.
-- Recomandare: fișierele să fie create într-un director de sesiune sau șterse după ce calea a fost afișată și consumată; de confirmat cu Main dacă LLM-ul citește fișierul după ieșirea scriptului.
+- Recomandare: fișierele să fie create într-un director de sesiune sau șterse după ce calea a fost afișată și consumată; de confirmat cu Main dacă LLM-ul citește fișierul după ieșirea scriptului. **DONE.**
 
 #### L4. Comentariul de pachet din `skills.go` contrazice `Resolve` — `internal/skills/skills.go:7` vs `:206-231`
 - Defect: header-ul spune „ambiguous names error". `Resolve` alege primul match (builtin → global → project), fără eroare de ambiguitate. Specul `specs/prompts/skills.md:18` și regula din `CLAUDE.md` confirmă comportamentul din cod.
-- Recomandare: corectarea header-ului (doar documentație).
+- Recomandare: corectarea header-ului (doar documentație). **DONE.**
 
 #### L5. `prompts/readme.md` depășit față de cod — `prompts/readme.md:86`, `:88-89` vs `internal/prompt/prompt.go:67-68`, `:96-105`
 - Defect 1: `readme.md:86` spune că `{SESSION_DIR}` se citește „live at render time". Codul face snapshot o dată per build (`prompt.go:67`, `sessionFolderValue` la `:96-105`).
 - Defect 2: `readme.md:88-89` cere „the selected `sysprompt.{os}.md`". Nu există astfel de fișiere; `prompt.go:443` folosește `sysprompt.md`.
-- Recomandare: actualizarea `prompts/readme.md` (doc only).
+- Recomandare: actualizarea `prompts/readme.md` (doc only). **DONE.**
 
 #### L6. Logică de citire a unei linii duplicată — `firstrun.go:34-41` și `:51-57`
 - Defect: `ReadLine` și `readLine` din `Choose` au aceeași logică (`ReadString('\n')`, `TrimSpace`, tratarea EOF). Nu e un bug, dar e duplicare evitabilă.
-- Recomandare: `Choose` să apeleze `f.ReadLine("")` sau un helper comun; fără abstracție nouă.
+- Recomandare: `Choose` să apeleze `f.ReadLine("")` sau un helper comun; fără abstracție nouă. **DONE.**
 
 #### L7. Citire nelimitată a corpului de răspuns la erori și redirect-uri — `internal/update/update.go:260`, `:263`, `:528`, `:574`
 - Defect: `io.Copy(io.Discard, resp.Body)` fără `LimitReader` pe căile de eroare și pe răspunsul de succes al `releases/latest`. Limitată doar de timeout-ul de 30 s (`:164`).
 - Scenariu: un server care trimite corp mare pe o eroare consumă bandă și CPU până la expirarea timeout-ului.
-- Recomandare: `io.CopyN` sau `io.LimitReader` cu cap mic (de ex. 64 KB), consistent cu `downloadBytes`.
+- Recomandare: `io.CopyN` sau `io.LimitReader` cu cap mic (de ex. 64 KB), consistent cu `downloadBytes`. **DONE.**
 
 #### L8. Verificarea cheii de semnare se face după build-ul complet — `scripts/release.sh:61-74` (build), `:80-84` (verificare cheie)
 - Defect: lipsa `BLAZEAI_RELEASE_KEY` se detectează abia după compilarea și împachetarea tuturor țintelor.
 - Scenariu: un release cu cheie lipsă pierde minute de build până la eroare; nu corupe nimic (`dist/` nu e creat până la `mv`).
-- Recomandare: mutarea verificării la începutul scriptului, lângă celelalte verificări de mediu.
+- Recomandare: mutarea verificării la începutul scriptului, lângă celelalte verificări de mediu. **DONE.**
 
 #### L9. Citire cu `Lstat` urmată de `Open` (TOCTOU) — `internal/skills/skills.go:246` și `:253`; `internal/prompt/prompt.go:228-239`
 - Defect: între verificarea „regular file" și deschidere, fișierul poate fi înlocuit cu un symlink. Verificarea nu e atomică.
 - Scenariu: necesită scriere locală în `app_home` sau în directorul de proiect de către un alt proces; impact: citirea unui fișier din afara directorului intenționat. Gravitate mică în modelul de amenințare al unui single-user.
-- Recomandare: `os.Open` urmat de `f.Stat()` (verificare pe descriptor), fără `Lstat` separat. De aplicat doar dacă Main consideră relevant modelul de amenințare.
+- Recomandare: `os.Open` urmat de `f.Stat()` (verificare pe descriptor), fără `Lstat` separat. De aplicat doar dacă Main consideră relevant modelul de amenințare. **DONE.**
 
 ### Neverificate
 

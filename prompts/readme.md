@@ -83,10 +83,10 @@ limits, and splits the file at the markers into raw `{USER_INFO}` and
 | `{AGENTS_CONTENT}` | Optional project directives (`AGENTS.md`, else `CLAUDE.md`) after variable expansion (raw) | Missing or empty resolves empty; template `[PROJECT DIRECTIVES]` heading still renders |
 | `{SKILL_DIR}` | Per-skill directory expansion before `load_skill` returns a body | Real disk directory for global/project skills; empty for builtin skills |
 | `{PROJECT_STORAGE_DIR}` | Blaze storage dir for the current work dir (`{APP_HOME}/projects/<sanitized work dir>`, from `Builder.WorkDir`) | Computed only when the placeholder appears; app-home errors fail the build |
-| `{SESSION_DIR}` | Current session folder from `Builder.Session.Folder`, read live at render time (folder renames on auto-name apply) | `NULL` when no session is bound or its folder is empty |
+| `{SESSION_DIR}` | Current session folder from `Builder.Session.Folder`, snapshotted once per build at `Build`/`BuildRuntimePart` entry (folder renames during a build not reflected) | `NULL` when no session is bound or its folder is empty |
 
-Required embedded sources are `sysprompt.md`, the selected
-`sysprompt.{os}.md`, and the selected main-runtime transport prompt. Missing
+Required embedded sources are `sysprompt.md` and the selected
+main-runtime transport prompt. Missing
 required sources or required runtime values fail prompt construction. Optional
 source files, optional dynamic data, and optional extra template values resolve
 to empty content; template headings/labels still render. The builder does not

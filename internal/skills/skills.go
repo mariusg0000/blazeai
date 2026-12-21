@@ -4,7 +4,7 @@
 // subdirectory layout: <dir>/<name>/skill.md. Skills are keyed with scope prefix:
 // builtin/name, global/name, project/name.
 // Skill files are plain text: the entire (trimmed) file content is the body.
-// Resolution: unqualified names resolve if unique across scopes; ambiguous names error.
+// Resolution: unqualified names resolve builtin -> global -> project, first match wins; prefixed names require exact match.
 // Layer: skill management. Dependencies: internal/platform.
 package skills
 
@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/mariusg0000/blazeai/internal/platform"
 )
@@ -243,18 +244,21 @@ func SortedNames(skills map[string]*Skill) []string {
 // readSkillFile reads a disk skill file with a size cap.
 // Symlinks and non-regular files are errors; oversize files are errors.
 func readSkillFile(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("not a regular file")
+		}
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular file")
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxSkillFileBytes+1))
 	if err != nil {
 		return nil, err

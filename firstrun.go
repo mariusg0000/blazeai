@@ -31,13 +31,21 @@ type firstRunPrompter struct {
 
 func (f *firstRunPrompter) Print(text string) { fmt.Fprintln(f.out, text) }
 
-func (f *firstRunPrompter) ReadLine(prompt string) (string, error) {
-	fmt.Fprint(f.out, prompt)
+func (f *firstRunPrompter) readLineRaw() (string, error) {
 	line, err := f.reader.ReadString('\n')
 	if err != nil && line == "" {
-		return "", fmt.Errorf("cannot read input: %w", err)
+		return "", err
 	}
 	return strings.TrimSpace(line), nil
+}
+
+func (f *firstRunPrompter) ReadLine(prompt string) (string, error) {
+	fmt.Fprint(f.out, prompt)
+	line, err := f.readLineRaw()
+	if err != nil {
+		return "", fmt.Errorf("cannot read input: %w", err)
+	}
+	return line, nil
 }
 
 // Choose shows the numbered picker on the first-run output and input.
@@ -48,13 +56,7 @@ func (f *firstRunPrompter) Choose(title string, items []connect.Choice, current 
 	for i, it := range items {
 		pickItems[i] = console.PickItem{Label: it.Label, Detail: it.Detail}
 	}
-	readLine := func() (string, error) {
-		line, err := f.reader.ReadString('\n')
-		if err != nil && line == "" {
-			return "", err
-		}
-		return strings.TrimSpace(line), nil
-	}
+	readLine := f.readLineRaw
 	idx, err := console.Pick(f.out, readLine, title, pickItems, current, firstRunWidth())
 	if errors.Is(err, console.ErrPickCancelled) {
 		return 0, connect.ErrCancelled

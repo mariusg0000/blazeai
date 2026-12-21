@@ -16,6 +16,8 @@ Final report = `worker_done` answer only (done or followup); never write it to a
 
 {PROFILE_RULES}
 
+[SKILLS]
+
 {WORKER_SKILLS}[REQUEST]
 
 {REQUEST}

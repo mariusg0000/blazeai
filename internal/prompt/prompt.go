@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/mariusg0000/blazeai/internal/helpers"
 	"github.com/mariusg0000/blazeai/internal/platform"
@@ -62,7 +63,7 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 //	Worker — renders the embedded worker prompt (prompts/worker.md) instead of the main prompt;
 //	Request — worker task text substituted for {REQUEST} in worker mode;
 //	Rules — profile rules substituted for {PROFILE_RULES} in worker mode (trimmed, template variables expanded);
-//	WorkerSkills — stored resolved skill ids for worker children, rendered in [SKILLS] in stored order (empty = no section);
+//	WorkerSkills — stored resolved skill ids for worker children, rendered in [SKILLS] in stored order (empty renders empty under the template heading);
 //	HelperLookup — binary lookup function for helper detection (injectable for tests);
 //	Session — current session for {SESSION_DIR}; Folder is snapshotted once at Build/BuildRuntimePart entry (see sessionFolder) so one build never mixes pre/post-AutoName values; nil or empty Folder renders NULL;
 //	SkillCatalogURL — configured skill catalog URL injected as {SKILL_CATALOG_URL}; empty renders NULL.
@@ -218,24 +219,24 @@ func readFileRequiredFS(fsys fs.FS, name string, missingErr error) (string, erro
 // readFileOptional reads a file from disk. Missing files return empty string.
 // Symlinks, non-regular files, and files over maxPromptFileBytes are errors.
 func readFileOptional(path string) (string, error) {
-	info, err := os.Lstat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
+		if errors.Is(err, syscall.ELOOP) {
+			return "", fmt.Errorf("cannot read %s: not a regular file", path)
 		}
-		return "", fmt.Errorf("cannot read %s: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("cannot read %s: not a regular file", path)
-	}
-	f, err := os.Open(path)
-	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
 		}
 		return "", fmt.Errorf("cannot read %s: %w", path, err)
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("cannot read %s: not a regular file", path)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxPromptFileBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("cannot read %s: %w", path, err)
@@ -279,6 +280,7 @@ func (b *Builder) buildSkillsSection() (string, error) {
 	var section strings.Builder
 
 	// Surface compatibility diagnostics first, before any valid skills.
+	// Exception: the [SKILL COMPATIBILITY DIAGNOSTICS] heading is generated here (conditional; cannot live in the static template).
 	if len(diags) > 0 {
 		section.WriteString("\n[SKILL COMPATIBILITY DIAGNOSTICS]\n\n")
 		section.WriteString("Unparseable legacy skills found. Use `load_skill skill-crud` to fix them.\n\n")
@@ -331,7 +333,7 @@ func displaySkillName(id string) string {
 }
 
 // buildWorkerSkillsSection renders stored worker skill ids as the [SKILLS] section value.
-// WHAT: Empty ids render "" so the placeholder and its section vanish byte-for-byte; otherwise heading, then each display-name line (displaySkillName, as in the main [SKILLS] list) plus body (RenderSkillBody, {SKILL_DIR} expanded), blank-line separated, trailing blank line. Stored ids stay canonical; only the rendered line is display form.
+// WHAT: Empty ids render "" (the template [SKILLS] heading still renders empty); otherwise each display-name line (displaySkillName, as in the main [SKILLS] list) plus body (RenderSkillBody, {SKILL_DIR} expanded), blank-line separated, trailing blank line; the template owns the [SKILLS] heading. Stored ids stay canonical; only the rendered line is display form.
 // HOW: Discovers skills fresh on every call and looks up stored ids; an undiscoverable id is an error naming it. Inserted text is substituted verbatim via template values, never rescanned.
 func (b *Builder) buildWorkerSkillsSection() (string, error) {
 	if len(b.WorkerSkills) == 0 {
@@ -353,7 +355,7 @@ func (b *Builder) buildWorkerSkillsSection() (string, error) {
 		}
 		entries = append(entries, displaySkillName(id)+"\n"+body)
 	}
-	return "[SKILLS]\n\n" + strings.Join(entries, "\n\n") + "\n\n", nil
+	return strings.Join(entries, "\n\n") + "\n\n", nil
 }
 
 // RenderSkillBody expands variables in a parsed skill body for tool loading.
@@ -405,18 +407,8 @@ func splitUserInfoSections(content string) (info, rules string) {
 	return strings.Join(infoLines, "\n"), strings.Join(rulesLines, "\n")
 }
 
-// wrapDataBlock frames non-empty untrusted file content as a quoted data block.
-// Empty content stays empty; non-empty content is returned verbatim between marker lines.
-func wrapDataBlock(label, content string) string {
-	if content == "" {
-		return ""
-	}
-	return "--- BEGIN DATA: " + label + " ---\n" + content + "\n--- END DATA: " + label + " ---"
-}
-
 // BuildRuntimePart assembles the runtime prompt part from all disk sources.
-// Dynamic values are raw content, except user info/rules/directives, which
-// wrapDataBlock frames as data blocks; templates own headings.
+// Dynamic values are raw content; templates own headings.
 // Main prompts also include optional user information; child prompts
 // deliberately do not inspect that app-home source.
 func (b *Builder) BuildRuntimePart() (string, error) {
@@ -551,9 +543,9 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		"WORKERS_AVAILABLE":      workersAvailable,
 		"OS":                     string(b.OS),
 		"TRANSPORT_NAME":         strings.TrimSpace(b.TransportName),
-		"AGENTS_CONTENT":         wrapDataBlock("PROJECT DIRECTIVES", agents),
-		"USER_INFO":              wrapDataBlock("USER INFO", userInfo),
-		"USER_RULES":             wrapDataBlock("USER RULES", userRules),
+		"AGENTS_CONTENT":         agents,
+		"USER_INFO":              userInfo,
+		"USER_RULES":             userRules,
 		"REQUEST":                strings.TrimSpace(b.Request),
 		"PROFILE_RULES":          profileRules,
 		"WORKER_SKILLS":          workerSkills,

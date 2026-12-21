@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 
 import httpx2
 from mcp import Client, StdioServerParameters
@@ -21,6 +22,9 @@ from mcp.client.streamable_http import streamable_http_client
 USAGE = "usage: client.py tools [<tool>] | client.py call <tool> '<json-object>'|@<file>|-"
 STDIO_KEYS = {"transport", "command", "args", "env"}
 HTTP_KEYS = {"transport", "url", "headers"}
+# Image files persist for LLM consumption after this process exits; stale files swept after 1h.
+MCP_IMAGE_PREFIX = "blazeai-mcp-image-"
+MCP_IMAGE_RETENTION_SECONDS = 3600
 
 
 class ConfigError(Exception):
@@ -121,14 +125,33 @@ def tool_line(tool):
     return line + " — " + first if first else line
 
 
+def sweep_stale_images():
+    tmpdir = tempfile.gettempdir()
+    cutoff = time.time() - MCP_IMAGE_RETENTION_SECONDS
+    try:
+        names = os.listdir(tmpdir)
+    except OSError:
+        return
+    for name in names:
+        if not name.startswith(MCP_IMAGE_PREFIX):
+            continue
+        path = os.path.join(tmpdir, name)
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.unlink(path)
+        except OSError:
+            continue
+
+
 def content_text(result):
+    sweep_stale_images()
     parts = []
     for block in result.content:
         if block.type == "text":
             parts.append(block.text)
         elif block.type == "image":
             suffix = ".png" if block.mime_type == "image/png" else ".jpg" if block.mime_type == "image/jpeg" else ".bin"
-            fd, path = tempfile.mkstemp(suffix=suffix)
+            fd, path = tempfile.mkstemp(prefix=MCP_IMAGE_PREFIX, suffix=suffix)
             with os.fdopen(fd, "wb") as f:
                 f.write(base64.b64decode(block.data))
             parts.append("[image saved: " + path + "]")

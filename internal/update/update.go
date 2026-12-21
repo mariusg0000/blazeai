@@ -161,7 +161,9 @@ func (opts Options) client() *http.Client {
 	if opts.HTTPClient != nil {
 		return opts.HTTPClient
 	}
-	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 30 * time.Second
+	return &http.Client{Transport: tr, CheckRedirect: checkRedirect}
 }
 
 func checkRedirect(req *http.Request, via []*http.Request) error {
@@ -257,10 +259,10 @@ func resolveLatest(ctx context.Context, client *http.Client, loc string) (string
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return "", zero, fmt.Errorf("latest release %s: unexpected status %s", loc, resp.Status)
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.Request == nil || resp.Request.URL == nil {
 		return "", zero, fmt.Errorf("latest release %s: no final URL", loc)
 	}
@@ -525,7 +527,7 @@ func downloadToFile(ctx context.Context, client *http.Client, url string, dst *o
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return "", fmt.Errorf("download asset: unexpected status %s", resp.Status)
 	}
 	h := sha256.New()
@@ -571,7 +573,7 @@ func downloadBytes(ctx context.Context, client *http.Client, url string) ([]byte
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil, fmt.Errorf("unexpected status %s", resp.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumsBytes+1))

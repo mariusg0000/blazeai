@@ -913,3 +913,34 @@ func TestCheckNonexistentExecutableFails(t *testing.T) {
 	}
 	assertNoTempLeftovers(t, dir)
 }
+
+func TestDefaultClientHasNoTotalTimeout(t *testing.T) {
+	c := Options{}.client()
+	if c.Timeout != 0 {
+		t.Fatalf("Timeout = %v, want 0", c.Timeout)
+	}
+	tr, ok := c.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Transport = %T, want *http.Transport", c.Transport)
+	}
+	if tr.ResponseHeaderTimeout != 30*time.Second {
+		t.Fatalf("ResponseHeaderTimeout = %v, want 30s", tr.ResponseHeaderTimeout)
+	}
+	if c.CheckRedirect == nil {
+		t.Fatal("CheckRedirect = nil, want non-nil")
+	}
+	allowed, err := url.Parse("https://github.com/mariusg0000/blazeai/releases/latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckRedirect(&http.Request{URL: allowed}, nil); err != nil {
+		t.Fatalf("CheckRedirect allowed host = %v, want nil", err)
+	}
+	disallowed, err := url.Parse("https://evil.example.com/path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckRedirect(&http.Request{URL: disallowed}, nil); err == nil {
+		t.Fatal("CheckRedirect disallowed host = nil, want error")
+	}
+}

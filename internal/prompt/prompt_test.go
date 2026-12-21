@@ -416,8 +416,8 @@ func TestBuildRuntimePartRendersUserSources(t *testing.T) {
 		t.Fatalf("BuildRuntimePart() error: %v", err)
 	}
 
-	infoBlock := "[USER INFORMATION]\n--- BEGIN DATA: USER INFO ---\nAda Lovelace prefers concise answers.\nlimba: romana\n--- END DATA: USER INFO ---"
-	rulesBlock := "[USER RULES]\n--- BEGIN DATA: USER RULES ---\nAlways use metric units.\n--- END DATA: USER RULES ---"
+	infoBlock := "[USER INFORMATION]\nAda Lovelace prefers concise answers.\nlimba: romana"
+	rulesBlock := "[USER RULES]\nAlways use metric units."
 	if !strings.Contains(result, infoBlock) {
 		t.Fatalf("user information block missing or changed:\n%s", result)
 	}
@@ -458,7 +458,7 @@ func TestBuildRuntimePartOmitsAbsentUserSources(t *testing.T) {
 			if !strings.Contains(result, "[USER INFORMATION]\n\n[USER RULES]\n\n[PROJECT DIRECTIVES]") {
 				t.Fatalf("empty user source headings/content mismatch:\n%s", result)
 			}
-			for _, text := range []string{"source: user/user-info.md", "--- BEGIN DATA: USER INFO ---", "--- END DATA: USER INFO ---", "--- BEGIN DATA: USER RULES ---", "--- END DATA: USER RULES ---", "authority:", "interpretation:"} {
+			for _, text := range []string{"source: user/user-info.md", "authority:", "interpretation:"} {
 				if strings.Contains(result, text) {
 					t.Fatalf("empty or absent user source rendered %q", text)
 				}
@@ -1114,8 +1114,8 @@ func TestProjectDirectivesAgentsPrecedence(t *testing.T) {
 	writeFile(t, filepath.Join(workDir, "CLAUDE.md"), "claude rules secret")
 
 	result := buildProjectDirectives(t, promptsFS, workDir)
-	if !strings.Contains(result, "[PROJECT DIRECTIVES]\n--- BEGIN DATA: PROJECT DIRECTIVES ---\nagents rules secret\n--- END DATA: PROJECT DIRECTIVES ---") || strings.Contains(result, "claude rules secret") {
-		t.Fatalf("expected only AGENTS.md content in data block, got: %s", result)
+	if !strings.Contains(result, "[PROJECT DIRECTIVES]\nagents rules secret") || strings.Contains(result, "claude rules secret") {
+		t.Fatalf("expected only AGENTS.md content in project directives, got: %s", result)
 	}
 }
 
@@ -1135,8 +1135,8 @@ func TestProjectDirectivesClaudeFallback(t *testing.T) {
 func TestProjectDirectivesNone(t *testing.T) {
 	promptsFS, _ := setupTestDirs(t)
 	result := buildProjectDirectives(t, promptsFS, t.TempDir())
-	if !strings.Contains(result, "[PROJECT DIRECTIVES]\n\nUnknown var") || strings.Contains(result, "--- BEGIN DATA: PROJECT DIRECTIVES ---") || strings.Contains(result, "--- END DATA: PROJECT DIRECTIVES ---") {
-		t.Fatalf("expected empty project directives without data markers, got: %s", result)
+	if !strings.Contains(result, "[PROJECT DIRECTIVES]\n\nUnknown var") {
+		t.Fatalf("expected empty project directives, got: %s", result)
 	}
 }
 
@@ -1306,7 +1306,7 @@ func TestBuildRuntimePartCompatDiag(t *testing.T) {
 
 // TestBuildRuntimePartWorkerSkills verifies stored ids render a [SKILLS] section after
 // [PROFILE RULES] and before [REQUEST], each id line followed by its RenderSkillBody
-// output ({SKILL_DIR} expanded), in stored order; no ids render no section at all.
+// output ({SKILL_DIR} expanded), in stored order; no ids render the template heading empty.
 func TestBuildRuntimePartWorkerSkills(t *testing.T) {
 	_, workDir := setupTestDirs(t)
 	appHome, err := platform.AppHome()
@@ -1317,7 +1317,7 @@ func TestBuildRuntimePartWorkerSkills(t *testing.T) {
 	writeFile(t, filepath.Join(appHome, "skills", "b", "skill.md"), "Body B\n")
 
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "worker.md"), "[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n")
+	writeFile(t, filepath.Join(root, "worker.md"), "[PROFILE RULES]\n\n{PROFILE_RULES}\n\n[SKILLS]\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n")
 	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", Rules: "rule", WorkerSkills: []string{"global/a", "global/b"}}
 	result, err := b.BuildRuntimePart()
 	if err != nil {
@@ -1345,17 +1345,14 @@ func TestBuildRuntimePartWorkerSkills(t *testing.T) {
 		t.Fatalf("rebuilt worker prompt differs:\nfirst:\n%s\nsecond:\n%s", result, again)
 	}
 
-	// No skills: section completely absent, output byte-identical to the pre-skills rendering.
+	// No skills: template [SKILLS] heading renders empty.
 	b.WorkerSkills = nil
 	result, err = b.BuildRuntimePart()
 	if err != nil {
 		t.Fatalf("BuildRuntimePart() no skills error: %v", err)
 	}
-	if want := "[PROFILE RULES]\n\nrule\n\n[REQUEST]\ntask\n"; result != want {
+	if want := "[PROFILE RULES]\n\nrule\n\n[SKILLS]\n\n[REQUEST]\ntask\n"; result != want {
 		t.Fatalf("no-skills worker prompt = %q, want %q", result, want)
-	}
-	if strings.Contains(result, "[SKILLS]") {
-		t.Fatalf("no-skills worker prompt contains [SKILLS]:\n%s", result)
 	}
 }
 
@@ -1375,7 +1372,7 @@ func TestBuildRuntimePartWorkerSkillMissing(t *testing.T) {
 func TestBuildRuntimePartWorkerBuiltinSkill(t *testing.T) {
 	_, workDir := setupTestDirs(t)
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "worker.md"), "{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n")
+	writeFile(t, filepath.Join(root, "worker.md"), "[SKILLS]\n\n{WORKER_SKILLS}[REQUEST]\n{REQUEST}\n")
 	builtin := fstest.MapFS{"bskill.md": &fstest.MapFile{Data: []byte("Builtin body.\n")}}
 	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: builtin, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", WorkerSkills: []string{"builtin/bskill"}}
 	result, err := b.BuildRuntimePart()

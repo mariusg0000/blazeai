@@ -236,33 +236,28 @@ func TestProjectFolderNameEmptyAndRoot(t *testing.T) {
 	}
 }
 
-func TestBootstrapRemoveAllError(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("read-only directory does not block RemoveAll for root")
-	}
+func TestBootstrapPreservesLegacySessionsDir(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	home, err := AppHome()
 	if err != nil {
 		t.Fatalf("AppHome() unexpected error: %v", err)
 	}
-	legacy := filepath.Join(home, "sessions")
-	childDir := filepath.Join(legacy, "sub")
-	if err := os.MkdirAll(childDir, 0755); err != nil {
+	legacyFile := filepath.Join(home, "sessions", "file.txt")
+	if err := os.MkdirAll(filepath.Dir(legacyFile), 0755); err != nil {
 		t.Fatalf("create legacy fixture: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(childDir, "file.txt"), []byte("x"), 0644); err != nil {
+	if err := os.WriteFile(legacyFile, []byte("x"), 0644); err != nil {
 		t.Fatalf("write legacy fixture file: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(legacy, 0755) })
-	if err := os.Chmod(legacy, 0555); err != nil {
-		t.Fatalf("chmod legacy fixture: %v", err)
+	if err := Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap() unexpected error: %v", err)
 	}
-	err = Bootstrap()
-	if err == nil {
-		t.Fatal("Bootstrap() expected error on legacy sessions RemoveAll failure, got nil")
+	data, err := os.ReadFile(legacyFile)
+	if err != nil {
+		t.Fatalf("legacy sessions file after Bootstrap: %v", err)
 	}
-	if !strings.Contains(err.Error(), "cannot remove legacy sessions dir") {
-		t.Errorf("Bootstrap() error = %v, want contains 'cannot remove legacy sessions dir'", err)
+	if string(data) != "x" {
+		t.Errorf("legacy sessions file content = %q, want %q", data, "x")
 	}
 }
 

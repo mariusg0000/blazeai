@@ -22,6 +22,10 @@ for tool in go tar sha256sum mktemp; do
     exit 1
   fi
 done
+if [[ -z "${BLAZEAI_RELEASE_KEY:-}" || ! -f "$BLAZEAI_RELEASE_KEY" ]]; then
+  printf 'Release requires BLAZEAI_RELEASE_KEY set to an existing private key file\n' >&2
+  exit 1
+fi
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd -- "$repo_root"
@@ -77,10 +81,6 @@ done
   cd -- "$artifacts_dir"
   sha256sum *.tar.gz > checksums.txt
 )
-if [[ -z "${BLAZEAI_RELEASE_KEY:-}" || ! -f "$BLAZEAI_RELEASE_KEY" ]]; then
-  printf 'Release requires BLAZEAI_RELEASE_KEY set to an existing private key file\n' >&2
-  exit 1
-fi
 go run ./scripts/release-sign sign "$BLAZEAI_RELEASE_KEY" "$artifacts_dir/checksums.txt"
 mkdir -p -- "$repo_root/dist"
 mv -- "$artifacts_dir" "$output_dir"

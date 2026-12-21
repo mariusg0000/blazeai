@@ -13,7 +13,6 @@ import (
 	"image/color"
 	_ "image/gif"
 	"image/jpeg"
-	_ "image/jpeg"
 	_ "image/png"
 	"math"
 
@@ -30,11 +29,12 @@ const (
 //
 // WHAT:  Normalizes arbitrary JPEG/PNG/GIF bytes to bounded JPEG.
 // HOW:   Rejects data over maxImageBytes and images declaring over
-// maxImagePixels pixels (via DecodeConfig) before full decode, flattens
-// transparency onto an opaque white background, then longest-side
-// proportional scaling, rounded to nearest (min 1), CatmullRom.
-// GIF decodes first frame only (image.Decode), EXIF orientation is not
-// applied, and transparency is flattened onto a white background.
+// maxImagePixels pixels (via DecodeConfig) before full decode, then
+// longest-side proportional scaling, rounded to nearest (min 1),
+// CatmullRom. Transparency is flattened onto an opaque white
+// background in place (scaled dst or decoded img), with no full-size
+// copy. GIF decodes first frame only (image.Decode) and EXIF
+// orientation is not applied.
 // RETURNS: JPEG bytes; error if maxLong < 1, data or declared pixels exceed
 // the limits, or decoding fails.
 func ResizeToJPEG(data []byte, maxLong int) ([]byte, error) {
@@ -56,23 +56,62 @@ func ResizeToJPEG(data []byte, maxLong int) ([]byte, error) {
 		return nil, fmt.Errorf("cannot decode image: %w", err)
 	}
 	bounds := img.Bounds()
-	if opaque, ok := img.(interface{ Opaque() bool }); ok && !opaque.Opaque() {
-		flattened := image.NewRGBA(bounds)
-		draw.Draw(flattened, bounds, &image.Uniform{color.White}, image.Point{}, draw.Src)
-		draw.Draw(flattened, bounds, img, bounds.Min, draw.Over)
-		img = flattened
-	}
 	width := bounds.Dx()
 	height := bounds.Dy()
 
-	result := img
+	var result image.Image
 	if longest := max(width, height); longest > maxLong {
 		scale := float64(maxLong) / float64(longest)
 		newWidth := max(1, int(math.Round(float64(width)*scale)))
 		newHeight := max(1, int(math.Round(float64(height)*scale)))
 		dst := image.NewRGBA(image.Rect(0, 0, newWidth, newHeight))
 		draw.CatmullRom.Scale(dst, dst.Bounds(), img, bounds, draw.Src, nil)
+		// RGBA is premultiplied; flatten onto white in place: dst stores
+		// c*a/255, so over white c' = c*a/255 + (255-a).
+		for i := 0; i+3 < len(dst.Pix); i += 4 {
+			a := dst.Pix[i+3]
+			if a == 255 {
+				continue
+			}
+			if a == 0 {
+				dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2] = 255, 255, 255
+			} else {
+				for c := range 3 {
+					v := int(dst.Pix[i+c]) + 255 - int(a)
+					if v > 255 {
+						v = 255
+					}
+					dst.Pix[i+c] = uint8(v)
+				}
+			}
+			dst.Pix[i+3] = 255
+		}
 		result = dst
+	} else if opaque, ok := img.(interface{ Opaque() bool }); ok && !opaque.Opaque() {
+		// Flatten decoded img in place; RGBA() returns premultiplied
+		// 16-bit values, so adding 0xffff-a composites over white.
+		if setter, ok := img.(interface {
+			Set(x, y int, c color.Color)
+		}); ok {
+			for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+				for x := bounds.Min.X; x < bounds.Max.X; x++ {
+					r, g, b, a := img.At(x, y).RGBA()
+					if a == 0xffff {
+						continue
+					}
+					white := 0xffff - a
+					setter.Set(x, y, color.RGBA64{R: uint16(min(r+white, 0xffff)), G: uint16(min(g+white, 0xffff)), B: uint16(min(b+white, 0xffff)), A: 0xffff})
+				}
+			}
+			result = img
+		} else {
+			flattened := image.NewRGBA(bounds)
+			draw.Draw(flattened, bounds, &image.Uniform{color.White}, image.Point{}, draw.Src)
+			draw.Draw(flattened, bounds, img, bounds.Min, draw.Over)
+			result = flattened
+		}
+	} else {
+		result = img
 	}
 
 	var buf bytes.Buffer
