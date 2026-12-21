@@ -104,9 +104,12 @@ func ReadPrompt(positional []string, stdin io.Reader, stdinTerminal bool) (strin
 	case stdinTerminal:
 		return "", fmt.Errorf("no prompt: pass it as an argument or pipe it on stdin")
 	default:
-		data, err := io.ReadAll(stdin)
+		data, err := io.ReadAll(io.LimitReader(stdin, (1<<20)+1))
 		if err != nil {
 			return "", fmt.Errorf("cannot read prompt from stdin: %w", err)
+		}
+		if len(data) > 1<<20 {
+			return "", fmt.Errorf("cannot read prompt from stdin: stdin prompt exceeds 1 MiB limit")
 		}
 		prompt = string(data)
 	}

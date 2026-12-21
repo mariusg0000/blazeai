@@ -152,9 +152,6 @@ func webSearchDuckDuckGo(ctx context.Context, query string) ([]SearchResult, err
 		}
 	}
 	walk(doc)
-	if len(results) == 0 && !strings.Contains(string(body), "No results") {
-		return nil, blocked
-	}
 	return results, nil
 }
 

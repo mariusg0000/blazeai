@@ -956,7 +956,7 @@ func (c *Console) showStartupSplash() {
 	// Helpers section.
 	c.splashHeading("Helpers")
 	helperStatuses := helpers.Detect(helpers.DefaultLookup())
-	availableHelpers := helpers.Available(helperStatuses, c.Agent.WorkDir)
+	availableHelpers := helpers.Available(helperStatuses)
 	if len(availableHelpers) == 0 {
 		fmt.Fprintln(c.Out, "  (none)")
 	} else {

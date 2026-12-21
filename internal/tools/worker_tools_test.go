@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 const workerTestTask = "Read internal/tools/tools.go and report the tool names."
@@ -226,6 +227,28 @@ func TestWorkerReportName(t *testing.T) {
 		if got := WorkerReportName(in); got != want {
 			t.Errorf("WorkerReportName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestWorkerReportNameLengthCap(t *testing.T) {
+	tenWords := strings.TrimSpace(strings.Repeat(strings.Repeat("a", 30)+" ", 10))
+	for name, in := range map[string]string{
+		"single long word":  strings.Repeat("a", 300),
+		"ten 30-char words": tenWords,
+	} {
+		got := WorkerReportName(in)
+		if len(got) > 80 {
+			t.Errorf("%s: len = %d, want <= 80 (%q)", name, len(got), got)
+		}
+		if !utf8.ValidString(got) {
+			t.Errorf("%s: invalid UTF-8 %q", name, got)
+		}
+		if strings.HasSuffix(got, "-") {
+			t.Errorf("%s: trailing separator %q", name, got)
+		}
+	}
+	if got := WorkerReportName(strings.Repeat("a", 300)); got != strings.Repeat("a", 80) {
+		t.Errorf("single long word = %q, want 80-char truncation", got)
 	}
 }
 

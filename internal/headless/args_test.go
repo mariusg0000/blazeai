@@ -94,6 +94,17 @@ func TestReadPrompt(t *testing.T) {
 	}
 }
 
+func TestReadPromptStdinLimit(t *testing.T) {
+	got, err := ReadPrompt(nil, strings.NewReader(strings.Repeat("a", 1<<20)), false)
+	if err != nil || len(got) != 1<<20 {
+		t.Fatalf("ReadPrompt(1 MiB stdin) = len %d, %v, want accepted", len(got), err)
+	}
+	_, err = ReadPrompt(nil, strings.NewReader(strings.Repeat("a", (1<<20)+1)), false)
+	if err == nil || !strings.Contains(err.Error(), "stdin prompt exceeds 1 MiB limit") {
+		t.Fatalf("ReadPrompt(1 MiB+1 stdin) error = %v, want stdin prompt exceeds 1 MiB limit", err)
+	}
+}
+
 func TestReadPromptErrors(t *testing.T) {
 	tests := []struct {
 		name     string

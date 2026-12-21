@@ -230,6 +230,63 @@ func TestCheckFileUnchangedLostUpdate(t *testing.T) {
 	}
 }
 
+func TestReplaceBlockSymlinkRefused(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.txt")
+	if err := os.WriteFile(target, []byte("original"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	tool := NewReplaceBlockTool(func() string { return dir })
+	args, _ := json.Marshal(map[string]any{"file_path": link, "blocks": []rbPair{{"original", "changed"}}})
+	result := tool.Execute(context.Background(), args)
+	if !strings.Contains(result, "error") || !strings.Contains(result, link) || !strings.Contains(result, "is a symlink") {
+		t.Errorf("Execute() = %q, want symlink error naming %s", result, link)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("link = %v, %v; want intact symlink", info, err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "original" {
+		t.Errorf("target content = %q, want %q", data, "original")
+	}
+}
+
+func TestReplaceBlockTooLarge(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "big.txt")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxReadFileSize + 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tool := NewReplaceBlockTool(func() string { return dir })
+	args, _ := json.Marshal(map[string]any{"file_path": path, "blocks": []rbPair{{"x", "y"}}})
+	result := tool.Execute(context.Background(), args)
+	want := "file too large"
+	if !strings.Contains(result, want) || !strings.Contains(result, "limit") {
+		t.Errorf("Execute() = %q, want %q error", result, want)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != maxReadFileSize+1 {
+		t.Errorf("size = %d, want unchanged %d", info.Size(), maxReadFileSize+1)
+	}
+}
+
 func TestReplaceBlockParameters(t *testing.T) {
 	params := NewReplaceBlockTool(nil).Parameters()
 	if !json.Valid(params) {

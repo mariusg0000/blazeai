@@ -108,13 +108,13 @@ func DefaultLookup() LookupFunc {
 	return defaultLookup
 }
 
-// Available returns the relevant helpers that are currently installed.
+// Available returns the available helpers that are currently installed.
 //
-// WHAT:  Filters helper statuses down to available helpers relevant to the current project.
+// WHAT:  Filters helper statuses down to available helpers.
 // WHY:   Prompt rendering needs a stable data set, not a formatted section.
-// PARAMS: statuses — live helper detection results; workDir — current work folder.
+// PARAMS: statuses — live helper detection results.
 // RETURNS: []Status — sorted available helper statuses.
-func Available(statuses []Status, _ string) []Status {
+func Available(statuses []Status) []Status {
 	result := make([]Status, 0, len(statuses))
 	for _, s := range statuses {
 		if s.Available {

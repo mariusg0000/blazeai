@@ -104,7 +104,10 @@ func (t *WebFetchTool) Execute(ctx context.Context, args json.RawMessage) string
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Sprintf("error: HTTP %d for %s", resp.StatusCode, parsed.URL)
 	}
-	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType == "" || !strings.Contains(mediaType, "/") {
+		return "error: missing Content-Type header"
+	}
 	isHTML := mediaType == "text/html"
 	if !isHTML && !isPlainTextType(mediaType) {
 		return "error: unsupported content type " + mediaType
@@ -181,6 +184,21 @@ func findTitle(n *html.Node) string {
 	return ""
 }
 
+// visibleRawText is rawText skipping subtrees the main walk drops (webFetchDropped or hidden).
+func visibleRawText(n *html.Node) string {
+	if n.Type == html.TextNode {
+		return n.Data
+	}
+	if n.Type == html.ElementNode && (webFetchDropped[n.Data] || isHidden(n)) {
+		return ""
+	}
+	var b strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		b.WriteString(visibleRawText(c))
+	}
+	return b.String()
+}
+
 func rawText(n *html.Node) string {
 	if n.Type == html.TextNode {
 		return n.Data
@@ -251,7 +269,7 @@ func (r *htmlRenderer) walk(n *html.Node) {
 	switch {
 	case n.Data == "pre":
 		r.flush()
-		if text := strings.Trim(rawText(n), "\n"); strings.TrimSpace(text) != "" {
+		if text := strings.Trim(visibleRawText(n), "\n"); strings.TrimSpace(text) != "" {
 			r.blocks = append(r.blocks, text)
 		}
 	case len(n.Data) == 2 && n.Data[0] == 'h' && n.Data[1] >= '1' && n.Data[1] <= '6':

@@ -150,6 +150,9 @@ func countMatches(content, block string) []int {
 // WHAT:  Lost-update guard run immediately before the atomic write in Execute.
 // RETURNS: error wrapping the read failure, or a lost-update error on byte mismatch; nil when unchanged.
 func checkFileUnchanged(path string, original []byte) error {
+	if info, err := os.Stat(path); err == nil && info.Size() > maxReadFileSize {
+		return fmt.Errorf("file too large (%d bytes > %d bytes limit)", info.Size(), maxReadFileSize)
+	}
 	current, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("cannot read file %s: %w", path, err)
@@ -198,15 +201,21 @@ func (t *ReplaceBlockTool) Execute(ctx context.Context, args json.RawMessage) st
 		path = filepath.Join(t.workDir(), path)
 	}
 
+	originalInfo, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Sprintf("error: cannot read file %s: %v", path, err)
+	}
+	if originalInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Sprintf("error: %s is a symlink; use its target path instead", path)
+	}
+	if originalInfo.Size() > maxReadFileSize {
+		return fmt.Sprintf("error: file too large (%d bytes > %d bytes limit)", originalInfo.Size(), maxReadFileSize)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Sprintf("error: cannot read file %s: %v", path, err)
 	}
 	content := string(data)
-	originalInfo, err := os.Stat(path)
-	if err != nil {
-		return fmt.Sprintf("error: cannot stat file %s: %v", path, err)
-	}
 
 	if ctx != nil && ctx.Err() != nil {
 		return "aborted before writing by user"

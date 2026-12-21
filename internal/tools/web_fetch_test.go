@@ -76,6 +76,42 @@ func TestWebFetchHiddenElements(t *testing.T) {
 	}
 }
 
+func TestWebFetchPreSkipsDroppedSubtrees(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body><pre><script>SCRIPT-PRE-PAYLOAD</script>visible-script</pre><pre><span style="display:none">HIDDEN-PRE-PAYLOAD</span>visible-hidden</pre></body></html>`)
+	}))
+	defer srv.Close()
+	out := runWebFetch(t, srv.URL+"/page")
+	for _, want := range []string{"visible-script", "visible-hidden"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"SCRIPT-PRE-PAYLOAD", "HIDDEN-PRE-PAYLOAD"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("output contains %q:\n%s", bad, out)
+		}
+	}
+}
+
+func TestWebFetchMissingContentType(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad" {
+			w.Header().Set("Content-Type", "%%%")
+		} else {
+			w.Header()["Content-Type"] = nil
+		}
+		fmt.Fprint(w, "body")
+	}))
+	defer srv.Close()
+	for _, path := range []string{"/missing", "/bad"} {
+		if out := runWebFetch(t, srv.URL+path); out != "error: missing Content-Type header" {
+			t.Errorf("%s = %q, want missing Content-Type error", path, out)
+		}
+	}
+}
+
 func TestWebFetchTypesAndErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

@@ -139,10 +139,6 @@ func RunOnce(ctx context.Context, cfg *config.Config, osType platform.OS, prompt
 	}
 	renderer := newRunLogRenderer(logFile)
 
-	retain := def.Retain
-	if retain < 1 {
-		retain = defaultRetain
-	}
 	// transientFolder is set once a non-persistent session folder may exist; finish removes it.
 	transientFolder := ""
 	finish := func(runErr error) error {
@@ -153,7 +149,7 @@ func RunOnce(ctx context.Context, cfg *config.Config, osType platform.OS, prompt
 		}
 		// Prune before the footer so a prune failure is reflected in it
 		// (and returned) instead of surfacing after an "ok" footer.
-		if pruneErr := pruneRunLogs(stateDir, retain); pruneErr != nil && runErr == nil {
+		if pruneErr := pruneRunLogs(stateDir, def.Retain); pruneErr != nil && runErr == nil {
 			runErr = pruneErr
 		}
 		if footerErr := renderer.writeFooter(runErr, time.Since(start)); footerErr != nil {

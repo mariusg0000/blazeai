@@ -245,8 +245,9 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 	}
 	timeouts := make(chan *runningRun, timeoutCap)
 
+	tick := nextMinuteBoundary(time.Now())
+
 	for {
-		tick := nextMinuteBoundary(time.Now())
 		timer := time.NewTimer(time.Until(tick))
 		select {
 		case <-ctx.Done():
@@ -274,6 +275,7 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 				alive[name] = true
 			}
 			due, skipped := dueDefinitions(defs, tick, alive)
+			tick = tick.Add(time.Minute)
 			for _, def := range skipped {
 				journalf("%s skipped, previous run still active", def.Name)
 			}
@@ -315,11 +317,7 @@ func RunScheduler(ctx context.Context, cfg *config.Config) error {
 				if err := appendTimeoutFooter(logPath, run.def.Timeout, time.Since(run.start)); err != nil {
 					journalf("%s: %s", run.def.Name, err)
 				}
-				retain := run.def.Retain
-				if retain < 1 {
-					retain = defaultRetain
-				}
-				if err := pruneRunLogs(stateDir, retain); err != nil {
+				if err := pruneRunLogs(stateDir, run.def.Retain); err != nil {
 					journalf("%s: %s", run.def.Name, err)
 				}
 			}

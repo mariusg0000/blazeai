@@ -141,6 +141,38 @@ func TestRendererFooterFailed(t *testing.T) {
 	}
 }
 
+func TestRendererFooterMultilineErrorSingleLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRunLogRenderer(f)
+	r.writeFooter(errors.Join(errors.New("first\nline"), errors.New("second\r\nline\rthird")), time.Second)
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errorLines := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "error:") {
+			errorLines++
+			if line != "error: first line second line third" {
+				t.Errorf("error line = %q, want flattened single line", line)
+			}
+		}
+	}
+	if errorLines != 1 {
+		t.Errorf("error: line count = %d, want 1:\n%s", errorLines, data)
+	}
+	if !hasFinalFooter(data) {
+		t.Errorf("hasFinalFooter() = false for flattened footer:\n%s", data)
+	}
+}
+
 func TestRendererWriteFailureSurfacesInFooter(t *testing.T) {
 	// Closed-file seam: writes fail, the first error is recorded, and the
 	// footer (written after swapping in a good file) must not claim ok.

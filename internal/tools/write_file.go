@@ -120,7 +120,10 @@ func (t *WriteFileTool) Execute(ctx context.Context, args json.RawMessage) strin
 	}
 
 	perm := os.FileMode(0644)
-	if info, err := os.Stat(path); err == nil {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Sprintf("error: %s is a symlink; use its target path instead", path)
+		}
 		perm = info.Mode().Perm()
 	} else if !os.IsNotExist(err) {
 		return fmt.Sprintf("error: cannot write file %s: %v", path, err)

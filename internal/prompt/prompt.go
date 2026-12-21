@@ -372,7 +372,7 @@ func (b *Builder) RenderSkillBody(skill *skills.Skill) (string, error) {
 // Returns raw comma-joined installed helper names for injection into the prompt template;
 // templates own the installed label.
 func (b *Builder) buildHostHelpersSection(statuses []helpers.Status) string {
-	available := helpers.Available(statuses, b.WorkDir)
+	available := helpers.Available(statuses)
 	names := make([]string, len(available))
 	for i, s := range available {
 		names[i] = s.Name

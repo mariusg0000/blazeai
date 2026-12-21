@@ -69,7 +69,7 @@ func TestDetectErrDotAvailable(t *testing.T) {
 // TestAvailableCoreHelpers verifies available core helpers appear when detected.
 func TestAvailableCoreHelpers(t *testing.T) {
 	statuses := Detect(fakeLookup([]string{"xh", "rg", "fd", "jq", "git", "pandoc", "sqlite3"}))
-	available := Available(statuses, "/tmp")
+	available := Available(statuses)
 	if len(available) != 7 {
 		t.Fatalf("Available() returned %d helpers, want 7", len(available))
 	}

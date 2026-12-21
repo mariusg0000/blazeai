@@ -332,3 +332,31 @@ func TestWriteFilePermissionDeniedDir(t *testing.T) {
 		t.Errorf("Execute() = %q, want error for permission denied", result)
 	}
 }
+
+func TestWriteFileSymlinkRefused(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.txt")
+	if err := os.WriteFile(target, []byte("original"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	tool := NewWriteFileTool(func() string { return dir })
+	args, _ := json.Marshal(map[string]string{"file_path": link, "content": "changed"})
+	result := tool.Execute(context.Background(), args)
+	if !strings.Contains(result, "error") || !strings.Contains(result, link) || !strings.Contains(result, "is a symlink") {
+		t.Errorf("Execute() = %q, want symlink error naming %s", result, link)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("link = %v, %v; want intact symlink", info, err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "original" {
+		t.Errorf("target content = %q, want %q", data, "original")
+	}
+}

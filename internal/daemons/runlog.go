@@ -167,7 +167,7 @@ func (r *runLogRenderer) writeFooter(err error, duration time.Duration) error {
 	sb.WriteString("--- footer ---\n")
 	if footerErr != nil {
 		sb.WriteString("status: failed\n")
-		sb.WriteString(fmt.Sprintf("error: %s\n", footerErr.Error()))
+		sb.WriteString(fmt.Sprintf("error: %s\n", strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(footerErr.Error())))
 		sb.WriteString(fmt.Sprintf("duration: %s\n", duration))
 		sb.WriteString(fmt.Sprintf("tokens: prompt=%d cached=%d uncached=%d\n", r.lastPrompt, r.lastCached, r.lastUncached))
 		sb.WriteString("exit: 1\n")

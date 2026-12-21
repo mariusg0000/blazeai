@@ -46,8 +46,7 @@ func TestSearchDuckDuckGo(t *testing.T) {
 
 func TestSearchDuckDuckGoBlocked(t *testing.T) {
 	for name, h := range map[string]http.HandlerFunc{
-		"202":       func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) },
-		"challenge": func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "<html>please verify</html>") },
+		"202": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			withDDG(t, h)
@@ -60,10 +59,16 @@ func TestSearchDuckDuckGoBlocked(t *testing.T) {
 }
 
 func TestSearchDuckDuckGoNoResults(t *testing.T) {
-	withDDG(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "<html>No results.</html>") })
+	withDDG(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "<html><body><p>nothing here</p></body></html>")
+	})
 	got, err := Search(context.Background(), "duckduckgo", "", "q", 5)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %v, %v", got, err)
+	}
+	tool := NewWebSearchTool(func() (string, string) { return "duckduckgo", "" })
+	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","query":"q"}`)); out != "no results" {
+		t.Fatalf("tool out = %q, want no results", out)
 	}
 }
 

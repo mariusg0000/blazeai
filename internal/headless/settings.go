@@ -67,9 +67,7 @@ func LoadSettings(cfg *config.Config, appHome, name string, workerSet bool) (Set
 	if err := def.Check(cfg, settings.Model); err != nil {
 		return Settings{}, fmt.Errorf("%s: %w", def.Path, err)
 	}
-	if def.Model != "" {
-		settings.Reasoning = def.Effort
-	} else if def.Effort != "" {
+	if def.Model != "" || def.Effort != "" {
 		settings.Reasoning = def.Effort
 	}
 	if def.MaxTurns != nil {

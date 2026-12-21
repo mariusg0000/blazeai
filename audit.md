@@ -322,19 +322,19 @@ Teste: doar numele funcțiilor din `internal/provider/*_test.go` și `internal/r
 - Locație: `internal/daemons/scheduler.go:249-251` (tick calculat din ceasul la fiecare iterație), `:296-302` (finish), `:326` (`cleanupTransientSession` → `os.RemoveAll`).
 - Defect: `tick := nextMinuteBoundary(time.Now())` se recalculează la începutul fiecărei iterații, nu se avansează din ținta timerului. Dacă procesarea unui eveniment (finish, timeout, reload, spawn) se termină după granița minutului, `nextMinuteBoundary` întoarce minutul următor, iar minutul curent nu mai e evaluat. `timer.Stop()` aruncă și o eventuală valoare deja livrată în `timer.C`.
 - Scenariu: un daemon non-persistent cu sesiune mare se termină la 10:00:59.8; `RemoveAll` durează 0.5 s; la 10:01:00.1 bucla calculează `tick = 10:02`. Daemon-urile programate pentru 10:01 nu pornesc și nu apare nicio linie în journal.
-- Recomandare: păstrează granița următoare ca stare a buclei și avansează-o doar când timerul s-a declanșat; `due` se calculează din acea valoare.
+- Recomandare: păstrează granița următoare ca stare a buclei și avansează-o doar când timerul s-a declanșat; `due` se calculează din acea valoare. **DONE.**
 
 #### 3. write_file și replace_block înlocuiesc un symlink cu fișier obișnuit
 - Locație: `internal/tools/write_file.go:123-128`; `internal/tools/replace_block.go:201-206`, `:258-263`; `internal/atomicfile/atomicfile.go` (`os.Rename` peste calea țintă; documentat: „an existing symlink at path is not followed but replaced”).
 - Defect: `os.Stat`/`os.ReadFile` urmăresc symlink-ul, dar scrierea atomică face rename peste calea symlink-ului. Link-ul dispare, ținta rămâne neschimbată, iar tool-ul răspunde `ok`. Specificația `specs/tools/tools.md` nu tratează symlink-urile.
 - Scenariu: `~/.bashrc` este symlink către `~/dotfiles/.bashrc`. `replace_block` pe `~/.bashrc` returnează `ok: 1 block(s) replaced`; `~/.bashrc` devine fișier obișnuit cu conținutul nou, iar `~/dotfiles/.bashrc` rămâne vechi. Modificarea se pierde la următoarea sincronizare.
-- Recomandare: rezolvă calea cu `filepath.EvalSymlinks` înainte de scriere (scrie în ținta reală) sau returnează eroare explicită pentru symlink. Completează specificația și adaugă test.
+- Recomandare: rezolvă calea cu `filepath.EvalSymlinks` înainte de scriere (scrie în ținta reală) sau returnează eroare explicită pentru symlink. Completează specificația și adaugă test. **DONE.**
 
 #### 4. Numele fișierului de raport worker poate depăși limita sistemului de fișiere
 - Locație: `internal/tools/worker_tools.go:143-145` (validare: doar „litere sau cifre”), `:176-184` (`WorkerReportName`, fără limită de lungime); `internal/runtime/agent_orchestration.go:663` (calea), `:633-635` (eroarea întoarsă părintelui).
 - Defect: `WorkerReportName` păstrează primele 10 cuvinte fără plafon de octeți. Un cuvânt de peste 255 de caractere sau zece cuvinte lungi depășesc `NAME_MAX`, iar `atomicfile.Write` eșuează.
 - Scenariu: worker-ul apelează `worker_done` cu `outcome` care conține un identificator lung de 300 de caractere. Raportul nu se salvează, `workerReportBody` întoarce eroare, iar rezultatul de succes al worker-ului se pierde.
-- Recomandare: limitează slug-ul în `WorkerReportName` la un plafon de octeți (de ex. 80), tăiat la limita de cuvânt; adaugă test cu outcome lung.
+- Recomandare: limitează slug-ul în `WorkerReportName` la un plafon de octeți (de ex. 80), tăiat la limita de cuvânt; adaugă test cu outcome lung. **DONE.**
 
 ### LOW
 
@@ -342,48 +342,48 @@ Teste: doar numele funcțiilor din `internal/provider/*_test.go` și `internal/r
 - Locație: `internal/daemons/runlog.go:170` (`error: %s`, scris brut), `:156-173`; `internal/daemons/run.go:151`, `:160` (`errors.Join`); `internal/daemons/scheduler.go:134-163` (`hasFinalFooter`), `:177-189`.
 - Defect: `hasFinalFooter` cere ca fiecare linie după marcaj să înceapă cu un prefix cunoscut. O continuare de eroare multi-linie nu respectă regula, deci footer-ul nu e recunoscut.
 - Scenariu: un turn eșuează cu eroare de furnizor care conține newline și apoi expiră timeout-ul. Scheduler-ul adaugă un al doilea footer `status: timeout`, iar logul are două footere.
-- Recomandare: aplatizează newline-urile din valoarea `error:` înainte de scriere, ca `journalf` (`scheduler.go:50-56`).
+- Recomandare: aplatizează newline-urile din valoarea `error:` înainte de scriere, ca `journalf` (`scheduler.go:50-56`). **DONE.**
 
 #### 6. Fallback mort: `retain < 1` → `defaultRetain`
 - Locație: `internal/daemons/scheduler.go:318-321`; `internal/daemons/run.go:142-145`.
 - Defect: `parseDefinition` garantează `retain >= 1` (`daemons.go:214`), deci ramura e moartă. CLAUDE.md interzice fallback-urile.
-- Recomandare: elimină ramurile. Dacă o `Definition` poate fi construită altfel, returnează eroare.
+- Recomandare: elimină ramurile. Dacă o `Definition` poate fi construită altfel, returnează eroare. **DONE.**
 
 #### 7. replace_block citește și recitește fișierul fără limită de dimensiune
 - Locație: `internal/tools/replace_block.go:201` (`os.ReadFile`), `:153` (`checkFileUnchanged`), `:205` (copie în `string`).
 - Defect: `read_file` limitează la 300 KB, `replace_block` nu are plafon. Un fișier de câțiva GB este încărcat integral, copiat ca string și reconstruit la splice; consumul de memorie crește de câteva ori.
-- Recomandare: plafon de dimensiune cu eroare explicită, ca în `read_file` (`read_file.go:237-243`).
+- Recomandare: plafon de dimensiune cu eroare explicită, ca în `read_file` (`read_file.go:237-243`). **DONE.**
 
 #### 8. web_fetch: blocul `<pre>` ocolește filtrul elementelor eliminate sau ascunse
 - Locație: `internal/tools/web_fetch.go:252-256` (`rawText` pe `<pre>`); filtrul se aplică doar la nodul `pre` (`:248`).
 - Defect: `rawText` include textul copiilor `<script>`, `<style>` și al elementelor ascunse, deși restul paginii le elimină.
 - Scenariu: `<pre><script>…</script></pre>` sau `<pre><span style="display:none">…</span></pre>` ajunge la model.
-- Recomandare: la `pre`, parcurge copiii cu aceeași regulă ca `walk` (`webFetchDropped`, `isHidden`).
+- Recomandare: la `pre`, parcurge copiii cu aceeași regulă ca `walk` (`webFetchDropped`, `isHidden`). **DONE.**
 
 #### 9. web_fetch: eroarea `mime.ParseMediaType` este ignorată
 - Locație: `internal/tools/web_fetch.go:107-110`.
 - Defect: fără `Content-Type`, `mediaType` este `""` și mesajul devine `error: unsupported content type ` (gol).
-- Recomandare: mesaj explicit pentru lipsa `Content-Type`.
+- Recomandare: mesaj explicit pentru lipsa `Content-Type`. **DONE.**
 
 #### 10. web_search: zero rezultate pot fi raportate ca „blocked”
 - Locație: `internal/tools/web_search.go:155-157`.
 - Defect: euristica caută textul `No results` în HTML. O pagină DDG fără rezultate, dar fără acest text (altă limbă, markup schimbat), produce eroarea „blocked or challenged” în loc de `no results`. Blocarea reală e deja detectată după status (`web_search.go:129-131`).
-- Recomandare: bazează clasificarea pe status; zero rezultate fără euristică text.
+- Recomandare: bazează clasificarea pe status; zero rezultate fără euristică text. **DONE.**
 
 #### 11. Promptul din stdin nu are limită
 - Locație: `internal/headless/args.go:107` (`io.ReadAll(stdin)`).
 - Defect: un flux de intrare mare intră integral în memorie și apoi în promptul LLM, fără plafon și fără mesaj clar.
-- Recomandare: plafon explicit cu eroare sau documentarea limitei.
+- Recomandare: plafon explicit cu eroare sau documentarea limitei. **DONE.**
 
 #### 12. Ramuri redundante pentru Reasoning
 - Locație: `internal/headless/settings.go:70-74`.
 - Defect: ambele ramuri fac `settings.Reasoning = def.Effort`; echivalent cu `if def.Model != "" || def.Effort != ""`.
-- Recomandare: simplifică.
+- Recomandare: simplifică. **DONE.**
 
 #### 13. Parametrul `workDir` din `helpers.Available` este ignorat
 - Locație: `internal/helpers/helpers.go:117` (`Available(statuses []Status, _ string)`); documentația spune „relevant to the current project”.
 - Defect: parametrul nu este folosit; contractul din comentariu nu corespunde implementării.
-- Recomandare: elimină parametrul sau implementează filtrarea și apelul.
+- Recomandare: elimină parametrul sau implementează filtrarea și apelul. **DONE.**
 
 ### Predhodente
 

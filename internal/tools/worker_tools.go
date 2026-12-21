@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
 // WorkerArgs is the single worker launch/resume payload.
@@ -172,7 +173,7 @@ func (t *WorkerDoneTool) FormatArgs(raw json.RawMessage) string {
 
 // WorkerReportName derives a report file name stem from a worker outcome.
 // WHAT: Lowercases the outcome, treats every run of characters outside [a-z0-9] as a separator, keeps the
-// first 10 words joined by '-'; returns "" when no word remains.
+// first 10 words joined by '-' capped at 80 bytes; returns "" when no word remains.
 func WorkerReportName(outcome string) string {
 	words := strings.FieldsFunc(strings.ToLower(outcome), func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
@@ -180,5 +181,25 @@ func WorkerReportName(outcome string) string {
 	if len(words) > 10 {
 		words = words[:10]
 	}
-	return strings.Join(words, "-")
+	var b strings.Builder
+	for _, w := range words {
+		if b.Len() == 0 && len(w) > 80 {
+			w = w[:80]
+			for len(w) > 0 && !utf8.ValidString(w) {
+				w = w[:len(w)-1]
+			}
+		}
+		extra := len(w)
+		if b.Len() > 0 {
+			extra++
+		}
+		if b.Len()+extra > 80 {
+			break
+		}
+		if b.Len() > 0 {
+			b.WriteByte('-')
+		}
+		b.WriteString(w)
+	}
+	return b.String()
 }
