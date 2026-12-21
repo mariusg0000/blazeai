@@ -35,6 +35,29 @@ const (
 // ErrMissingBody is returned when a skill file has no content.
 var ErrMissingBody = errors.New("skill missing body")
 
+// ErrInvalidSkillName is returned (as CompatDiag) when a disk skill directory name is invalid.
+var ErrInvalidSkillName = errors.New("invalid skill name")
+
+// validSkillName reports whether a disk skill directory name is safe to use as
+// skill ID/body key and print raw into the prompt: lowercase [a-z0-9-] only,
+// not starting/ending with '-', no "..", no ".md" suffix.
+// Deliberately NOT workerdef.ValidName: that pattern (^[A-Za-z0-9_-]+$) also
+// allows uppercase, '_', and leading '-', which this rule rejects.
+func validSkillName(name string) bool {
+	if name == "" || strings.HasSuffix(name, ".md") || strings.Contains(name, "..") {
+		return false
+	}
+	if strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") {
+		return false
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 // CompatDiag describes a legacy disk skill that could not be parsed.
 // The diagnostic preserves the file path and original parse error so the
 // runtime can report it while keeping valid skills loadable.
@@ -261,8 +284,11 @@ func readSkillFile(path string) ([]byte, error) {
 
 // discoverFromSubdirs reads skills from subdirectory layout: <dir>/<name>/skill.md.
 // Skills are stored with scope prefix as canonical ID (global/name or project/name).
-// Parse errors caused by empty skill files
-// are collected as compatibility diagnostics instead of failing fatally.
+// Parse errors caused by empty skill files, and invalid directory names
+// (validSkillName), are collected as compatibility diagnostics instead of failing fatally.
+// Symlink rule (consistent): a symlinked skill DIRECTORY is never followed and
+// is silently skipped (DirEntry.IsDir is false for symlinks); a symlinked
+// skill.md inside a real directory is rejected as non-regular by readSkillFile.
 func discoverFromSubdirs(root string, skills map[string]*Skill, scope Scope, diags *[]CompatDiag) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -278,6 +304,17 @@ func discoverFromSubdirs(root string, skills map[string]*Skill, scope Scope, dia
 		name := entry.Name()
 		skillDir := filepath.Join(root, name)
 		skillFile := filepath.Join(skillDir, "skill.md")
+		if !validSkillName(name) {
+			if diags != nil {
+				*diags = append(*diags, CompatDiag{
+					Path:  skillDir,
+					Name:  name,
+					Scope: scope,
+					Err:   fmt.Errorf("%w %q: must be lowercase letters, digits, hyphens, not start/end with '-', no '..' or '.md' suffix", ErrInvalidSkillName, name),
+				})
+			}
+			continue
+		}
 		data, err := readSkillFile(skillFile)
 		if err != nil {
 			if os.IsNotExist(err) {

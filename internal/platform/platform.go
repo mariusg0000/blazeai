@@ -5,6 +5,8 @@
 package platform
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -114,19 +116,27 @@ func AppHome() (string, error) {
 
 // ProjectFolderName sanitizes a working directory path into a safe folder name.
 // Slashes and colons become underscores, the result is lowercase, and leading/trailing underscores are stripped.
+// A hash suffix keeps distinct paths distinct even when sanitization collides.
 //
 // WHAT:  Converts an OS path to a portable folder name for project-based session storage.
 // WHY:   Each project (working directory) gets its own folder under app_home/projects/.
-// HOW:   Replaces path separators and colons with underscores, lowercases, trims edge underscores.
+// HOW:   Replaces path separators and colons with underscores, lowercases, trims edge underscores,
+// then appends "-" plus the first 16 hex chars of sha256(filepath.Clean(workDir)).
+// If the sanitized name is empty, the hash alone is the name (never "").
 // PARAMS: workDir — absolute working directory path.
-// RETURNS: string — sanitized folder name (e.g., "mnt_data_work_ai_projects_blazeai").
+// RETURNS: string — sanitized folder name with hash suffix (e.g., "mnt_data_work_ai_projects_blazeai-<16hex>").
 func ProjectFolderName(workDir string) string {
 	name := filepath.ToSlash(workDir)
 	name = strings.ReplaceAll(name, "/", "_")
 	name = strings.ReplaceAll(name, ":", "_")
 	name = strings.ToLower(name)
 	name = strings.Trim(name, "_")
-	return name
+	sum := sha256.Sum256([]byte(filepath.Clean(workDir)))
+	suffix := hex.EncodeToString(sum[:])[:16]
+	if name == "" {
+		return suffix
+	}
+	return name + "-" + suffix
 }
 
 // ProjectDir returns the absolute path to the project folder for a given working directory.
@@ -186,7 +196,9 @@ func Bootstrap() error {
 	// Remove legacy sessions/ directory (migrated to projects/).
 	legacySessions := filepath.Join(home, "sessions")
 	if _, statErr := os.Stat(legacySessions); statErr == nil {
-		_ = os.RemoveAll(legacySessions)
+		if err := os.RemoveAll(legacySessions); err != nil {
+			return fmt.Errorf("cannot remove legacy sessions dir %s: %w", legacySessions, err)
+		}
 	}
 
 	for _, sub := range subfolders {

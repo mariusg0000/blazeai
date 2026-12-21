@@ -100,6 +100,39 @@ func TestFirstRunCancelReportsSetupCancelled(t *testing.T) {
 	}
 }
 
+// TestBufferedInputError verifies buffered-ahead bytes block the terminal secret path.
+func TestBufferedInputError(t *testing.T) {
+	reader := newBufReader("choice\nsecret\n")
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatalf("ReadString() error: %v", err)
+	}
+	if reader.Buffered() == 0 {
+		t.Fatal("Buffered() = 0, want buffered-ahead bytes")
+	}
+	err := bufferedInputError(reader)
+	if err == nil || !strings.Contains(err.Error(), "buffered input pending before secret prompt") {
+		t.Fatalf("bufferedInputError() = %v, want buffered-input error", err)
+	}
+	if err := bufferedInputError(newBufReader("")); err != nil {
+		t.Fatalf("bufferedInputError(empty) = %v, want nil", err)
+	}
+	if err := bufferedInputError(nil); err != nil {
+		t.Fatalf("bufferedInputError(nil) = %v, want nil", err)
+	}
+}
+
+// TestReadSecretNonTerminalUsesBufferedLine verifies the non-terminal path still reads through the shared reader.
+func TestReadSecretNonTerminalUsesBufferedLine(t *testing.T) {
+	prompter := &firstRunPrompter{out: &bytes.Buffer{}, reader: newBufReader("s3cret\n")}
+	secret, err := prompter.ReadSecret("key: ")
+	if err != nil {
+		t.Fatalf("ReadSecret() error: %v", err)
+	}
+	if secret != "s3cret" {
+		t.Fatalf("ReadSecret() = %q, want s3cret", secret)
+	}
+}
+
 // TestPlatformOS verifies OS detection works.
 func TestPlatformOS(t *testing.T) {
 	osType, err := platformOS()

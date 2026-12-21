@@ -127,22 +127,13 @@ func execFail(err error) int {
 func run() error {
 	continueFlag := flag.Bool("c", false, "continue last cleanly closed session (console only)")
 	resumeFlag := flag.Bool("r", false, "resume most recent session, interrupted or clean (console only)")
-	consoleFlag := flag.Bool("console", false, "run terminal REPL transport (default)")
 	syncModelsFlag := flag.Bool("sync-models", false, "update the model adapter catalog and exit")
 	authOpenAIFlag := flag.Bool("auth-openai", false, "authenticate ChatGPT OAuth and exit")
 	telegramFlag := flag.String("telegram", "", "run Telegram bridge instance")
 	daemonsFlag := flag.Bool("daemons", false, "run daemon scheduler")
 	daemonFlag := flag.String("daemon", "", "run one daemon definition file once")
-	for _, arg := range os.Args[1:] {
-		if arg == "--sync-models" && len(os.Args[1:]) != 1 {
-			return fmt.Errorf("--sync-models cannot be combined with other arguments")
-		}
-		if arg == "--auth-openai" && len(os.Args[1:]) != 1 {
-			return fmt.Errorf("--auth-openai cannot be combined with other arguments")
-		}
-	}
 	flag.Parse()
-	if err := validateDaemonFlagConflicts(*daemonsFlag, *daemonFlag, *continueFlag, *resumeFlag, *telegramFlag, *syncModelsFlag, *authOpenAIFlag); err != nil {
+	if err := validateDaemonFlagConflicts(flag.Args(), *daemonsFlag, *daemonFlag, *continueFlag, *resumeFlag, *telegramFlag, *syncModelsFlag, *authOpenAIFlag); err != nil {
 		return err
 	}
 	isDaemonSingle := *daemonFlag != ""
@@ -241,7 +232,6 @@ func run() error {
 	if *telegramFlag != "" {
 		return telegram.Run(ctx, cfg, osType, promptsFS, builtinSkillsFS, *telegramFlag)
 	}
-	_ = consoleFlag
 	workDir, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("cannot get working directory: %w", err)
@@ -251,14 +241,51 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := runConsole(cfg, sess, osType, promptsFS, builtinSkillsFS, workDir, resume); err != nil {
+	if err := runConsole(ctx, cfg, sess, osType, promptsFS, builtinSkillsFS, workDir, resume); err != nil {
 		return err
 	}
 	return nil
 }
 
 // validateDaemonFlagConflicts rejects mutually exclusive flag combinations.
-func validateDaemonFlagConflicts(daemonsMode bool, daemonPath string, continueLast, resumeLast bool, telegramInstance string, syncModels, authOpenAI bool) error {
+// Runs for every mode, daemon or not. positional holds flag.Args() after parsing.
+func validateDaemonFlagConflicts(positional []string, daemonsMode bool, daemonPath string, continueLast, resumeLast bool, telegramInstance string, syncModels, authOpenAI bool) error {
+	if continueLast && resumeLast {
+		return fmt.Errorf("-c and -r cannot be combined")
+	}
+	if syncModels && authOpenAI {
+		return fmt.Errorf("-sync-models and -auth-openai cannot be combined")
+	}
+	for _, standalone := range []struct {
+		name string
+		on   bool
+	}{{"sync-models", syncModels}, {"auth-openai", authOpenAI}} {
+		if !standalone.on {
+			continue
+		}
+		if len(positional) > 0 {
+			return fmt.Errorf("-%s cannot be combined with positional arguments", standalone.name)
+		}
+		var others []string
+		if daemonsMode {
+			others = append(others, "-daemons")
+		}
+		if daemonPath != "" {
+			others = append(others, "-daemon")
+		}
+		if continueLast {
+			others = append(others, "-c")
+		}
+		if resumeLast {
+			others = append(others, "-r")
+		}
+		if telegramInstance != "" {
+			others = append(others, "-telegram")
+		}
+		if len(others) > 0 {
+			return fmt.Errorf("-%s cannot be combined with %s", standalone.name, strings.Join(others, ", "))
+		}
+	}
 	if !daemonsMode && daemonPath == "" {
 		return nil
 	}
@@ -413,7 +440,7 @@ func prepareBuiltinAssets() (fs.FS, fs.FS, error) {
 }
 
 // runConsole starts the console transport over a newly created runtime agent.
-func runConsole(cfg *config.Config, sess *session.Session, osType platform.OS, promptsFS, builtinSkillsFS fs.FS, workDir string, resume resumeOptions) error {
+func runConsole(ctx context.Context, cfg *config.Config, sess *session.Session, osType platform.OS, promptsFS, builtinSkillsFS fs.FS, workDir string, resume resumeOptions) error {
 
 	// Create agent and console.
 	agent, err := runtime.NewAgent(cfg, sess, osType, promptsFS, builtinSkillsFS, workDir, nil, "console", cfg.Compaction.MaxContextTokens)
@@ -430,7 +457,7 @@ func runConsole(cfg *config.Config, sess *session.Session, osType platform.OS, p
 
 	cons := console.NewConsole(agent)
 	agent.Handler = cons
-	agent.StartUpdateCheck(context.Background())
+	agent.StartUpdateCheck(ctx)
 	if err := cons.Run(); err != nil {
 		return fmt.Errorf("console error: %w", err)
 	}

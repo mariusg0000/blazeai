@@ -1432,7 +1432,7 @@ func TestStartupSplashTTY(t *testing.T) {
 		t.Fatalf("UserHomeDir: %v", err)
 	}
 	skillsDir := filepath.Join(home, "blazeai", "skills")
-	writeSkillDir(t, skillsDir, "music_player", "[DESCRIPTION]\nMusic player skill.\n[DATA]\nk=v\n")
+	writeSkillDir(t, skillsDir, "music-player", "[DESCRIPTION]\nMusic player skill.\n[DATA]\nk=v\n")
 	writeSkillDir(t, skillsDir, "my-network", "[DESCRIPTION]\nNetwork info.\n[DATA]\nip=1.2.3.4\n")
 
 	out := &bytes.Buffer{}
@@ -1504,8 +1504,8 @@ func TestStartupSplashTTY(t *testing.T) {
 	if !strings.Contains(output, "Skills") {
 		t.Error("output missing Skills section")
 	}
-	if !strings.Contains(output, "music_player") {
-		t.Error("output missing music_player skill")
+	if !strings.Contains(output, "music-player") {
+		t.Error("output missing music-player skill")
 	}
 	if !strings.Contains(output, "my-network") {
 		t.Error("output missing my-network skill")

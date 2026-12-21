@@ -141,7 +141,7 @@ func TestDiscoverFromDirs(t *testing.T) {
 
 	writeCustomSkill(t, builtin, "memory-manager", "Builtin details.")
 	writeCustomSkill(t, builtin, "skill-creator", "Builtin skill creator details.")
-	writeCustomSkill(t, custom, "my_skill", "Custom details.")
+	writeCustomSkill(t, custom, "my-skill", "Custom details.")
 
 	skills, err := discoverFromRoots(builtin, custom)
 	if err != nil {
@@ -156,8 +156,8 @@ func TestDiscoverFromDirs(t *testing.T) {
 	if skills["global/skill-creator"] == nil {
 		t.Error("skill-creator skill not found")
 	}
-	if skills["global/my_skill"] == nil {
-		t.Error("my_skill skill not found")
+	if skills["global/my-skill"] == nil {
+		t.Error("my-skill skill not found")
 	}
 }
 
@@ -207,18 +207,18 @@ func TestDiscoverCustomSkillFolder(t *testing.T) {
 	builtin := filepath.Join(t.TempDir(), "builtin")
 	custom := filepath.Join(t.TempDir(), "custom")
 
-	writeCustomSkill(t, custom, "project_hub", "Folder details.")
+	writeCustomSkill(t, custom, "project-hub", "Folder details.")
 
 	discovered, err := discoverFromRoots(builtin, custom)
 	if err != nil {
 		t.Fatalf("discoverFromRoots() unexpected error: %v", err)
 	}
-	skill := discovered["global/project_hub"]
+	skill := discovered["global/project-hub"]
 	if skill == nil {
-		t.Fatal("project_hub skill not found")
+		t.Fatal("project-hub skill not found")
 	}
-	if skill.Dir != filepath.Join(custom, "project_hub") {
-		t.Errorf("Dir = %q, want %q", skill.Dir, filepath.Join(custom, "project_hub"))
+	if skill.Dir != filepath.Join(custom, "project-hub") {
+		t.Errorf("Dir = %q, want %q", skill.Dir, filepath.Join(custom, "project-hub"))
 	}
 }
 
@@ -226,7 +226,7 @@ func TestDiscoverCustomSkillFolder(t *testing.T) {
 func TestDiscoverCustomSkillFolderMissingMainFile(t *testing.T) {
 	builtin := filepath.Join(t.TempDir(), "builtin")
 	custom := filepath.Join(t.TempDir(), "custom")
-	if err := os.MkdirAll(filepath.Join(custom, "broken_skill"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(custom, "broken-skill"), 0755); err != nil {
 		t.Fatalf("cannot create broken skill dir: %v", err)
 	}
 
@@ -533,5 +533,60 @@ func TestDiscoverGlobalFromDirSymlinkSkill(t *testing.T) {
 	}
 	if _, err := DiscoverGlobalFromDir(root); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Fatalf("DiscoverGlobalFromDir(symlink) err = %v, want not a regular file", err)
+	}
+}
+
+// TestDiscoverInvalidSkillNames verifies invalid directory names are skipped with diagnostics and valid names unaffected.
+func TestDiscoverInvalidSkillNames(t *testing.T) {
+	root := t.TempDir()
+	invalid := []string{"BadName", "-leading", "trailing-", "x.md", "a..b", "bad\nname", "bad\x01name", "under_score"}
+	for _, name := range invalid {
+		writeCustomSkill(t, root, name, "Body.")
+	}
+	writeCustomSkill(t, root, "good-tool1", "Good body.")
+
+	discovered := make(map[string]*Skill)
+	var diags []CompatDiag
+	if err := discoverFromSubdirs(root, discovered, ScopeGlobal, &diags); err != nil {
+		t.Fatal(err)
+	}
+	if s := discovered["global/good-tool1"]; s == nil || s.Body != "Good body." {
+		t.Fatalf("global/good-tool1 = %#v, want valid skill unaffected", s)
+	}
+	if len(discovered) != 1 {
+		t.Fatalf("discovered %d skills, want only good-tool1: %v", len(discovered), discovered)
+	}
+	if len(diags) != len(invalid) {
+		t.Fatalf("diags = %d, want %d: %v", len(diags), len(invalid), diags)
+	}
+	byName := make(map[string]CompatDiag)
+	for _, d := range diags {
+		byName[d.Name] = d
+		if d.Err == nil || !strings.Contains(d.Err.Error(), "invalid skill name") {
+			t.Errorf("diag for %q err = %v, want invalid skill name", d.Name, d.Err)
+		}
+	}
+	for _, name := range invalid {
+		if _, ok := byName[name]; !ok {
+			t.Errorf("missing diag for invalid name %q", name)
+		}
+	}
+}
+
+// TestDiscoverGlobalFromDirSymlinkSkillDir verifies a symlinked skill directory is skipped, never followed.
+func TestDiscoverGlobalFromDirSymlinkSkillDir(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	targetDir := filepath.Join(outside, "real-tool")
+	writeCustomSkill(t, outside, "real-tool", "Target body.")
+	if err := os.Symlink(targetDir, filepath.Join(root, "linked-tool")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := DiscoverGlobalFromDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("DiscoverGlobalFromDir(symlinked dir) = %v, want empty (skipped)", got)
 	}
 }

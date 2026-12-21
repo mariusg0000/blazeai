@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -196,6 +197,70 @@ func TestInstallMCPClientReplacesStaleContent(t *testing.T) {
 	}
 	if !bytes.Equal(got, embeddedMCPClient) {
 		t.Fatal("stale client was not replaced by embedded bytes")
+	}
+}
+
+// TestValidateDaemonFlagConflicts verifies parsed flag values (all flag forms) are validated in every mode.
+func TestValidateDaemonFlagConflicts(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "no flags", args: nil},
+		{name: "positional alone passes", args: []string{"extra"}},
+		{name: "valid -c", args: []string{"-c"}},
+		{name: "valid -r", args: []string{"-r"}},
+		{name: "valid sync-models", args: []string{"-sync-models"}},
+		{name: "valid --sync-models=true", args: []string{"--sync-models=true"}},
+		{name: "valid auth-openai", args: []string{"-auth-openai"}},
+		{name: "valid telegram", args: []string{"-telegram", "inst"}},
+		{name: "valid daemons", args: []string{"-daemons"}},
+		{name: "valid daemon", args: []string{"-daemon", "d.md"}},
+		{name: "sync-models with positional", args: []string{"-sync-models", "extra"}, wantErr: "-sync-models cannot be combined with positional arguments"},
+		{name: "--sync-models=true with positional", args: []string{"--sync-models=true", "extra"}, wantErr: "-sync-models cannot be combined with positional arguments"},
+		{name: "auth-openai with positional", args: []string{"-auth-openai", "extra"}, wantErr: "-auth-openai cannot be combined with positional arguments"},
+		{name: "--auth-openai=true with positional", args: []string{"--auth-openai=true", "extra"}, wantErr: "-auth-openai cannot be combined with positional arguments"},
+		{name: "sync-models and auth-openai", args: []string{"-sync-models", "-auth-openai"}, wantErr: "-sync-models and -auth-openai cannot be combined"},
+		{name: "sync-models and auth-openai equals forms", args: []string{"--sync-models=true", "--auth-openai=true"}, wantErr: "-sync-models and -auth-openai cannot be combined"},
+		{name: "sync-models with daemons", args: []string{"-sync-models", "-daemons"}, wantErr: "-sync-models cannot be combined with -daemons"},
+		{name: "sync-models with daemon", args: []string{"-sync-models", "-daemon", "d.md"}, wantErr: "-sync-models cannot be combined with -daemon"},
+		{name: "auth-openai with daemons", args: []string{"-auth-openai", "-daemons"}, wantErr: "-auth-openai cannot be combined with -daemons"},
+		{name: "auth-openai with daemon", args: []string{"-auth-openai", "-daemon", "d.md"}, wantErr: "-auth-openai cannot be combined with -daemon"},
+		{name: "sync-models with -c", args: []string{"-sync-models", "-c"}, wantErr: "-sync-models cannot be combined with -c"},
+		{name: "-c and -r together", args: []string{"-c", "-r"}, wantErr: "-c and -r cannot be combined"},
+		{name: "-c=true and -r=true together", args: []string{"-c=true", "-r=true"}, wantErr: "-c and -r cannot be combined"},
+		{name: "-c and -r with daemons", args: []string{"-daemons", "-c", "-r"}, wantErr: "-c and -r cannot be combined"},
+		{name: "daemons and daemon", args: []string{"-daemons", "-daemon", "d.md"}, wantErr: "-daemons cannot be combined with -daemon"},
+		{name: "daemons with -c", args: []string{"-daemons", "-c"}, wantErr: "-daemons cannot be combined with -c"},
+		{name: "daemon with -r", args: []string{"-daemon", "d.md", "-r"}, wantErr: "-daemon cannot be combined with -r"},
+		{name: "daemon with telegram", args: []string{"-daemon", "d.md", "-telegram", "inst"}, wantErr: "-daemon cannot be combined with -telegram"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			continueFlag := fs.Bool("c", false, "")
+			resumeFlag := fs.Bool("r", false, "")
+			syncModelsFlag := fs.Bool("sync-models", false, "")
+			authOpenAIFlag := fs.Bool("auth-openai", false, "")
+			telegramFlag := fs.String("telegram", "", "")
+			daemonsFlag := fs.Bool("daemons", false, "")
+			daemonFlag := fs.String("daemon", "", "")
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatalf("Parse(%v) error: %v", tc.args, err)
+			}
+			err := validateDaemonFlagConflicts(fs.Args(), *daemonsFlag, *daemonFlag, *continueFlag, *resumeFlag, *telegramFlag, *syncModelsFlag, *authOpenAIFlag)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateDaemonFlagConflicts(%v) error = %v, want nil", tc.args, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("validateDaemonFlagConflicts(%v) error = %v, want containing %q", tc.args, err, tc.wantErr)
+			}
+		})
 	}
 }
 

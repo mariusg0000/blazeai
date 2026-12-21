@@ -14,12 +14,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mariusg0000/blazeai/internal/atomicfile"
 )
 
 // DefaultRepoURL is the hardcoded release location tried first.
@@ -190,19 +193,19 @@ func Check(ctx context.Context, opts Options) Result {
 
 	now := opts.now()
 	if opts.StatePath != "" {
+		// No locking: concurrent processes may both pass this check; the atomic state write prevents torn state, duplicate checks are accepted.
+		// A last-attempt more than 5m in the future is stale clock skew, not a fresh attempt, so the check proceeds and rewrites state.
 		if data, err := os.ReadFile(opts.StatePath); err == nil {
 			var st state
 			if json.Unmarshal(data, &st) == nil {
-				if last, err := time.Parse(time.RFC3339, st.LastAttempt); err == nil && now.Sub(last) < 24*time.Hour {
+				if last, err := time.Parse(time.RFC3339, st.LastAttempt); err == nil && !last.After(now.Add(5*time.Minute)) && now.Sub(last) < 24*time.Hour {
 					return Result{Status: StatusSkipped}
 				}
 			}
 		}
 		data, err := json.Marshal(state{LastAttempt: now.UTC().Format(time.RFC3339)})
 		if err == nil {
-			if err := os.WriteFile(opts.StatePath, data, 0600); err == nil {
-				_ = os.Chmod(opts.StatePath, 0600)
-			}
+			_ = atomicfile.Write(opts.StatePath, data, 0600)
 		}
 		// Write failure is not fatal: state is a best-effort throttle only.
 	}
@@ -275,6 +278,91 @@ func resolveLatest(ctx context.Context, client *http.Client, loc string) (string
 	return "", zero, fmt.Errorf("latest release %s: no release tag in %s", loc, finalPath)
 }
 
+// runHealthCheck runs the installed binary's --version (supported since main.go's version flag) with a 10s timeout; same-package tests may substitute it.
+var runHealthCheck = func(ctx context.Context, exePath string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exePath, "--version")
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("health check --version: %w", err)
+	}
+	return nil
+}
+
+// verifyELFFile checks size > 0, the existing maxExtractedBytes cap, and ELF magic.
+func verifyELFFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return fmt.Errorf("empty file")
+	}
+	if info.Size() > maxExtractedBytes {
+		return fmt.Errorf("file exceeds maximum size of %d bytes", maxExtractedBytes)
+	}
+	if info.Size() < 4 {
+		return fmt.Errorf("missing ELF magic")
+	}
+	var magic [4]byte
+	if _, err := io.ReadFull(f, magic[:]); err != nil {
+		return err
+	}
+	if string(magic[:]) != "\x7fELF" {
+		return fmt.Errorf("missing ELF magic")
+	}
+	return nil
+}
+
+// preserveCurrentBinary copies exePath to bakPath via a same-directory temp file, so a failed copy leaves exePath and any previous .bak untouched.
+func preserveCurrentBinary(exePath, bakPath string) error {
+	src, err := os.Open(exePath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(exePath), ".blazeai-update-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := io.Copy(tmp, src); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, bakPath); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
 func install(ctx context.Context, client *http.Client, loc, tag string, opts Options) error {
 	arch := opts.Arch
 	if arch == "" {
@@ -292,9 +380,11 @@ func install(ctx context.Context, client *http.Client, loc, tag string, opts Opt
 		}
 		exePath = p
 	}
-	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
-		exePath = resolved
+	resolved, err := filepath.EvalSymlinks(exePath)
+	if err != nil {
+		return fmt.Errorf("replace binary: resolve executable path: %w", err)
 	}
+	exePath = resolved
 	dir := filepath.Dir(exePath)
 
 	asset := fmt.Sprintf("blazeai_%s_linux_%s.tar.gz", strings.TrimPrefix(tag, "v"), arch)
@@ -394,10 +484,33 @@ func install(ctx context.Context, client *http.Client, loc, tag string, opts Opt
 		return fmt.Errorf("extract: blazeai entry not found")
 	}
 
+	// Reject empty/non-ELF entries before touching the installed binary; extract copy already enforces maxExtractedBytes.
+	if err := verifyELFFile(binPath); err != nil {
+		return fmt.Errorf("extract: blazeai entry: %w", err)
+	}
+
+	bakPath := exePath + ".bak"
+	if err := preserveCurrentBinary(exePath, bakPath); err != nil {
+		return fmt.Errorf("replace binary: preserve current binary: %w", err)
+	}
 	if err := os.Rename(binPath, exePath); err != nil {
 		return fmt.Errorf("replace binary: %w", err)
 	}
 	renamed = true
+	if err := verifyELFFile(exePath); err != nil {
+		restoreErr := os.Rename(bakPath, exePath)
+		if restoreErr != nil {
+			return fmt.Errorf("post-install verification: %w (restore backup failed: %v)", err, restoreErr)
+		}
+		return fmt.Errorf("post-install verification: %w", err)
+	}
+	if err := runHealthCheck(ctx, exePath); err != nil {
+		restoreErr := os.Rename(bakPath, exePath)
+		if restoreErr != nil {
+			return fmt.Errorf("%w (restore backup failed: %v)", err, restoreErr)
+		}
+		return err
+	}
 	return nil
 }
 

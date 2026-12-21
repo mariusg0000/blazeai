@@ -174,11 +174,30 @@ func httpClientFor(githubURL, settingsURL string) *http.Client {
 	return &http.Client{Transport: rewriteTransport{githubURL: githubURL, settingsURL: settingsURL}, Timeout: 10 * time.Second}
 }
 
+func elfBinary(s string) string { return "\x7fELF" + s }
+
 func goodRelease(t *testing.T, tag, arch, content string, includeBlaze bool) *fakeRelease {
 	t.Helper()
+	if includeBlaze && content != "" && !strings.HasPrefix(content, "\x7fELF") {
+		content = elfBinary(content)
+	}
 	assetName := fmt.Sprintf("blazeai_%s_linux_%s.tar.gz", strings.TrimPrefix(tag, "v"), arch)
 	asset := buildTarball(t, includeBlaze, content)
 	return &fakeRelease{tag: tag, assetName: assetName, asset: asset, checksums: checksumLine(assetName, asset)}
+}
+
+func rawRelease(t *testing.T, tag, arch, content string) *fakeRelease {
+	t.Helper()
+	assetName := fmt.Sprintf("blazeai_%s_linux_%s.tar.gz", strings.TrimPrefix(tag, "v"), arch)
+	asset := buildTarball(t, true, content)
+	return &fakeRelease{tag: tag, assetName: assetName, asset: asset, checksums: checksumLine(assetName, asset)}
+}
+
+func stubHealthCheck(t *testing.T, err error) {
+	t.Helper()
+	orig := runHealthCheck
+	runHealthCheck = func(context.Context, string) error { return err }
+	t.Cleanup(func() { runHealthCheck = orig })
 }
 
 func assertNoTempLeftovers(t *testing.T, dir string) {
@@ -249,7 +268,7 @@ func TestCheckStaleStateProceedsAndRewrites(t *testing.T) {
 	srvURL := fr.server(t)
 	statePath := filepath.Join(t.TempDir(), "update-check.json")
 	data, _ := json.Marshal(state{LastAttempt: fixedNow.Add(-48 * time.Hour).UTC().Format(time.RFC3339)})
-	if err := os.WriteFile(statePath, data, 0600); err != nil {
+	if err := os.WriteFile(statePath, data, 0644); err != nil {
 		t.Fatal(err)
 	}
 	_, exe := writeExe(t)
@@ -276,9 +295,17 @@ func TestCheckStaleStateProceedsAndRewrites(t *testing.T) {
 	if st.LastAttempt != fixedNow.UTC().Format(time.RFC3339) {
 		t.Fatalf("last_attempt = %q, want %q", st.LastAttempt, fixedNow.UTC().Format(time.RFC3339))
 	}
+	info, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("state mode = %o, want 600", info.Mode().Perm())
+	}
 }
 
 func TestCheckCascadeDefault404SettingsUpdates(t *testing.T) {
+	stubHealthCheck(t, nil)
 	bad := &fakeRelease{latestStatus: http.StatusNotFound}
 	badURL := bad.server(t)
 	good := goodRelease(t, "v2.9.0", "amd64", "new-binary", true)
@@ -301,8 +328,8 @@ func TestCheckCascadeDefault404SettingsUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "new-binary" {
-		t.Fatalf("exe = %q, want new-binary", data)
+	if string(data) != elfBinary("new-binary") {
+		t.Fatalf("exe = %q, want %q", data, elfBinary("new-binary"))
 	}
 	info, err := os.Stat(exe)
 	if err != nil {
@@ -356,6 +383,7 @@ func TestCheckTagEqualCurrent(t *testing.T) {
 }
 
 func TestCheckDescribeCurrentUpdatesToNewerClean(t *testing.T) {
+	stubHealthCheck(t, nil)
 	fr := goodRelease(t, "v2.10.0", "amd64", "new-binary", true)
 	srvURL := fr.server(t)
 	dir, exe := writeExe(t)
@@ -373,8 +401,8 @@ func TestCheckDescribeCurrentUpdatesToNewerClean(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "new-binary" {
-		t.Fatalf("exe = %q, want new-binary", data)
+	if string(data) != elfBinary("new-binary") {
+		t.Fatalf("exe = %q, want %q", data, elfBinary("new-binary"))
 	}
 	assertNoTempLeftovers(t, dir)
 }
@@ -709,4 +737,179 @@ func TestDownloadBytesExceedsMaxChecksumsBytes(t *testing.T) {
 	if err == nil || err.Error() != "exceeds maximum size of 4 bytes" {
 		t.Fatalf("downloadBytes error = %v, want exceeds maximum size of 4 bytes", err)
 	}
+}
+
+func TestCheckEmptyEntryRejected(t *testing.T) {
+	stubHealthCheck(t, nil)
+	fr := rawRelease(t, "v2.9.0", "amd64", "")
+	srvURL := fr.server(t)
+	dir, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: testSettingsRepoURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+	})
+	if res.Status != StatusFailed || res.Version != "v2.9.0" || res.Err == nil || !strings.Contains(res.Err.Error(), "empty") {
+		t.Fatalf("got %+v (%v), want Failed v2.9.0 empty entry", res, res.Err)
+	}
+	assertExeUnchanged(t, exe)
+	if _, err := os.Stat(exe + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("bak stat err = %v, want not-exist", err)
+	}
+	assertNoTempLeftovers(t, dir)
+}
+
+func TestCheckNonELFEntryRejected(t *testing.T) {
+	stubHealthCheck(t, nil)
+	fr := rawRelease(t, "v2.9.0", "amd64", "not-an-elf-binary")
+	srvURL := fr.server(t)
+	dir, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: testSettingsRepoURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+	})
+	if res.Status != StatusFailed || res.Version != "v2.9.0" || res.Err == nil || !strings.Contains(res.Err.Error(), "ELF") {
+		t.Fatalf("got %+v (%v), want Failed v2.9.0 non-ELF entry", res, res.Err)
+	}
+	assertExeUnchanged(t, exe)
+	if _, err := os.Stat(exe + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("bak stat err = %v, want not-exist", err)
+	}
+	assertNoTempLeftovers(t, dir)
+}
+
+func TestCheckValidELFInstallsAndPreservesBak(t *testing.T) {
+	stubHealthCheck(t, nil)
+	fr := goodRelease(t, "v2.9.0", "amd64", "new-binary", true)
+	srvURL := fr.server(t)
+	dir, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: testSettingsRepoURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+	})
+	if res.Status != StatusUpdated || res.Version != "v2.9.0" {
+		t.Fatalf("got %+v, want Updated v2.9.0", res)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != elfBinary("new-binary") {
+		t.Fatalf("exe = %q, want %q", data, elfBinary("new-binary"))
+	}
+	bak, err := os.ReadFile(exe + ".bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(bak) != "old-binary" {
+		t.Fatalf("bak = %q, want old-binary", bak)
+	}
+	assertNoTempLeftovers(t, dir)
+}
+
+func TestCheckHealthCheckFailureRestoresBak(t *testing.T) {
+	stubHealthCheck(t, errors.New("health check --version: exit status 1"))
+	fr := goodRelease(t, "v2.9.0", "amd64", "new-binary", true)
+	srvURL := fr.server(t)
+	dir, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: testSettingsRepoURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+	})
+	if res.Status != StatusFailed || res.Version != "v2.9.0" || res.Err == nil || !strings.Contains(res.Err.Error(), "health check") {
+		t.Fatalf("got %+v (%v), want Failed v2.9.0 health check", res, res.Err)
+	}
+	assertExeUnchanged(t, exe)
+	assertNoTempLeftovers(t, dir)
+}
+
+func TestCheckFutureStateBeyondSkewProceedsAndRewrites(t *testing.T) {
+	fr := &fakeRelease{tag: "v2.8.0"}
+	srvURL := fr.server(t)
+	statePath := filepath.Join(t.TempDir(), "update-check.json")
+	data, _ := json.Marshal(state{LastAttempt: fixedNow.Add(time.Hour).UTC().Format(time.RFC3339)})
+	if err := os.WriteFile(statePath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, exe := writeExe(t)
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: testSettingsRepoURL,
+		StatePath:       statePath,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+		Now:             func() time.Time { return fixedNow },
+	})
+	if res.Status != StatusCurrent {
+		t.Fatalf("got %+v, want Current", res)
+	}
+	if n := atomic.LoadInt32(&fr.latestHits); n != 1 {
+		t.Fatalf("latest hits = %d, want 1", n)
+	}
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st state
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.LastAttempt != fixedNow.UTC().Format(time.RFC3339) {
+		t.Fatalf("last_attempt = %q, want %q", st.LastAttempt, fixedNow.UTC().Format(time.RFC3339))
+	}
+}
+
+func TestCheckFutureStateWithinSkewThrottles(t *testing.T) {
+	for _, delta := range []time.Duration{time.Minute, 5 * time.Minute} {
+		fr := goodRelease(t, "v9.9.9", "amd64", "new-binary", true)
+		srvURL := fr.server(t)
+		statePath := filepath.Join(t.TempDir(), "update-check.json")
+		data, _ := json.Marshal(state{LastAttempt: fixedNow.Add(delta).UTC().Format(time.RFC3339)})
+		if err := os.WriteFile(statePath, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		res := Check(context.Background(), Options{
+			CurrentVersion:  "v2.8.0",
+			SettingsRepoURL: testSettingsRepoURL,
+			StatePath:       statePath,
+			HTTPClient:      httpClientFor("", srvURL),
+			Now:             func() time.Time { return fixedNow },
+		})
+		if res.Status != StatusSkipped {
+			t.Fatalf("delta %v: got %+v, want Skipped", delta, res)
+		}
+		if n := atomic.LoadInt32(&fr.latestHits); n != 0 {
+			t.Fatalf("delta %v: latest hits = %d, want 0", delta, n)
+		}
+	}
+}
+
+func TestCheckNonexistentExecutableFails(t *testing.T) {
+	fr := goodRelease(t, "v2.9.0", "amd64", "new-binary", true)
+	srvURL := fr.server(t)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "blazeai")
+	res := Check(context.Background(), Options{
+		CurrentVersion:  "v2.8.0",
+		SettingsRepoURL: testSettingsRepoURL,
+		ExecutablePath:  exe,
+		Arch:            "amd64",
+		HTTPClient:      httpClientFor("", srvURL),
+	})
+	if res.Status != StatusFailed || res.Version != "v2.9.0" || res.Err == nil || !strings.Contains(res.Err.Error(), "resolve executable path") {
+		t.Fatalf("got %+v (%v), want Failed v2.9.0 resolve executable path", res, res.Err)
+	}
+	assertNoTempLeftovers(t, dir)
 }

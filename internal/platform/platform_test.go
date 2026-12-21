@@ -3,6 +3,8 @@
 package platform
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,12 +146,21 @@ func TestOSInfo(t *testing.T) {
 	}
 }
 
-// TestProjectFolderName verifies path sanitization for various OS paths.
+func wantProjectFolderName(workDir, sanitized string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(workDir)))
+	suffix := hex.EncodeToString(sum[:])[:16]
+	if sanitized == "" {
+		return suffix
+	}
+	return sanitized + "-" + suffix
+}
+
+// TestProjectFolderName verifies path sanitization plus hash suffix for various OS paths.
 func TestProjectFolderName(t *testing.T) {
 	tests := []struct {
-		name    string
-		workDir string
-		want    string
+		name      string
+		workDir   string
+		sanitized string
 	}{
 		{"linux path", "/mnt/DATA/Projects/BlazeAI", "mnt_data_projects_blazeai"},
 		{"linux home", "/home/tester/project-y", "home_tester_project-y"},
@@ -159,11 +170,98 @@ func TestProjectFolderName(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			want := wantProjectFolderName(tt.workDir, tt.sanitized)
 			got := ProjectFolderName(tt.workDir)
-			if got != tt.want {
-				t.Errorf("ProjectFolderName(%q) = %q, want %q", tt.workDir, got, tt.want)
+			if got != want {
+				t.Errorf("ProjectFolderName(%q) = %q, want %q", tt.workDir, got, want)
 			}
 		})
+	}
+}
+
+func TestProjectFolderNameCollisionsDistinct(t *testing.T) {
+	pairs := [][2]string{
+		{"/a/b_c", "/a_b/c"},
+		{"/A/B", "/a/b"},
+		{"/a-b", "/a_b"},
+	}
+	for _, pair := range pairs {
+		first := ProjectFolderName(pair[0])
+		second := ProjectFolderName(pair[1])
+		if first == second {
+			t.Errorf("ProjectFolderName(%q) == ProjectFolderName(%q) = %q, want distinct", pair[0], pair[1], first)
+		}
+		if again := ProjectFolderName(pair[0]); again != first {
+			t.Errorf("ProjectFolderName(%q) unstable: %q then %q", pair[0], first, again)
+		}
+	}
+	if got, want := ProjectFolderName("/a/b"), ProjectFolderName("/a/b"); got != want {
+		t.Errorf("ProjectFolderName stable check: %q != %q", got, want)
+	}
+}
+
+func TestProjectFolderNameEmptyAndRoot(t *testing.T) {
+	for _, workDir := range []string{"", "/"} {
+		got := ProjectFolderName(workDir)
+		if got == "" {
+			t.Errorf("ProjectFolderName(%q) = empty, want non-empty", workDir)
+			continue
+		}
+		if want := wantProjectFolderName(workDir, ""); got != want {
+			t.Errorf("ProjectFolderName(%q) = %q, want %q", workDir, got, want)
+		}
+		if len(got) != 16 {
+			t.Errorf("ProjectFolderName(%q) = %q, want 16-char hash alone", workDir, got)
+		}
+	}
+	if ProjectFolderName("") == ProjectFolderName("/") {
+		t.Errorf("ProjectFolderName(%q) == ProjectFolderName(%q), want distinct", "", "/")
+	}
+
+	t.Setenv("HOME", t.TempDir())
+	home, err := AppHome()
+	if err != nil {
+		t.Fatalf("AppHome() unexpected error: %v", err)
+	}
+	projectsRoot := filepath.Join(home, "projects")
+	for _, workDir := range []string{"", "/"} {
+		got, err := ProjectDir(workDir)
+		if err != nil {
+			t.Fatalf("ProjectDir(%q) unexpected error: %v", workDir, err)
+		}
+		if got == projectsRoot {
+			t.Errorf("ProjectDir(%q) = %q, want != projects root %q", workDir, got, projectsRoot)
+		}
+	}
+}
+
+func TestBootstrapRemoveAllError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("read-only directory does not block RemoveAll for root")
+	}
+	t.Setenv("HOME", t.TempDir())
+	home, err := AppHome()
+	if err != nil {
+		t.Fatalf("AppHome() unexpected error: %v", err)
+	}
+	legacy := filepath.Join(home, "sessions")
+	childDir := filepath.Join(legacy, "sub")
+	if err := os.MkdirAll(childDir, 0755); err != nil {
+		t.Fatalf("create legacy fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(childDir, "file.txt"), []byte("x"), 0644); err != nil {
+		t.Fatalf("write legacy fixture file: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(legacy, 0755) })
+	if err := os.Chmod(legacy, 0555); err != nil {
+		t.Fatalf("chmod legacy fixture: %v", err)
+	}
+	err = Bootstrap()
+	if err == nil {
+		t.Fatal("Bootstrap() expected error on legacy sessions RemoveAll failure, got nil")
+	}
+	if !strings.Contains(err.Error(), "cannot remove legacy sessions dir") {
+		t.Errorf("Bootstrap() error = %v, want contains 'cannot remove legacy sessions dir'", err)
 	}
 }
 
@@ -174,8 +272,9 @@ func ProjectDirTest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProjectDir() unexpected error: %v", err)
 	}
-	if !strings.HasSuffix(got, filepath.Join("projects", "home_user_project")) {
-		t.Errorf("ProjectDir() = %q, want path ending with 'projects/home_user_project'", got)
+	wantSuffix := filepath.Join("projects", ProjectFolderName("/home/user/project"))
+	if !strings.HasSuffix(got, wantSuffix) {
+		t.Errorf("ProjectDir() = %q, want path ending with %q", got, wantSuffix)
 	}
 }
 
@@ -188,8 +287,8 @@ func TestEnsureProjectDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectDir() unexpected error: %v", err)
 	}
-	if !strings.HasSuffix(sessionsDir, filepath.Join("home_user_testproject", "sessions")) {
-		t.Errorf("EnsureProjectDir() = %q, want path ending with 'home_user_testproject/sessions'", sessionsDir)
+	if !strings.HasSuffix(sessionsDir, filepath.Join(ProjectFolderName("/home/user/testproject"), "sessions")) {
+		t.Errorf("EnsureProjectDir() = %q, want path ending with %q", sessionsDir, filepath.Join(ProjectFolderName("/home/user/testproject"), "sessions"))
 	}
 	info, err := os.Stat(sessionsDir)
 	if err != nil {

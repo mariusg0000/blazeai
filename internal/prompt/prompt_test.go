@@ -46,7 +46,7 @@ func setupTestDirs(t *testing.T) (promptsFS fs.FS, workDir string) {
 		"# Skill Creator\n\nManage skills at {APP_HOME}/skills/.\n")
 	writeFile(t, filepath.Join(appHome, "skills", "echo-runner", "skill.md"),
 		"```shell\nprintf '%s' \"$BLAZE_SKILL_ARGS\"\n```\n")
-	customSkillDir := filepath.Join(appHome, "skills", "project_hub")
+	customSkillDir := filepath.Join(appHome, "skills", "project-hub")
 	writeFile(t, filepath.Join(customSkillDir, "skill.md"),
 		"Use local helper at {SKILL_DIR}/scripts/run.py.\napi.url=https://example.com\n")
 
@@ -586,7 +586,7 @@ func TestBuildRuntimePartWorkerSkipsSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildRuntimePart() error: %v", err)
 	}
-	for _, text := range []string{"skill-crud", "echo-runner", "project_hub", "empty-tool", "SKILL COMPATIBILITY DIAGNOSTICS"} {
+	for _, text := range []string{"skill-crud", "echo-runner", "project-hub", "empty-tool", "SKILL COMPATIBILITY DIAGNOSTICS"} {
 		if strings.Contains(result, text) {
 			t.Fatalf("worker prompt contains skills content %q:\n%s", text, result)
 		}
@@ -1208,7 +1208,7 @@ func TestBuildRuntimePartDisplaysBuiltinSkillWithoutInternalPrefix(t *testing.T)
 	if strings.Contains(result, "builtin/skill-crud") || strings.Contains(result, "Embedded manager description") || strings.Contains(result, "Load when creating") {
 		t.Fatalf("disk collision leaked into listing: %s", result)
 	}
-	if !strings.Contains(result, "project_hub") {
+	if !strings.Contains(result, "project-hub") {
 		t.Fatal("non-conflicting project skill missing")
 	}
 }
@@ -1450,5 +1450,101 @@ func TestProjectDirectivesSymlink(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "CLAUDE.md"), "claude rules")
 	if _, err := readProjectDirectives(dir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Fatalf("readProjectDirectives(symlink) err = %v, want not a regular file", err)
+	}
+}
+
+// TestBuildNilSession verifies Build(nil) and a nil Builder return errors, not panics.
+func TestBuildNilSession(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	b := newTestBuilder(promptsFS, fstest.MapFS{}, workDir)
+	if _, err := b.Build(nil); err == nil {
+		t.Fatal("Build(nil) err = nil, want explicit error")
+	}
+	var nb *Builder
+	if _, err := nb.Build(&session.Session{Folder: t.TempDir()}); err == nil {
+		t.Fatal("nil Builder Build err = nil, want explicit error")
+	}
+}
+
+// TestBuilderFolderSnapshot verifies the per-build Folder snapshot wins over live Folder, and a fresh build re-snapshots.
+func TestBuilderFolderSnapshot(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	sess := &session.Session{Folder: "/tmp/live-folder"}
+	b := &Builder{WorkDir: "/tmp/work", OSInfo: "Linux", Session: sess, sessionFolder: "/tmp/snapshot-folder", sessionFolderSet: true}
+	result, err := b.injectVariables("Session: {SESSION_DIR}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != "Session: /tmp/snapshot-folder" {
+		t.Fatalf("injectVariables() with snapshot = %q, want snapshot folder", result)
+	}
+
+	// Fresh snapshot per BuildRuntimePart call: rename between calls is picked up by the next call.
+	promptsFS := fstest.MapFS{
+		"sysprompt.md":         {Data: []byte("Dir: {SESSION_DIR}")},
+		"transport.console.md": {Data: []byte("transport")},
+	}
+	bb := &Builder{PromptsFS: promptsFS, BuiltinSkillsFS: fstest.MapFS{}, WorkDir: t.TempDir(), OS: platform.Linux, OSInfo: "Linux", TransportName: "console", Session: sess}
+	sess.Folder = "/tmp/folder-a"
+	out, err := bb.BuildRuntimePart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "/tmp/folder-a") {
+		t.Fatalf("first BuildRuntimePart missing folder-a: %q", out)
+	}
+	sess.Folder = "/tmp/folder-b"
+	out, err = bb.BuildRuntimePart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "/tmp/folder-b") || strings.Contains(out, "folder-a") {
+		t.Fatalf("second BuildRuntimePart = %q, want folder-b only", out)
+	}
+}
+
+// TestSkillDirOutsideSkillContext verifies {SKILL_DIR} outside a skill body errors; escaped literal and empty builtin skill dir do not.
+func TestSkillDirOutsideSkillContext(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	b := &Builder{WorkDir: "/tmp/work", OSInfo: "Linux"}
+	if _, err := b.injectVariables("Run {SKILL_DIR}/scripts/run.py"); err == nil || !strings.Contains(err.Error(), "SKILL_DIR") {
+		t.Fatalf("injectVariables({SKILL_DIR}) err = %v, want SKILL_DIR error", err)
+	}
+	result, err := b.injectVariables(`Literal: \{SKILL_DIR\}/x`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != "Literal: {SKILL_DIR}/x" {
+		t.Fatalf("escaped injectVariables() = %q, want literal", result)
+	}
+	// Skill context with empty dir (builtin): substitutes "" (documented), no error.
+	result, err = b.injectVariablesForSkill("Run {SKILL_DIR}/scripts/run.py", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != "Run /scripts/run.py" {
+		t.Fatalf("injectVariablesForSkill(empty) = %q, want empty substitution", result)
+	}
+}
+
+// TestBuildRuntimePartUserInfoSymlink verifies a symlinked user-info.md is rejected, not followed.
+func TestBuildRuntimePartUserInfoSymlink(t *testing.T) {
+	promptsFS, workDir := setupTestDirs(t)
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "target.md")
+	writeFile(t, outside, "[USER INFO]\ntarget info\n")
+	infoPath := filepath.Join(appHome, "user", "user-info.md")
+	if err := os.MkdirAll(filepath.Dir(infoPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, infoPath); err != nil {
+		t.Fatal(err)
+	}
+	b := newTestBuilder(promptsFS, fstest.MapFS{}, workDir)
+	if _, err := b.BuildRuntimePart(); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("BuildRuntimePart(symlinked user-info) err = %v, want not a regular file", err)
 	}
 }

@@ -75,10 +75,23 @@ func firstRunWidth() int {
 	return min(cols-1, 100)
 }
 
+// bufferedInputError rejects secret reads when input is already buffered in
+// the shared reader: term.ReadPassword reads fd directly and would bypass
+// (desync from) those buffered bytes.
+func bufferedInputError(reader *bufio.Reader) error {
+	if reader != nil && reader.Buffered() > 0 {
+		return errors.New("buffered input pending before secret prompt")
+	}
+	return nil
+}
+
 func (f *firstRunPrompter) ReadSecret(prompt string) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
 		return f.ReadLine(prompt)
+	}
+	if err := bufferedInputError(f.reader); err != nil {
+		return "", err
 	}
 	fmt.Fprint(f.out, prompt)
 	secret, err := term.ReadPassword(fd)

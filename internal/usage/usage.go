@@ -63,30 +63,54 @@ func Extract(raw []byte) (*Usage, bool) {
 		return nil, false
 	}
 
-	input := candidate.PromptTokens
+	// Alias precedence: prompt_tokens wins when >0, else input_tokens;
+	// completion_tokens wins when >0, else output_tokens. Clamping to >=0
+	// first keeps a negative alias from winning or propagating.
+	input := max(0, candidate.PromptTokens)
 	if input == 0 {
-		input = candidate.InputTokens
+		input = max(0, candidate.InputTokens)
 	}
-	output := candidate.CompletionTokens
+	output := max(0, candidate.CompletionTokens)
 	if output == 0 {
-		output = candidate.OutputTokens
+		output = max(0, candidate.OutputTokens)
 	}
+	total := max(0, candidate.TotalTokens)
+	cacheHit := max(0, candidate.PromptCacheHitTokens)
+	cacheMiss := max(0, candidate.PromptCacheMissTokens)
 	cached, writes, hasCache := 0, 0, false
+	// Prefer the first details block with positive cached/write tokens;
+	// fall back to the first non-nil block when none is positive.
+	var chosen, first *tokenDetails
 	for _, details := range []*tokenDetails{candidate.InputTokensDetails, candidate.PromptTokensDetails} {
-		if details != nil {
-			cached = details.CachedTokens
-			writes = details.CacheWriteTokens
-			hasCache = true
+		if details == nil {
+			continue
+		}
+		if first == nil {
+			first = details
+		}
+		if max(0, details.CachedTokens) > 0 || max(0, details.CacheWriteTokens) > 0 {
+			chosen = details
 			break
 		}
 	}
-	if !hasCache && (candidate.PromptCacheHitTokens > 0 || candidate.PromptCacheMissTokens > 0) {
-		cached = candidate.PromptCacheHitTokens
+	if chosen == nil {
+		chosen = first
+	}
+	if chosen != nil {
+		cached = max(0, chosen.CachedTokens)
+		writes = max(0, chosen.CacheWriteTokens)
 		hasCache = true
 	}
-	uncached := candidate.PromptCacheMissTokens
+	if !hasCache && (cacheHit > 0 || cacheMiss > 0) {
+		cached = cacheHit
+		hasCache = true
+	}
+	if input > 0 && cached > input {
+		cached = input
+	}
+	uncached := cacheMiss
 	if uncached == 0 && hasCache {
-		uncached = input - cached
+		uncached = max(0, input-cached)
 	}
 	status := "unknown"
 	if hasCache {
@@ -97,13 +121,15 @@ func Extract(raw []byte) (*Usage, bool) {
 	}
 	reasoning := 0
 	if candidate.CompletionTokensDetails != nil {
-		reasoning = candidate.CompletionTokensDetails.ReasoningTokens
+		reasoning = max(0, candidate.CompletionTokensDetails.ReasoningTokens)
 	}
-	if candidate.OutputTokensDetails != nil && candidate.OutputTokensDetails.ReasoningTokens > reasoning {
-		reasoning = candidate.OutputTokensDetails.ReasoningTokens
+	if candidate.OutputTokensDetails != nil {
+		if outputReasoning := max(0, candidate.OutputTokensDetails.ReasoningTokens); outputReasoning > reasoning {
+			reasoning = outputReasoning
+		}
 	}
 	return &Usage{
-		PromptTokens: input, CompletionTokens: output, TotalTokens: candidate.TotalTokens,
+		PromptTokens: input, CompletionTokens: output, TotalTokens: total,
 		CachedTokens: cached, UncachedInputTokens: uncached, CacheWriteTokens: writes,
 		ReasoningTokens: reasoning, CacheStatus: status,
 	}, true

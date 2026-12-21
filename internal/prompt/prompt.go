@@ -42,6 +42,9 @@ var ErrWorkDirMissing = fmt.Errorf("work directory is required")
 // ErrOSInfoMissing is returned when runtime prompt context has no OS description.
 var ErrOSInfoMissing = fmt.Errorf("OS info is required")
 
+// ErrSkillDirOutsideSkill is returned when {SKILL_DIR} is referenced outside a skill body.
+var ErrSkillDirOutsideSkill = fmt.Errorf("{SKILL_DIR} is only available in skill bodies")
+
 // variablePattern matches {VARIABLE_NAME} placeholders in prompt and skill text.
 var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 
@@ -61,7 +64,7 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 //	Rules — profile rules substituted for {PROFILE_RULES} in worker mode (trimmed, template variables expanded);
 //	WorkerSkills — stored resolved skill ids for worker children, rendered in [SKILLS] in stored order (empty = no section);
 //	HelperLookup — binary lookup function for helper detection (injectable for tests);
-//	Session — current session for {SESSION_DIR}, read live at render time (its Folder changes on AutoName); nil or empty Folder renders NULL;
+//	Session — current session for {SESSION_DIR}; Folder is snapshotted once at Build/BuildRuntimePart entry (see sessionFolder) so one build never mixes pre/post-AutoName values; nil or empty Folder renders NULL;
 //	SkillCatalogURL — configured skill catalog URL injected as {SKILL_CATALOG_URL}; empty renders NULL.
 //
 // Dynamic template values are raw content only; templates own headings and delimiters.
@@ -79,21 +82,43 @@ type Builder struct {
 	HelperLookup    helpers.LookupFunc
 	Session         *session.Session
 	SkillCatalogURL string
+
+	// sessionFolder/sessionFolderSet hold the per-build Folder snapshot taken
+	// once at Build/BuildRuntimePart entry. session.Session has no mutex, so
+	// the snapshot reduces live reads to a single read per build; that one
+	// read can still race a concurrent AutoName write (documented remaining
+	// race; full synchronization is out of scope). Unset = direct injection
+	// calls read Session.Folder live.
+	sessionFolder    string
+	sessionFolderSet bool
+}
+
+// sessionFolderValue returns the snapshot Folder when set, else the live Session Folder.
+func (b *Builder) sessionFolderValue() string {
+	if b.sessionFolderSet {
+		return b.sessionFolder
+	}
+	if b.Session == nil {
+		return ""
+	}
+	return b.Session.Folder
 }
 
 // injectVariables replaces known variable placeholders in text with resolved values.
+// Non-skill context: an unescaped {SKILL_DIR} is an error (ErrSkillDirOutsideSkill).
 func (b *Builder) injectVariables(text string) (string, error) {
-	return b.injectTemplateVariables(text, nil, "")
+	return b.injectTemplateVariables(text, nil, "", false)
 }
 
 // injectVariablesForSkill replaces known placeholders with optional SKILL_DIR resolution.
+// Skill context: empty skillDir (builtin skills) substitutes "" for {SKILL_DIR}.
 func (b *Builder) injectVariablesForSkill(text, skillDir string) (string, error) {
-	return b.injectTemplateVariables(text, nil, skillDir)
+	return b.injectTemplateVariables(text, nil, skillDir, true)
 }
 
 // injectTemplateVariables replaces built-in and template-specific placeholders in text.
 // Escaped braces and brackets remain literal in the rendered prompt text.
-func (b *Builder) injectTemplateVariables(text string, extra map[string]string, skillDir string) (string, error) {
+func (b *Builder) injectTemplateVariables(text string, extra map[string]string, skillDir string, skillContext bool) (string, error) {
 	home, err := platform.AppHome()
 	if err != nil {
 		return "", err
@@ -110,6 +135,9 @@ func (b *Builder) injectTemplateVariables(text string, extra map[string]string, 
 		`\[`, leftBracketEscape,
 		`\]`, rightBracketEscape,
 	).Replace(text)
+	if !skillContext && strings.Contains(text, "{SKILL_DIR}") {
+		return "", ErrSkillDirOutsideSkill
+	}
 	projectDir := ""
 	if strings.Contains(text, "{PROJECT_SKILLS_DIR}") || strings.Contains(text, "{PROJECT_STORAGE_DIR}") {
 		projectDir, err = platform.ProjectDir(b.WorkDir)
@@ -142,10 +170,10 @@ func (b *Builder) injectTemplateVariables(text string, extra map[string]string, 
 			}
 			return b.WorkDir
 		case "SESSION_DIR":
-			if b.Session == nil || b.Session.Folder == "" {
-				return "NULL"
+			if folder := b.sessionFolderValue(); folder != "" {
+				return folder
 			}
-			return b.Session.Folder
+			return "NULL"
 		case "SKILL_CATALOG_URL":
 			if b.SkillCatalogURL == "" {
 				return "NULL"
@@ -392,6 +420,18 @@ func wrapDataBlock(label, content string) string {
 // Main prompts also include optional user information; child prompts
 // deliberately do not inspect that app-home source.
 func (b *Builder) BuildRuntimePart() (string, error) {
+	if b == nil {
+		return "", fmt.Errorf("prompt builder is nil")
+	}
+	if !b.sessionFolderSet {
+		// Snapshot Folder once for this build on a copy; receiver stays live-read for direct injection.
+		c := *b
+		if c.Session != nil {
+			c.sessionFolder = c.Session.Folder
+		}
+		c.sessionFolderSet = true
+		return c.BuildRuntimePart()
+	}
 	if strings.TrimSpace(b.WorkDir) == "" {
 		return "", ErrWorkDirMissing
 	}
@@ -454,7 +494,7 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 	if worker {
 		profileRules, err = b.injectTemplateVariables(profileRules, map[string]string{
 			"HOST_HELPERS_AVAILABLE": helperAvailable,
-		}, "")
+		}, "", false)
 		if err != nil {
 			return "", err
 		}
@@ -518,13 +558,13 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		"PROFILE_RULES":          profileRules,
 		"WORKER_SKILLS":          workerSkills,
 	}
-	transportPrompt, err = b.injectTemplateVariables(transportPrompt, templateValues, "")
+	transportPrompt, err = b.injectTemplateVariables(transportPrompt, templateValues, "", false)
 	if err != nil {
 		return "", err
 	}
 	templateValues["TRANSPORT_PROMPT"] = strings.TrimSpace(transportPrompt)
 
-	rendered, err := b.injectTemplateVariables(universal, templateValues, "")
+	rendered, err := b.injectTemplateVariables(universal, templateValues, "", false)
 	if err != nil {
 		return "", err
 	}
@@ -532,8 +572,20 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 }
 
 // Build assembles the full prompt: runtime part + conversation part from the session.
+// A nil builder or nil session is an explicit error, never a panic.
 func (b *Builder) Build(sess *session.Session) ([]session.Message, error) {
-	runtimePart, err := b.BuildRuntimePart()
+	if b == nil {
+		return nil, fmt.Errorf("prompt builder is nil")
+	}
+	if sess == nil {
+		return nil, fmt.Errorf("session is nil")
+	}
+	// Snapshot sess.Folder exactly once at entry on a copy (see Builder.sessionFolder).
+	c := *b
+	c.Session = sess
+	c.sessionFolder = sess.Folder
+	c.sessionFolderSet = true
+	runtimePart, err := c.BuildRuntimePart()
 	if err != nil {
 		return nil, err
 	}
