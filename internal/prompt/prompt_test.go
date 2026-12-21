@@ -226,19 +226,29 @@ func TestBuildRuntimePartExcludesChildTask(t *testing.T) {
 	}
 }
 
-// TestBuildRuntimePartWorkerProfileRules verifies {PROFILE_RULES} is substituted verbatim (trimmed, no variable rescanning) before [REQUEST], and renders an empty section when Rules is empty.
+// TestBuildRuntimePartWorkerProfileRules verifies {PROFILE_RULES} is substituted before [REQUEST] with template variables expanded ({HOST_HELPERS_AVAILABLE}, built-ins such as {APP_HOME} and {OS}; unknown placeholders unchanged), trimmed, and renders an empty section when Rules is empty.
 func TestBuildRuntimePartWorkerProfileRules(t *testing.T) {
 	_, workDir := setupTestDirs(t)
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("platform.AppHome() error: %v", err)
+	}
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "worker.md"), "[PROFILE RULES]\n\n{PROFILE_RULES}\n\n[REQUEST]\n{REQUEST}\n")
 
-	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", Rules: "rule {OS}"}
+	b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", Rules: "rule helpers {HOST_HELPERS_AVAILABLE} home {APP_HOME} os {OS} unknown {UNKNOWN_VAR_X}", HelperLookup: fakeHelperLookup([]string{"rg"})}
 	result, err := b.BuildRuntimePart()
 	if err != nil {
 		t.Fatalf("BuildRuntimePart() error: %v", err)
 	}
-	if !strings.Contains(result, "[PROFILE RULES]\n\nrule {OS}") {
-		t.Fatalf("profile rules not substituted verbatim:\n%s", result)
+	wantRules := "rule helpers rg home " + appHome + " os linux unknown {UNKNOWN_VAR_X}"
+	if !strings.Contains(result, "[PROFILE RULES]\n\n"+wantRules) {
+		t.Fatalf("profile rules variables not expanded:\n%s\nwant rules: %q", result, wantRules)
+	}
+	for _, placeholder := range []string{"{HOST_HELPERS_AVAILABLE}", "{APP_HOME}", "{OS}"} {
+		if strings.Contains(result, placeholder) {
+			t.Fatalf("profile rules placeholder %q not expanded:\n%s", placeholder, result)
+		}
 	}
 	if rulesIdx, requestIdx := strings.Index(result, "[PROFILE RULES]"), strings.Index(result, "[REQUEST]"); !(rulesIdx >= 0 && requestIdx > rulesIdx) {
 		t.Fatalf("profile rules section not before [REQUEST]: rules=%d request=%d:\n%s", rulesIdx, requestIdx, result)
@@ -252,6 +262,98 @@ func TestBuildRuntimePartWorkerProfileRules(t *testing.T) {
 	if !strings.Contains(result, "[PROFILE RULES]\n\n\n\n[REQUEST]") {
 		t.Fatalf("empty profile rules section mismatch:\n%s", result)
 	}
+}
+
+// TestBuildRuntimePartWorkersSection verifies the main prompt renders [WORKERS] with exactly the valid sorted definition names, omits it entirely when the workers directory is missing or empty, and never renders it in worker prompts.
+func TestBuildRuntimePartWorkersSection(t *testing.T) {
+	newMainBuilder := func(t *testing.T, workDir string) *Builder {
+		t.Helper()
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, "sysprompt.md"), "[SKILLS]\n{SKILLS_AVAILABLE}\n{WORKERS_AVAILABLE}\n[USER INFORMATION]\n{USER_INFO}\n")
+		writeFile(t, filepath.Join(root, "transport.console.md"), "Console transport profile.")
+		return &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", TransportName: "console"}
+	}
+
+	t.Run("present", func(t *testing.T) {
+		_, workDir := setupTestDirs(t)
+		appHome, err := platform.AppHome()
+		if err != nil {
+			t.Fatalf("platform.AppHome() error: %v", err)
+		}
+		workersDir := filepath.Join(appHome, "workers")
+		writeFile(t, filepath.Join(workersDir, "beta.md"), "beta body")
+		writeFile(t, filepath.Join(workersDir, "alpha.md"), "alpha body")
+		writeFile(t, filepath.Join(workersDir, "bad name.md"), "invalid name")
+		writeFile(t, filepath.Join(workersDir, "notes.txt"), "not a definition")
+		if err := os.MkdirAll(filepath.Join(workersDir, "gamma.md"), 0755); err != nil {
+			t.Fatalf("cannot create workers subdir: %v", err)
+		}
+		result, err := newMainBuilder(t, workDir).BuildRuntimePart()
+		if err != nil {
+			t.Fatalf("BuildRuntimePart() error: %v", err)
+		}
+		if !strings.Contains(result, "[WORKERS]\n\n- alpha\n- beta\n") {
+			t.Fatalf("workers section mismatch:\n%s", result)
+		}
+		start := strings.Index(result, "[WORKERS]\n\n")
+		end := strings.Index(result[start:], "\n\n[USER INFORMATION]")
+		if start < 0 || end < 0 || result[start:start+end] != "[WORKERS]\n\n- alpha\n- beta" {
+			t.Fatalf("workers section must list exactly the valid sorted names:\n%s", result)
+		}
+		for _, text := range []string{"bad name", "notes", "gamma"} {
+			if strings.Contains(result, text) {
+				t.Fatalf("workers section contains invalid entry %q:\n%s", text, result)
+			}
+		}
+	})
+
+	t.Run("missing", func(t *testing.T) {
+		_, workDir := setupTestDirs(t)
+		result, err := newMainBuilder(t, workDir).BuildRuntimePart()
+		if err != nil {
+			t.Fatalf("BuildRuntimePart() error: %v", err)
+		}
+		if strings.Contains(result, "[WORKERS]") {
+			t.Fatalf("main prompt contains [WORKERS] with missing workers dir:\n%s", result)
+		}
+	})
+
+	t.Run("empty", func(t *testing.T) {
+		_, workDir := setupTestDirs(t)
+		appHome, err := platform.AppHome()
+		if err != nil {
+			t.Fatalf("platform.AppHome() error: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(appHome, "workers"), 0755); err != nil {
+			t.Fatalf("cannot create workers dir: %v", err)
+		}
+		result, err := newMainBuilder(t, workDir).BuildRuntimePart()
+		if err != nil {
+			t.Fatalf("BuildRuntimePart() error: %v", err)
+		}
+		if strings.Contains(result, "[WORKERS]") {
+			t.Fatalf("main prompt contains [WORKERS] with empty workers dir:\n%s", result)
+		}
+	})
+
+	t.Run("worker prompt never contains workers", func(t *testing.T) {
+		_, workDir := setupTestDirs(t)
+		appHome, err := platform.AppHome()
+		if err != nil {
+			t.Fatalf("platform.AppHome() error: %v", err)
+		}
+		writeFile(t, filepath.Join(appHome, "workers", "alpha.md"), "alpha body")
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, "worker.md"), "[PROFILE RULES]\n\n{PROFILE_RULES}\n\n{WORKERS_AVAILABLE}\n[REQUEST]\n{REQUEST}\n")
+		b := &Builder{PromptsFS: os.DirFS(root), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Linux", Worker: true, Request: "task", Rules: "rule"}
+		result, err := b.BuildRuntimePart()
+		if err != nil {
+			t.Fatalf("BuildRuntimePart() error: %v", err)
+		}
+		if strings.Contains(result, "[WORKERS]") {
+			t.Fatalf("worker prompt contains [WORKERS]:\n%s", result)
+		}
+	})
 }
 
 // TestBuildRuntimePartFull verifies the full runtime part with all sources.

@@ -20,6 +20,7 @@ import (
 	"github.com/mariusg0000/blazeai/internal/platform"
 	"github.com/mariusg0000/blazeai/internal/session"
 	"github.com/mariusg0000/blazeai/internal/skills"
+	"github.com/mariusg0000/blazeai/internal/workerdef"
 )
 
 // ErrUniversalPromptMissing is returned when the universal system prompt file does not exist.
@@ -53,7 +54,7 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 //	TransportName — required transport prompt selector for prompts/transport.<name>.md;
 //	Worker — renders the embedded worker prompt (prompts/worker.md) instead of the main prompt;
 //	Request — worker task text substituted for {REQUEST} in worker mode;
-//	Rules — profile rules substituted for {PROFILE_RULES} in worker mode (trimmed, verbatim, never rescanned);
+//	Rules — profile rules substituted for {PROFILE_RULES} in worker mode (trimmed, template variables expanded);
 //	WorkerSkills — stored resolved skill ids for worker children, rendered in [SKILLS] in stored order (empty = no section);
 //	HelperLookup — binary lookup function for helper detection (injectable for tests);
 //	Session — current session for {SESSION_DIR}, read live at render time (its Folder changes on AutoName); nil or empty Folder renders NULL;
@@ -253,6 +254,28 @@ func (b *Builder) buildSkillsSection() (string, error) {
 	return section.String(), nil
 }
 
+// buildWorkersSection assembles the available named worker definition list.
+// Returns "" when the workers directory is missing, empty, or has no valid definitions.
+func (b *Builder) buildWorkersSection() (string, error) {
+	appHome, err := platform.AppHome()
+	if err != nil {
+		return "", err
+	}
+	names, err := workerdef.List(appHome)
+	if err != nil {
+		return "", err
+	}
+	if len(names) == 0 {
+		return "", nil
+	}
+	var section strings.Builder
+	section.WriteString("[WORKERS]\n\n")
+	for _, name := range names {
+		section.WriteString(fmt.Sprintf("- %s\n", name))
+	}
+	return section.String(), nil
+}
+
 // displaySkillName strips builtin/ and global/ scope prefixes for prompt display.
 func displaySkillName(id string) string {
 	return strings.TrimPrefix(strings.TrimPrefix(id, "builtin/"), "global/")
@@ -386,7 +409,27 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 		}
 	}
 
-	// 4b. Worker skills section (optional): stored ids only, rebuilt from disk on every call.
+	// 4a. Workers section (optional, main prompt only).
+	workersAvailable := ""
+	if !worker {
+		workersAvailable, err = b.buildWorkersSection()
+		if err != nil {
+			return "", err
+		}
+	}
+
+	// 4b. Worker profile rules (worker prompt only): expand template variables in the raw definition body.
+	profileRules := strings.TrimSpace(b.Rules)
+	if worker {
+		profileRules, err = b.injectTemplateVariables(profileRules, map[string]string{
+			"HOST_HELPERS_AVAILABLE": helperAvailable,
+		}, "")
+		if err != nil {
+			return "", err
+		}
+	}
+
+	// 4c. Worker skills section (optional): stored ids only, rebuilt from disk on every call.
 	workerSkills := ""
 	if worker {
 		workerSkills, err = b.buildWorkerSkillsSection()
@@ -434,13 +477,14 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 	templateValues := map[string]string{
 		"HOST_HELPERS_AVAILABLE": helperAvailable,
 		"SKILLS_AVAILABLE":       skillsAvailable,
+		"WORKERS_AVAILABLE":      workersAvailable,
 		"OS":                     string(b.OS),
 		"TRANSPORT_NAME":         strings.TrimSpace(b.TransportName),
 		"AGENTS_CONTENT":         agents,
 		"USER_INFO":              userInfo,
 		"USER_RULES":             userRules,
 		"REQUEST":                strings.TrimSpace(b.Request),
-		"PROFILE_RULES":          strings.TrimSpace(b.Rules),
+		"PROFILE_RULES":          profileRules,
 		"WORKER_SKILLS":          workerSkills,
 	}
 	transportPrompt, err = b.injectTemplateVariables(transportPrompt, templateValues, "")

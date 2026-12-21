@@ -21,4 +21,7 @@ true: run as background job.
 Skill names from [SKILLS] the worker needs; only those. Resume: adds new ones.
 
 ## name (string, optional)
-Optional named worker definition from workers/<name>.md: its skills union with skills, its model/effort/max_turns override the defaults, its body replaces the worker rules, and its required_skills must already be loaded in this session.
+Named worker definition, optional: definition file {APP_HOME}/workers/<name>.md.
+Definition skills union with call skills; definition body replaces worker rules.
+required_skills gate: launch fails before launch when a required skill is not loaded in delegating session.
+model/effort/max_turns: definition values when set, inherit snapshot/config defaults when unset.
