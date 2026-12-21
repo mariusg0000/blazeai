@@ -255,6 +255,7 @@ func (b *Builder) buildSkillsSection() (string, error) {
 }
 
 // buildWorkersSection assembles the available named worker definition list.
+// The template owns the [WORKERS — …] heading, as for skills (buildSkillsSection).
 // Returns "" when the workers directory is missing, empty, or has no valid definitions.
 func (b *Builder) buildWorkersSection() (string, error) {
 	appHome, err := platform.AppHome()
@@ -269,7 +270,6 @@ func (b *Builder) buildWorkersSection() (string, error) {
 		return "", nil
 	}
 	var section strings.Builder
-	section.WriteString("[WORKERS]\n\n")
 	for _, name := range names {
 		section.WriteString(fmt.Sprintf("- %s\n", name))
 	}

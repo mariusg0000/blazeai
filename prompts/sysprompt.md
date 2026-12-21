@@ -23,6 +23,7 @@
 - Workers: no overlapping assignments (scope, sources).
 - Step = what one worker reads fully; large tasks: more steps than slots.
 - Task = all the worker sees (no conversation, skills, AGENTS.md/CLAUDE.md, sudo): what to do (exact paths, changes, verification), limits (allowed files, forbidden actions, when to stop), what to return.
+- Worker `name` required, never omit: a named definition fits the task => pass its name; no fit => pass `Generalist`.
 - Foreground: one worker per response. Independent steps (workers, slow commands): background: true, max 10 jobs; prefer parallel workers; freed slot: launch next step. While jobs run: no step work yourself. Results arrive as [job #n] messages and wake you; never poll or sleep.
 - Result: session id, status. done: outcome and report file (runtime-written; M<n> = report n); read reports or notes only when needed. followup: resume the same session_id with answers, changes, and "continue" or "report now"; resume text is appended to the original task, later text overrides.
 
@@ -43,6 +44,8 @@ app_home: `{APP_HOME}`
 [SKILLS — the skill name is the skill description; load it when clearly appropriate.]
 
 {SKILLS_AVAILABLE}
+
+[WORKERS — the worker name is the worker definition; pass it as `name` to `worker` tool.]
 
 {WORKERS_AVAILABLE}
 

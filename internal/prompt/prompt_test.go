@@ -264,7 +264,7 @@ func TestBuildRuntimePartWorkerProfileRules(t *testing.T) {
 	}
 }
 
-// TestBuildRuntimePartWorkersSection verifies the main prompt renders [WORKERS] with exactly the valid sorted definition names, omits it entirely when the workers directory is missing or empty, and never renders it in worker prompts.
+// TestBuildRuntimePartWorkersSection verifies the main prompt renders exactly the valid sorted definition names as list lines (the template owns the [WORKERS] heading), renders no list when the workers directory is missing or empty, and never renders it in worker prompts.
 func TestBuildRuntimePartWorkersSection(t *testing.T) {
 	newMainBuilder := func(t *testing.T, workDir string) *Builder {
 		t.Helper()
@@ -292,13 +292,16 @@ func TestBuildRuntimePartWorkersSection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BuildRuntimePart() error: %v", err)
 		}
-		if !strings.Contains(result, "[WORKERS]\n\n- alpha\n- beta\n") {
-			t.Fatalf("workers section mismatch:\n%s", result)
+		if !strings.Contains(result, "- alpha\n- beta\n") {
+			t.Fatalf("workers list mismatch:\n%s", result)
 		}
-		start := strings.Index(result, "[WORKERS]\n\n")
+		if strings.Contains(result, "[WORKERS]") {
+			t.Fatalf("builder emitted the [WORKERS] heading (template owns it):\n%s", result)
+		}
+		start := strings.Index(result, "- alpha\n")
 		end := strings.Index(result[start:], "\n\n[USER INFORMATION]")
-		if start < 0 || end < 0 || result[start:start+end] != "[WORKERS]\n\n- alpha\n- beta" {
-			t.Fatalf("workers section must list exactly the valid sorted names:\n%s", result)
+		if start < 0 || end < 0 || result[start:start+end] != "- alpha\n- beta" {
+			t.Fatalf("workers list must contain exactly the valid sorted names:\n%s", result)
 		}
 		for _, text := range []string{"bad name", "notes", "gamma"} {
 			if strings.Contains(result, text) {

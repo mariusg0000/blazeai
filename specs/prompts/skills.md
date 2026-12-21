@@ -25,7 +25,7 @@ Specialized sub-agent = `worker` `skills` set only: no agent types, registry, or
 Sources: `internal/runtime/agent_orchestration.go` (`resolveWorkerSkills`), `internal/prompt/prompt.go` (`buildWorkerSkillsSection`)
 
 ### [X] Builtin skills (embedded, immutable)
-`skill-crud` (skill authoring and repair; depot catalog URL configurable via `{SKILL_CATALOG_URL}`, from settings key `skill_catalog_url`, default this depot), `daemons-crud` ([daemons](../daemons/daemons.md)), `telegram-bridge-crud` (bridge instances: `bridge.json`, `state.json`, systemd hosting, troubleshooting), `blazeai-help-config` (LLM-assisted config reconfiguration, helper setup), `user-info-crud` ([user info](user-info.md)), `mcp-crud` (MCP servers as disk skills, below).
+`skill-crud` (skill authoring and repair; depot catalog URL configurable via `{SKILL_CATALOG_URL}`, from settings key `skill_catalog_url`, default this depot), `daemons-crud` ([daemons](../daemons/daemons.md)), `telegram-bridge-crud` (bridge instances: `bridge.json`, `state.json`, systemd hosting, troubleshooting), `blazeai-help-config` (LLM-assisted config reconfiguration, helper setup), `user-info-crud` ([user info](user-info.md)), `mcp-crud` (MCP servers as disk skills, below), `workers-crud` (named worker definitions in `{APP_HOME}/workers/` plus builtin `Generalist`: frontmatter, body-as-rules, `max_context_tokens`, `required_skills` gate, `exec -w`).
 Sources: `skills/`
 
 ### [X] MCP skills (`mcp-crud` builtin)

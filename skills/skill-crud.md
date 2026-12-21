@@ -29,6 +29,7 @@ Builtins `skill-crud`, `blazeai-help-config`, `user-info-crud`, `daemons-crud`, 
 Related:
 - BlazeAI config (providers/keys/models/default model/compaction/flags/console commands) → `blazeai-help-config`
 - Scheduled or headless tasks, daemons → `daemons-crud`
+- Named worker definitions (`workers/<name>.md`) → `workers-crud`
 - Telegram bridge → `telegram-bridge-crud`
 - MCP server as skill → `mcp-crud`
 - Explicitly dictated personal facts or standing rules → `user-info-crud`
