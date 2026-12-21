@@ -132,6 +132,7 @@ type Console struct {
 	turnAborting             atomic.Bool
 	lastToolArgs             string
 	openToolName             string
+	lastWorkerPurpose        string // purpose of the latest worker call; its row closes at call time, so a closed-row ERROR result reuses it
 	agentToolAgent           string
 	spinnerActive            bool
 	spinnerVisible           bool
@@ -1076,13 +1077,16 @@ func (c *Console) replaySession() {
 				id, _ := call["id"].(string)
 				c.renderToolCall(name, c.Agent.Tools.FormatArgs(name, json.RawMessage(arguments)))
 				if result, ok := results[id]; ok {
-					c.renderToolResultLine("  ", result, 0, false)
+					c.renderToolResultLine("  ", name, result, 0, false)
 				} else {
 					if c.lastToolArgs != "" {
 						fmt.Fprintln(c.Out)
 						c.resetToolRow()
 					}
 					c.lastToolArgs = ""
+					if name == "worker" {
+						c.lastWorkerPurpose = ""
+					}
 				}
 			}
 		}
@@ -1299,7 +1303,7 @@ func (c *Console) OnAgentActivity(activity runtime.AgentActivity) {
 			c.lastToolArgs = ""
 		}
 		c.agentToolAgent = ""
-		c.renderToolResultLine(workerGutter, activity.Text, activity.LastPromptTokens, false)
+		c.renderToolResultLine(workerGutter, "", activity.Text, activity.LastPromptTokens, false)
 		return
 	}
 	if activity.Kind == "completed" {
@@ -1589,6 +1593,8 @@ func (c *Console) OnToolCall(name string, args string) {
 // leave the row open in Console state for appends and the result; the worker delegation
 // call wraps the same way without " …" and closes its row.
 // HOW:   Stores toolCol/toolStart/toolHang at the row start; continuation rows use mainToolHang.
+// The worker purpose is also kept in lastWorkerPurpose: its row closes immediately, so a
+// refused launch (ERROR result with no child activity) reuses it with only the ✗ mark.
 func (c *Console) renderToolCall(name string, args string) {
 	c.ensureLineBreakBeforeBlock()
 	c.startTurnOutput()
@@ -1603,6 +1609,9 @@ func (c *Console) renderToolCall(name string, args string) {
 
 	c.lastToolArgs = args
 	c.openToolName = name
+	if name == "worker" {
+		c.lastWorkerPurpose = args
+	}
 
 	if args == "" {
 		c.resetToolRow()
@@ -1650,6 +1659,7 @@ func (c *Console) OnToolResult(name string, result string) {
 func (c *Console) renderToolResult(name string, result string, showContext bool, showDetail bool) {
 	if c.turnAborting.Load() {
 		c.lastToolArgs = ""
+		c.lastWorkerPurpose = ""
 		return
 	}
 	c.lockOutput()
@@ -1658,7 +1668,7 @@ func (c *Console) renderToolResult(name string, result string, showContext bool,
 	if showContext {
 		ctxTokens = c.lastPromptTokens
 	}
-	c.renderToolResultLine("  ", result, ctxTokens, showDetail)
+	c.renderToolResultLine("  ", name, result, ctxTokens, showDetail)
 	c.startSpinnerLocked("Wait", c.providerTimeout(provider.PhaseWaitingFirstEvent))
 }
 
@@ -1666,10 +1676,12 @@ func (c *Console) renderToolResult(name string, result string, showContext bool,
 //
 // WHAT:  Appends the result to the open tool line, or starts a line with gutter and "▸" when none is open.
 // HOW:   Results: ✓ green, ✗ red, "!" yellow for timeout and LARGE. ctxTokens > 0 adds a dim "ctx" figure to DONE and LARGE;
-// showDetail adds the success or error detail. The result part (✓/✗/! plus detail and ctx) and the
+// showDetail adds the success or error detail; a worker ERROR result with no open row (its call row
+// already closed) instead reuses the stored worker purpose with only the ✗ mark, no error detail.
+// The result part (✓/✗/! plus detail and ctx) and the
 // TIMEOUT extra row wrap through proseRow from the stored tool column/hang (worker gutter on worker
 // rows); the open-row state resets when the line ends. The caller holds the output lock.
-func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens int, showDetail bool) {
+func (c *Console) renderToolResultLine(gutter string, name string, result string, ctxTokens int, showDetail bool) {
 	c.lineOpen = false
 	badge, content, _ := parseToolResult(result)
 	if showDetail && badge == "DONE" && strings.HasPrefix(strings.TrimSpace(result), "ok") {
@@ -1677,6 +1689,11 @@ func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens i
 	}
 	open := c.lastToolArgs != ""
 	c.lastToolArgs = ""
+	workerPurpose := ""
+	if name == "worker" {
+		workerPurpose = c.lastWorkerPurpose
+		c.lastWorkerPurpose = ""
+	}
 
 	ctx := ""
 	if ctxTokens > 0 && (badge == "DONE" || badge == "LARGE") {
@@ -1693,9 +1710,16 @@ func (c *Console) renderToolResultLine(gutter string, result string, ctxTokens i
 	case "LARGE":
 		line = " " + c.color(colorFgYellow, "! "+content) + ctx
 	case "ERROR":
-		if showDetail {
-			line = " " + c.color(colorFgRed, "✗ "+formatErrorDetail(content))
-		} else {
+		mark := "✗"
+		if detail := formatErrorDetail(content); detail != "" {
+			mark += " " + detail
+		}
+		switch {
+		case !open && workerPurpose != "":
+			line = " " + c.color(colorDim, workerPurpose+" ") + c.color(colorFgRed, "✗")
+		case showDetail:
+			line = " " + c.color(colorFgRed, mark)
+		default:
 			line = " " + c.color(colorFgRed, "✗")
 		}
 	case "TIMEOUT":
@@ -2855,6 +2879,7 @@ func (c *Console) resetTurnState() {
 	c.lineOpen = false
 	c.toolsStarted = false
 	c.lastToolArgs = ""
+	c.lastWorkerPurpose = ""
 	c.resetToolRow()
 	c.agentToolAgent = ""
 }

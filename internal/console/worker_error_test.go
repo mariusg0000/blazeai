@@ -42,3 +42,34 @@ func TestOnAgentActivityWorkerLargeSpillSingleLine(t *testing.T) {
 		t.Errorf("worker large refusal leaked error badge or path: %q", plain)
 	}
 }
+
+// TestOnToolResultWorkerLaunchErrorShowsPurposeAndMark verifies a refused worker launch renders
+// its purpose with only the ✗ mark on the result row, never the error detail.
+// WHAT: The worker call row closes at call time, so the ERROR result reuses the stored purpose.
+func TestOnToolResultWorkerLaunchErrorShowsPurposeAndMark(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.OnToolCall("worker", "Test Coder background fake sleep task")
+	c.OnToolResult("worker", `error: worker "Coder" requires skills not loaded in this session: coding-refactor-fix-implement-software; load them with load_skill first`)
+	c.stopSpinner()
+
+	plain := stripANSICodes(out.String())
+	want := "▸ Test Coder background fake sleep task ✗\n"
+	if !strings.Contains(plain, want) || strings.Contains(plain, "requires skills not loaded") {
+		t.Errorf("worker launch error row wrong: %q", plain)
+	}
+}
+
+// TestOnToolResultWorkerSuccessClearsStoredPurpose verifies a successful worker result consumes
+// the stored purpose, so a later worker error without a call shows no purpose.
+func TestOnToolResultWorkerSuccessClearsStoredPurpose(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.OnToolCall("worker", "first purpose")
+	c.OnToolResult("worker", "job #1 running; result arrives later as [job #1] message")
+	c.OnToolResult("worker", "error: boom")
+	c.stopSpinner()
+
+	plain := stripANSICodes(out.String())
+	if strings.Count(plain, "first purpose") != 1 || !strings.Contains(plain, "▸ ✗\n") {
+		t.Errorf("stored worker purpose must be consumed by the success result: %q", plain)
+	}
+}
