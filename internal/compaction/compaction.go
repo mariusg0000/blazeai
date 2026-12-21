@@ -310,7 +310,7 @@ func (m *Manager) Compact(ctx context.Context, payload []session.Message, toolDe
 		return false, fmt.Errorf("cannot read summary file: %w", err)
 	}
 	prevMessages := sess.Messages
-	if err := atomicfile.Write(path, []byte(trimmed), 0644); err != nil {
+	if err := atomicfile.Write(path, []byte(trimmed), 0600); err != nil {
 		return false, fmt.Errorf("cannot save summary: %w", err)
 	}
 	sess.Messages = []session.Message{buildSyntheticMessage(trimmed, ps.orientation, skillsLine, memoryLine, notesLine)}
@@ -318,7 +318,7 @@ func (m *Manager) Compact(ctx context.Context, payload []session.Message, toolDe
 		sess.Messages = prevMessages
 		var restoreErr error
 		if prevExists {
-			restoreErr = atomicfile.Write(path, prevSummary, 0644)
+			restoreErr = atomicfile.Write(path, prevSummary, 0600)
 		} else if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 			restoreErr = rerr
 		}
@@ -371,6 +371,9 @@ func loadedSkillsLine(payload []session.Message) string {
 // HOW:   Lines are checked in order; the first line with skillsLinePrefix is returned whole.
 func syntheticSkillsLine(msgs []session.Message) string {
 	for _, msg := range msgs {
+		if msg.Role != "system" {
+			continue
+		}
 		content, ok := msg.Content.(string)
 		if !ok || !strings.HasPrefix(content, syntheticPrefix) {
 			continue
@@ -553,7 +556,7 @@ func (m *Manager) RebuildForResume(sess *session.Session) error {
 	}
 	filtered := make([]session.Message, 0, len(sess.Messages))
 	for _, msg := range sess.Messages {
-		if content, ok := msg.Content.(string); ok && strings.HasPrefix(content, syntheticPrefix) {
+		if content, ok := msg.Content.(string); ok && msg.Role == "system" && strings.HasPrefix(content, syntheticPrefix) {
 			continue
 		}
 		filtered = append(filtered, msg)

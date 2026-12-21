@@ -30,6 +30,8 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+
+	"github.com/mariusg0000/blazeai/internal/atomicfile"
 )
 
 const (
@@ -193,7 +195,7 @@ func syncModelCatalogFrom(ctx context.Context, configPath, sourceURL string, cli
 	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return RemoteModelCatalog{}, false, fmt.Errorf("cannot create model catalog config directory: %w", err)
 	}
 	lock := flock.New(filepath.Join(dir, modelCatalogLockFilename))
@@ -296,25 +298,8 @@ func syncModelCatalogFrom(ctx context.Context, configPath, sourceURL string, cli
 		return RemoteModelCatalog{}, false, fmt.Errorf("cannot marshal model catalog snapshot: %w", marshalErr)
 	}
 
-	temporary, tempErr := os.CreateTemp(dir, "model_catalog-*.tmp")
-	if tempErr != nil {
-		return RemoteModelCatalog{}, false, fmt.Errorf("cannot create model catalog temporary file: %w", tempErr)
-	}
-	temporaryName := temporary.Name()
-	defer os.Remove(temporaryName)
-	if chmodErr := temporary.Chmod(0600); chmodErr != nil {
-		temporary.Close()
-		return RemoteModelCatalog{}, false, fmt.Errorf("cannot set model catalog snapshot permissions: %w", chmodErr)
-	}
-	_, writeErr := temporary.Write(data)
-	if closeErr := temporary.Close(); writeErr == nil {
-		writeErr = closeErr
-	}
-	if writeErr != nil {
-		return RemoteModelCatalog{}, false, fmt.Errorf("cannot write model catalog snapshot: %w", writeErr)
-	}
-	if renameErr := os.Rename(temporaryName, cachePath); renameErr != nil {
-		return RemoteModelCatalog{}, false, fmt.Errorf("cannot publish model catalog snapshot: %w", renameErr)
+	if err := atomicfile.Write(cachePath, data, 0600); err != nil {
+		return RemoteModelCatalog{}, false, fmt.Errorf("cannot publish model catalog snapshot: %w", err)
 	}
 
 	changed = true

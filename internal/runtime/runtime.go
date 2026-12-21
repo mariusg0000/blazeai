@@ -474,7 +474,9 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 				ReasoningTokens:     resp.Usage.ReasoningTokens,
 				CacheStatus:         resp.Usage.CacheStatus,
 			}); err != nil {
-				return fmt.Errorf("cannot persist token usage report: %w", err)
+				if a.Handler != nil {
+					a.Handler.OnSystem(fmt.Sprintf("warning: cannot persist token usage report: %v", err))
+				}
 			}
 			a.baseline = &contextBaseline{usage: resp.Usage, payload: messages, toolDefs: toolDefs, messageCount: messageCount}
 			if a.Handler != nil {

@@ -234,6 +234,52 @@ func TestRunTurnTextResponse(t *testing.T) {
 	}
 }
 
+// TestRunTurnCorruptTokenUsageWarnsAndContinues verifies a token-usage.json
+// persistence failure warns via OnSystem and does not abort the turn.
+func TestRunTurnCorruptTokenUsageWarnsAndContinues(t *testing.T) {
+	agent, h, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"Hello!"}}]}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	})
+	defer server.Close()
+
+	if err := os.WriteFile(filepath.Join(agent.Session.Folder, "token-usage.json"), []byte("invalid json"), 0600); err != nil {
+		t.Fatalf("WriteFile(token-usage.json) error: %v", err)
+	}
+
+	if err := agent.RunTurn(context.Background(), "hi"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+
+	foundAssistant := false
+	for _, m := range agent.Session.Messages {
+		content, _ := m.Content.(string)
+		if m.Role == "assistant" && strings.Contains(content, "Hello!") {
+			foundAssistant = true
+		}
+	}
+	if !foundAssistant {
+		t.Errorf("session has no assistant message with content, messages = %+v", agent.Session.Messages)
+	}
+	foundWarning := false
+	for _, msg := range h.systemMsgs {
+		if strings.Contains(msg, "cannot persist token usage report") {
+			foundWarning = true
+		}
+	}
+	if !foundWarning {
+		t.Errorf("OnSystem warnings = %q, want one containing %q", h.systemMsgs, "cannot persist token usage report")
+	}
+	if len(h.usages) == 0 {
+		t.Error("OnUsage was not called")
+	}
+}
+
 // TestRunTurnDebugPromptWriteFailureStopsTurn verifies an enabled prompt dump that cannot be
 // written fails the turn instead of being skipped silently.
 func TestRunTurnDebugPromptWriteFailureStopsTurn(t *testing.T) {

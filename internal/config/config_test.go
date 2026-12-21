@@ -1969,6 +1969,43 @@ func TestValidateLocalServer(t *testing.T) {
 	}
 }
 
+func TestValidateProvidersAPIKeyEndpointScheme(t *testing.T) {
+	cases := []struct {
+		name     string
+		provider Provider
+		wantErr  string
+	}{
+		{name: "http api_key rejects", provider: Provider{Name: "p", Endpoint: "http://api.example.ro/v1", AuthType: "api_key", APIKey: "key"}, wantErr: `provider "p": endpoint must use https with api_key auth (got "http://api.example.ro/v1")`},
+		{name: "http empty auth rejects", provider: Provider{Name: "p", Endpoint: "http://api.example.ro/v1", APIKey: "key"}, wantErr: `provider "p": endpoint must use https with api_key auth (got "http://api.example.ro/v1")`},
+		{name: "https api_key accepts", provider: Provider{Name: "p", Endpoint: "https://api.example.ro/v1", AuthType: "api_key", APIKey: "key"}},
+		{name: "http loopback api_key accepts", provider: Provider{Name: "p", Endpoint: "http://127.0.0.1:8080/v1", AuthType: "api_key", APIKey: "key"}},
+		{name: "http localhost api_key accepts", provider: Provider{Name: "p", Endpoint: "http://localhost:8080/v1", AuthType: "api_key", APIKey: "key"}},
+		{name: "http none accepts", provider: Provider{Name: "p", Endpoint: "http://api.example.ro/v1", AuthType: NoAuthType}},
+	}
+	for _, c := range cases {
+		err := validateProviders([]Provider{c.provider})
+		if c.wantErr == "" && err != nil {
+			t.Errorf("%s: err = %v, want nil", c.name, err)
+		}
+		if c.wantErr != "" && (err == nil || err.Error() != c.wantErr) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.wantErr)
+		}
+	}
+}
+
+func TestSaveToRejectsAPIKeyOnNoneProvider(t *testing.T) {
+	cfg := validConfig()
+	cfg.Providers[0].AuthType = NoAuthType
+	path := filepath.Join(t.TempDir(), "config", "config.json")
+	err := cfg.SaveTo(path)
+	if err == nil || !strings.Contains(err.Error(), "cannot save config:") || !strings.Contains(err.Error(), "api_key and oauth must be empty with auth_type none") {
+		t.Fatalf("SaveTo() err = %v, want cannot save config wrapping none-with-key error", err)
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("SaveTo() target file stat error = %v, want not-exist", statErr)
+	}
+}
+
 // TestSearchConfig verifies the search section default, validation, and JSON round trip.
 func TestSearchConfig(t *testing.T) {
 	if got := Default().Search.Backend; got != "duckduckgo" {

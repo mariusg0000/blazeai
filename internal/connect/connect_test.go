@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -184,11 +185,11 @@ func TestRunChooseCancelSavesNothing(t *testing.T) {
 	}
 }
 
-func TestRegisterChatGPTAccountReadLineErrorIsCancelled(t *testing.T) {
+func TestRegisterChatGPTAccountReadLineErrorReturnsRawError(t *testing.T) {
 	cause := errors.New("read failed")
 	_, err := registerChatGPTAccount(config.Default(), readLineFailPrompter{err: cause})
-	if !errors.Is(err, ErrCancelled) || !errors.Is(err, cause) {
-		t.Fatalf("err = %v, want wrapping ErrCancelled and %v", err, cause)
+	if !errors.Is(err, cause) || errors.Is(err, ErrCancelled) {
+		t.Fatalf("err = %v, want raw %v without ErrCancelled", err, cause)
 	}
 }
 
@@ -434,6 +435,45 @@ func TestCatalogAPIKeyNewAndReplace(t *testing.T) {
 	if cfg.ProviderByName("acme").APIKey != "k2" || len(cfg.Providers) != 1 {
 		t.Fatalf("providers = %+v", cfg.Providers)
 	}
+}
+
+func TestCatalogReplaceRejectsKeylessProvider(t *testing.T) {
+	cfg := catalogConfig("https://api.example.com/v1")
+	cfg.Providers = []config.Provider{{Name: "acme", Endpoint: "https://example.com/v1", AuthType: config.NoAuthType}}
+	path := cfgPath(t)
+	if err := cfg.SaveTo(path); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &scripted{answers: []string{"1"}}
+	_, err = runCatalog(context.Background(), cfg, p)
+	want := `provider "acme": cannot replace API key on provider with auth_type "none"`
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	for _, prompt := range p.prompts {
+		if strings.Contains(prompt, "Replace API key?") {
+			t.Fatalf("replace prompt shown: %v", p.prompts)
+		}
+	}
+	if len(cfg.Providers) != 1 || cfg.Providers[0].Name != "acme" || cfg.Providers[0].AuthType != config.NoAuthType || cfg.Providers[0].APIKey != "" {
+		t.Fatalf("providers changed: %+v", cfg.Providers)
+	}
+	after, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("config file changed:\nbefore: %s\nafter: %s", before, after)
+	}
+}
+
+func cfgPath(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "config", "config.json")
 }
 
 func TestCatalogEmptyKey(t *testing.T) {

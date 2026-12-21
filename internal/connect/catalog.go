@@ -96,6 +96,9 @@ func runCatalog(ctx context.Context, cfg *config.Config, p Prompter) (string, er
 	}
 
 	existing := cfg.ProviderByName(selected.Name)
+	if existing != nil && existing.AuthType != "" && existing.AuthType != "api_key" {
+		return "", fmt.Errorf("provider %q: cannot replace API key on provider with auth_type %q", selected.Name, existing.AuthType)
+	}
 	if existing != nil {
 		line, err := p.ReadLine("Replace API key? [y/N] ")
 		if err != nil {
@@ -272,7 +275,7 @@ func selectChatGPTAccount(cfg *config.Config, p Prompter) (string, error) {
 func registerChatGPTAccount(cfg *config.Config, p Prompter) (string, error) {
 	line, err := p.ReadLine("New ChatGPT account name: ")
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrCancelled, err)
+		return "", err
 	}
 	name := strings.TrimSpace(line)
 	if name == "" {

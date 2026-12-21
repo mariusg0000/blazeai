@@ -1039,7 +1039,7 @@ func writeRecentFixture(t *testing.T, dir, name string, roles []string, mtime ti
 	}
 }
 
-// TestRecentInDir verifies user-less sessions are listed, ordering, limit and skipping of broken folders.
+// TestRecentInDir verifies user-less sessions are listed, ordering, limit and skipping of broken non-newest folders.
 func TestRecentInDir(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Now().Add(-time.Hour).Truncate(time.Second)
@@ -1051,7 +1051,7 @@ func TestRecentInDir(t *testing.T) {
 	bad := filepath.Join(dir, "bad")
 	os.MkdirAll(bad, 0700)
 	os.WriteFile(filepath.Join(bad, "session.json"), []byte("{not json"), 0600)
-	os.Chtimes(bad, base.Add(12*time.Minute), base.Add(12*time.Minute))
+	os.Chtimes(bad, base.Add(-time.Minute), base.Add(-time.Minute))
 
 	got, err := RecentInDir(dir, 3)
 	if err != nil {
@@ -1239,23 +1239,26 @@ func writeCorruptSessionFixture(t *testing.T, dir, name string, mtime time.Time)
 	}
 }
 
-// TestLastInDirSkipsCorruptNewest verifies the newest loadable session wins.
-func TestLastInDirSkipsCorruptNewest(t *testing.T) {
+// TestLastInDirErrorsOnCorruptNewest verifies a corrupt newest session is an explicit error naming its folder.
+func TestLastInDirErrorsOnCorruptNewest(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Now().Add(-time.Hour).Truncate(time.Second)
 	writeRecentFixture(t, dir, "older-valid", []string{"user"}, base)
 	writeCorruptSessionFixture(t, dir, "newer-corrupt", base.Add(10*time.Minute))
 	got, err := LastInDir(dir)
-	if err != nil {
-		t.Fatalf("LastInDir() error: %v", err)
+	if err == nil {
+		t.Fatalf("LastInDir() = %q, want error naming newer-corrupt", got.Folder)
 	}
-	if filepath.Base(got.Folder) != "older-valid" {
-		t.Fatalf("LastInDir() = %q, want older-valid", got.Folder)
+	if got != nil {
+		t.Fatalf("LastInDir() session = %q, want nil on error", got.Folder)
+	}
+	if want := filepath.Join(dir, "newer-corrupt"); !strings.Contains(err.Error(), want) {
+		t.Fatalf("LastInDir() error = %v, want naming %s", err, want)
 	}
 }
 
-// TestLastCleanInDirSkipsCorruptAndUncleanNewer verifies the newest loadable clean session wins.
-func TestLastCleanInDirSkipsCorruptAndUncleanNewer(t *testing.T) {
+// TestLastCleanInDirErrorsOnCorruptNewest verifies a corrupt newest session is an explicit error naming its folder.
+func TestLastCleanInDirErrorsOnCorruptNewest(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Now().Add(-time.Hour).Truncate(time.Second)
 	folder := filepath.Join(dir, "clean-old")
@@ -1272,10 +1275,86 @@ func TestLastCleanInDirSkipsCorruptAndUncleanNewer(t *testing.T) {
 	writeRecentFixture(t, dir, "unclean-mid", []string{"user"}, base.Add(5*time.Minute))
 	writeCorruptSessionFixture(t, dir, "newer-corrupt", base.Add(10*time.Minute))
 	got, err := LastCleanInDir(dir)
-	if err != nil {
-		t.Fatalf("LastCleanInDir() error: %v", err)
+	if err == nil {
+		t.Fatalf("LastCleanInDir() = %q, want error naming newer-corrupt", got.Folder)
 	}
-	if filepath.Base(got.Folder) != "clean-old" || !got.ClosedCleanly {
-		t.Fatalf("LastCleanInDir() = %q clean=%v, want clean-old clean", got.Folder, got.ClosedCleanly)
+	if got != nil {
+		t.Fatalf("LastCleanInDir() session = %q, want nil on error", got.Folder)
+	}
+	if want := filepath.Join(dir, "newer-corrupt"); !strings.Contains(err.Error(), want) {
+		t.Fatalf("LastCleanInDir() error = %v, want naming %s", err, want)
+	}
+}
+
+// TestRecentInDirErrorsOnCorruptNewest verifies a corrupt newest session is an explicit error naming its folder.
+func TestRecentInDirErrorsOnCorruptNewest(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	writeRecentFixture(t, dir, "older-valid", []string{"user"}, base)
+	writeCorruptSessionFixture(t, dir, "newer-corrupt", base.Add(10*time.Minute))
+	got, err := RecentInDir(dir, 3)
+	if err == nil {
+		t.Fatalf("RecentInDir() = %v, want error naming newer-corrupt", got)
+	}
+	if len(got) != 0 {
+		t.Fatalf("RecentInDir() sessions = %v, want none on error", got)
+	}
+	if want := filepath.Join(dir, "newer-corrupt"); !strings.Contains(err.Error(), want) {
+		t.Fatalf("RecentInDir() error = %v, want naming %s", err, want)
+	}
+}
+
+// TestNewRawCaptureRejectsSymlink verifies a symlinked capture file is refused and its target untouched.
+func TestNewRawCaptureRejectsSymlink(t *testing.T) {
+	folder := t.TempDir()
+	target := filepath.Join(t.TempDir(), "target.txt")
+	if err := os.WriteFile(target, []byte("untouched"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(folder, "llm-raw.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewRawCapture(folder, "llm-raw.json"); err == nil {
+		t.Fatal("NewRawCapture(symlink) error = nil, want error")
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "untouched" {
+		t.Fatalf("symlink target = %q, want untouched", data)
+	}
+}
+
+// TestNewRawCaptureRejectsPathFilename verifies non-base filenames are rejected.
+func TestNewRawCaptureRejectsPathFilename(t *testing.T) {
+	folder := t.TempDir()
+	for _, name := range []string{"../x", ".", "..", "sub/x"} {
+		if _, err := NewRawCapture(folder, name); err == nil {
+			t.Errorf("NewRawCapture(%q) error = nil, want error", name)
+		}
+	}
+}
+
+// TestNewRawCaptureForcesModeOnExistingFile verifies a pre-existing 0644 capture file becomes 0600.
+func TestNewRawCaptureForcesModeOnExistingFile(t *testing.T) {
+	folder := t.TempDir()
+	path := filepath.Join(folder, "llm-raw.json")
+	if err := os.WriteFile(path, []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	capture, err := NewRawCapture(folder, "llm-raw.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := capture.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("capture mode = %o, want 600", info.Mode().Perm())
 	}
 }

@@ -299,6 +299,11 @@ func TestCompactSuccess(t *testing.T) {
 	if string(data) != trimmed {
 		t.Errorf("summary.md = %q, want %q", data, trimmed)
 	}
+	if info, err := os.Stat(filepath.Join(sess.Folder, "summary.md")); err != nil {
+		t.Fatalf("stat summary.md: %v", err)
+	} else if info.Mode().Perm() != 0600 {
+		t.Errorf("summary.md mode = %o, want 600", info.Mode().Perm())
+	}
 	saved, err := session.Load(sess.Folder)
 	if err != nil {
 		t.Fatalf("load saved session: %v", err)
@@ -1458,6 +1463,52 @@ func TestRebuildForResumeLoadedSkillsLine(t *testing.T) {
 	content, _ = without.Messages[0].Content.(string)
 	if strings.Contains(content, skillsLinePrefix) {
 		t.Errorf("rebuilt content without previous line has a skills line: %q", content)
+	}
+}
+
+// TestRebuildForResumeKeepsNonSystemSyntheticPrefix verifies only system-role synthetic messages are
+// replaced; tool/user messages starting with the synthetic prefix stay, and syntheticSkillsLine ignores them.
+func TestRebuildForResumeKeepsNonSystemSyntheticPrefix(t *testing.T) {
+	m, server := setupManager(t, func(w http.ResponseWriter, r *http.Request) {})
+	defer server.Close()
+	summary := validSummary("resume non-system prefix")
+	toolContent := syntheticPrefix + "\ntool file text\n" + syntheticSuffix
+	userContent := syntheticPrefix + "\nuser text"
+	sess := makeSession(t, []session.Message{
+		{Role: "system", Content: syntheticPrefix + "\nstale\n" + syntheticSuffix},
+		{Role: "tool", Content: toolContent},
+		{Role: "user", Content: userContent},
+		{Role: "user", Content: "hello"},
+	})
+	if err := os.WriteFile(filepath.Join(sess.Folder, "summary.md"), []byte(summary), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RebuildForResume(sess); err != nil {
+		t.Fatalf("RebuildForResume: %v", err)
+	}
+	if len(sess.Messages) != 4 {
+		t.Fatalf("messages = %d, want 4 (fresh synthetic, tool, user prefix, hello)", len(sess.Messages))
+	}
+	if sess.Messages[0].Role != "system" {
+		t.Errorf("messages[0].Role = %q, want system", sess.Messages[0].Role)
+	}
+	if content, _ := sess.Messages[0].Content.(string); !strings.Contains(content, strings.TrimSpace(summary)) {
+		t.Errorf("messages[0] = %q, want fresh summary", content)
+	}
+	if sess.Messages[1].Role != "tool" || sess.Messages[1].Content != toolContent {
+		t.Errorf("messages[1] = %+v, want preserved tool message", sess.Messages[1])
+	}
+	if sess.Messages[2].Role != "user" || sess.Messages[2].Content != userContent {
+		t.Errorf("messages[2] = %+v, want preserved user message", sess.Messages[2])
+	}
+
+	skills := skillsLinePrefix + "x" + skillsLineSuffix
+	toolSynthetic := syntheticPrefix + "\nstale\n" + syntheticSuffix + "\n" + syntheticOrientationLine + "\n" + skills
+	if got := syntheticSkillsLine([]session.Message{{Role: "tool", Content: toolSynthetic}}); got != "" {
+		t.Errorf("syntheticSkillsLine(tool) = %q, want empty", got)
+	}
+	if got := syntheticSkillsLine([]session.Message{{Role: "system", Content: toolSynthetic}}); got != skills {
+		t.Errorf("syntheticSkillsLine(system) = %q, want %q", got, skills)
 	}
 }
 

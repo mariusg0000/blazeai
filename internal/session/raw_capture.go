@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 )
 
 // RawCapture owns one buffered private capture file for a provider stream.
@@ -23,8 +24,15 @@ func NewRawCapture(folder, filename string) (*RawCapture, error) {
 	if folder == "" || filename == "" {
 		return nil, fmt.Errorf("raw capture folder and filename are required")
 	}
-	file, err := os.OpenFile(filepath.Join(folder, filename), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if filepath.Base(filename) != filename || filename == "." || filename == ".." {
+		return nil, fmt.Errorf("raw capture filename must be a plain base name: %q", filename)
+	}
+	file, err := os.OpenFile(filepath.Join(folder, filename), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
+		return nil, fmt.Errorf("cannot create raw capture: %w", err)
+	}
+	if err := file.Chmod(0600); err != nil {
+		_ = file.Close()
 		return nil, fmt.Errorf("cannot create raw capture: %w", err)
 	}
 	return &RawCapture{file: file, writer: bufio.NewWriter(file)}, nil

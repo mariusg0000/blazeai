@@ -623,7 +623,7 @@ func toolCallID(item interface{}) (string, bool) {
 //
 // WHAT:  Searches project sessions/ for the newest session with closed_cleanly=true.
 // WHY:   -c continues the last cleanly closed session per spec.
-// HOW:   Resolves project sessions dir from workDir, sorts folders by mtime desc, loads in order, returns first closed_cleanly.
+// HOW:   Resolves project sessions dir from workDir, sorts folders by mtime desc, loads in order, returns first closed_cleanly; newest candidate failing Load is an error.
 // PARAMS: workDir — the current working directory used to locate the project folder.
 // RETURNS: *Session — the last clean session; ErrNoCleanSession if none exists.
 func LastClean(workDir string) (*Session, error) {
@@ -681,6 +681,7 @@ func Last(workDir string) (*Session, error) {
 // PARAMS: dir — the sessions directory to search.
 // RETURNS: *Session — most recent session; ErrNoSessions if none exist.
 func LastInDir(dir string) (*Session, error) {
+	// Newest candidate failing Load is an explicit error, not a skip to an older session.
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -713,10 +714,15 @@ func LastInDir(dir string) (*Session, error) {
 		return candidates[i].mtime.After(candidates[j].mtime)
 	})
 
-	for _, c := range candidates {
-		if s, err := Load(c.folder); err == nil {
-			return s, nil
+	for i, c := range candidates {
+		s, err := Load(c.folder)
+		if err != nil {
+			if i == 0 {
+				return nil, fmt.Errorf("cannot load newest session %s: %w", c.folder, err)
+			}
+			continue
 		}
+		return s, nil
 	}
 	return nil, ErrNoSessions
 }
@@ -742,8 +748,8 @@ func Recent(workDir string, n int) ([]RecentSession, error) {
 
 // RecentInDir is the explicit-directory variant of Recent.
 //
-// WHAT:  Collects up to n loadable sessions, newest folder first.
-// HOW:   Sorts folders by mtime, then loads lazily; unloadable folders are skipped.
+// WHAT:  Collects up to n sessions, newest folder first.
+// HOW:   Sorts folders by mtime, then loads lazily; newest candidate failing Load is an error, older unloadable folders are skipped.
 func RecentInDir(dir string, n int) ([]RecentSession, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -773,12 +779,15 @@ func RecentInDir(dir string, n int) ([]RecentSession, error) {
 	})
 
 	var result []RecentSession
-	for _, c := range candidates {
+	for i, c := range candidates {
 		if len(result) >= n {
 			break
 		}
 		s, err := Load(c.folder)
 		if err != nil {
+			if i == 0 {
+				return nil, fmt.Errorf("cannot load newest session %s: %w", c.folder, err)
+			}
 			continue
 		}
 		result = append(result, RecentSession{Session: s, Modified: c.mtime})
@@ -826,9 +835,12 @@ func LastCleanInDir(dir string) (*Session, error) {
 		return candidates[i].mtime.After(candidates[j].mtime)
 	})
 
-	for _, c := range candidates {
+	for i, c := range candidates {
 		s, err := Load(c.folder)
 		if err != nil {
+			if i == 0 {
+				return nil, fmt.Errorf("cannot load newest session %s: %w", c.folder, err)
+			}
 			continue
 		}
 		if s.ClosedCleanly {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -582,6 +583,9 @@ func (c *Config) SaveTo(path string) error {
 	if err := c.validateModelReferences(); err != nil {
 		return fmt.Errorf("cannot save config: %w", err)
 	}
+	if err := validateProviders(c.Providers); err != nil {
+		return fmt.Errorf("cannot save config: %w", err)
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("cannot create config directory %s: %w", dir, err)
@@ -1128,8 +1132,28 @@ func validateProviders(providers []Provider) error {
 		if p.APIKey == "" {
 			return fmt.Errorf("provider %q: api_key is empty", p.Name)
 		}
+		parsed, parseErr := url.Parse(p.Endpoint)
+		if parseErr != nil || !isAPIKeyEndpointAllowed(parsed) {
+			return fmt.Errorf("provider %q: endpoint must use https with api_key auth (got %q)", p.Name, p.Endpoint)
+		}
 	}
 	return nil
+}
+
+// isAPIKeyEndpointAllowed reports whether parsed is https, or http to a loopback host.
+func isAPIKeyEndpointAllowed(parsed *url.URL) bool {
+	if parsed.Scheme == "https" {
+		return true
+	}
+	if parsed.Scheme != "http" {
+		return false
+	}
+	host := parsed.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // validLocalServer reports whether value names a supported local server kind.

@@ -193,21 +193,21 @@ Teste: doar numele funcțiilor din `internal/provider/*_test.go` și `internal/r
 - Defect: `runCatalog` caută providerul existent doar după `Name` (`ProviderByName`), indiferent de `AuthType`. La „Replace API key? y" setează `existing.APIKey` pe un provider keyless (server local). `SaveTo` nu rulează `validateProviders`, deci scrierea reușește.
 - Scenariu: utilizatorul creează un server local „Other" numit `deepseek` (keyless). Ulterior `/connect` → catalog → `deepseek` → „Replace API key? y" → cheie. Modelul e rezolvabil prin adapterul local existent, deci `Save` reușește. La pornirea următoare `LoadFrom` → `Validate` → `validateProviders` întoarce `provider "deepseek": api_key and oauth must be empty with auth_type none`; aplicația nu pornește până la editare manuală. Dacă `AddFavorite` eșuează după mutația în memorie, un `Save` ulterior din consolă persistă aceeași stare.
 - Recomandare: în `runCatalog`, pentru un `existing` cu `AuthType` diferit de `""`/`api_key`, returnează eroare explicită înainte de orice mutație. Opțional, `SaveTo` rulează `validateProviders` înainte de scriere. Test: provider keyless cu același nume → eroare, config neschimbat.
-- Remediere anterioară (audit item 4) acoperă doar favoritele; defectul pe provideri rămâne.
+- Remediere anterioară (audit item 4) acoperă doar favoritele; defectul pe provideri rămâne. **DONE.**
 
 #### 2. Eroarea de scriere a `token-usage.json` oprește fiecare tură LLM a sesiunii
 
 - `internal/session/usage.go:67-70` (JSON corupt → eroare), `:74-76` (eroare de citire), `:106-108` (eroare de scriere); `internal/runtime/runtime.go:467-477` (eroarea întoarsă din tură).
 - Defect: `RecordUsage` întoarce eroare pentru fișier corupt sau ilizibil, iar runtime abandonează tura cu „cannot persist token usage report". Datele sunt analitică personală (`specs/sessions/storage.md`, secțiunea usage). Nu există reparare automată: fiecare apel reia același fișier.
 - Scenariu: `token-usage.json` editat manual sau trunchiat, ori disc plin la scriere. Fiecare răspuns LLM ulterior din sesiune eșuează, inclusiv după `-r`, până la reparare manuală.
-- Recomandare: decizie reservată Main: analitica să nu oprească tura (eroare vizibilă, tura continuă) sau comportamentul actual, documentat explicit în spec. Nu necesită fallback silențios.
+- Recomandare: decizie reservată Main: analitica să nu oprească tura (eroare vizibilă, tura continuă) sau comportamentul actual, documentat explicit în spec. Nu necesită fallback silențios. **DONE.**
 
 #### 3. Scriere atomică duplicată fără `fsync` în cache-ul catalogului
 
 - `internal/config/model_catalog_sync.go:299-318`; referință existentă: `internal/atomicfile/atomicfile.go:37-75` (CreateTemp, `Sync`, `Chmod`, `Rename`, `fsync` director).
 - Defect: `syncModelCatalogFrom` reimplementează `atomicfile.Write` fără `Sync` pe fișierul temporar și fără `fsync` pe director. Încalcă regula de reutilizare și protecția de integritate oferită de `atomicfile`.
 - Scenariu: cădere de curent după `os.Rename`, cu date neflushate: `model_catalog_cache.json` poate rămâne gol sau trunchiat. `LoadFrom` ignoră cache-ul invalid (autorizat), deci catalogul validat anterior se pierde silențios până la următorul sync.
-- Recomandare: înlocuiește blocul `:299-318` cu `atomicfile.Write(cachePath, data, 0600)`; păstrează ordinea de validare și publicarea doar după validare.
+- Recomandare: înlocuiește blocul `:299-318` cu `atomicfile.Write(cachePath, data, 0600)`; păstrează ordinea de validare și publicarea doar după validare. **DONE.**
 
 ### LOW
 
@@ -216,7 +216,7 @@ Teste: doar numele funcțiilor din `internal/provider/*_test.go` și `internal/r
 - `internal/connect/catalog.go:273-276` (`fmt.Errorf("%w: %w", ErrCancelled, err)` pentru orice eroare `ReadLine`); consumatori: `internal/console/console.go:3069-3071` (revine la meniu fără mesaj), `firstrun.go:127-128` („setup cancelled").
 - Defect: erorile non-EOF (de ex. `scanner.Err()` în `internal/console/console.go:3280-3282`) sunt tratate ca anulare și nu sunt afișate. Celelalte căi (`catalog.go:100-102`, `:137-139`) întorc eroarea brută. Testul `internal/connect/connect_test.go:187-192` fixează comportamentul.
 - Scenariu: citire stdin eșuată la „New ChatGPT account name" → consola revine la prompt fără explicație.
-- Recomandare: întoarce eroarea brută ca în celelalte căi; `ErrCancelled` doar pentru EOF sau anulare explicită. Decizie Main, deoarece testul încorporează intenția actuală.
+- Recomandare: întoarce eroarea brută ca în celelalte căi; `ErrCancelled` doar pentru EOF sau anulare explicită. Decizie Main, deoarece testul încorporează intenția actuală. **DONE.**
 
 #### 5. Sesiune corupă sărită tăcut la `-r` și la listare
 
@@ -224,41 +224,41 @@ Teste: doar numele funcțiilor din `internal/provider/*_test.go` și `internal/r
 - Defect: orice eroare de `Load` (JSON corupt, peste 100 MiB, `session.json` lipsă) face ca sesiunea să fie sărită fără avertisment; `-r` reia o sesiune mai veche.
 - Conflict spec/cod: `specs/sessions/storage.md:23` spune „`-r` the newest regardless", fără excepție pentru fișiere corupte. Testul `internal/session/session_test.go:1243` fixează comportamentul actual. Decizie Main.
 - Scenariu: `session.json` cel mai nou corupt (editare manuală greșită) → `-r` încarcă conversația anterioară, iar utilizatorul nu află că ultima sesiune a fost ignorată.
-- Recomandare: eroare explicită la `-r` pentru cea mai nouă sesiune corupă, sau avertisment vizibil; alegerea e decizie Main.
+- Recomandare: eroare explicită la `-r` pentru cea mai nouă sesiune corupă, sau avertisment vizibil; alegerea e decizie Main. **DONE.**
 
 #### 6. Mesaje sintetice identificate doar prin prefix de conținut
 
 - `internal/compaction/compaction.go:556` (`RebuildForResume` elimină orice mesaj al cărui conținut începe cu `=== SESSION SUMMARY ===`), `:375` (`syntheticSkillsLine` citește orice mesaj cu același prefix).
 - Defect: identificarea nu verifică `Role == "system"`. Mesaje `tool` sau `user` cu acel prefix sunt eliminate la resume; `syntheticSkillsLine` poate prelua o linie „Skills loaded before compaction" dintr-un rezultat de tool.
 - Scenariu: `read_file` pe un fișier care începe cu marcajul → la `-r` rezultatul dispare din istoric fără semnalare.
-- Recomandare: condiție `msg.Role == "system"` în ambele locuri; test: mesaj `tool` cu prefix rămâne în istoric.
+- Recomandare: condiție `msg.Role == "system"` în ambele locuri; test: mesaj `tool` cu prefix rămâne în istoric. **DONE.**
 
 #### 7. Captura brută urmează symlink-uri; modul și nume neverificate
 
 - `internal/session/raw_capture.go:22-26`: `filepath.Join(folder, filename)` fără validare; `os.O_CREATE|os.O_WRONLY|os.O_TRUNC` fără `O_NOFOLLOW` sau `O_EXCL`; modul `0600` doar la creare.
 - Defect: remediere anterioară (audit item 12) rămasă parțială. Folderul gol e respins acum (`:23-25`), dar un symlink preexistent `llm-raw.json` e urmat și trunchiat, iar un fișier existent păstrează modul vechi.
 - Scenariu: în folderul sesiunii există un symlink spre un fișier al utilizatorului → captura brută îl suprascrie. Risc redus: folderul e `0700` și apelanții pasează constanta `llm-raw.json`.
-- Recomandare: refuz la symlink (`O_NOFOLLOW` sau `Lstat`), `filename` acceptat doar ca nume de bază, mod forțat la `0600`.
+- Recomandare: refuz la symlink (`O_NOFOLLOW` sau `Lstat`), `filename` acceptat doar ca nume de bază, mod forțat la `0600`. **DONE.**
 
 #### 8. Permisiuni inconsecvente pentru date sensibile
 
 - `internal/config/model_catalog_sync.go:196`: `os.MkdirAll(dir, 0755)` pentru directorul de configurare, creat la sincronizare dacă lipsește; comparativ, `internal/config/config.go:544` și `:586` folosesc `0700`.
 - `internal/compaction/compaction.go:313`: `summary.md` scris cu `0644`, deși `session.json` e `0600` și conține același tip de conținut.
 - Defect: directorul de configurare poate fi citibil de alți utilizatori; conținutul rezumatului e protejat doar de folderul sesiunii `0700`.
-- Recomandare: `0700` pentru director și `0600` pentru `summary.md`, consistent cu restul.
+- Recomandare: `0700` pentru director și `0600` pentru `summary.md`, consistent cu restul. **DONE.**
 
 #### 9. Cheie API trimisă pe endpoint custom fără validare de schemă
 
 - `internal/connect/catalog.go:152-156` (endpoint acceptat ca introdus); `internal/config/config.go:1079-1081` (`validateProviders` verifică doar că endpointul nu e gol).
 - Defect: un endpoint `http://…` pentru un provider cu `api_key` trimite cheia în clar. Keyless-ul local folosește legitim `http`, deci regula trebuie să fie condiționată de `auth_type`.
 - Scenariu: utilizatorul tastează `http://api.exemplu.ro/v1` → cheia ajunge în clar pe rețea.
-- Recomandare: decizie Main: cerință `https` pentru provideri cu cheie (excepție explicită pentru `none`), sau acceptare documentată.
+- Recomandare: decizie Main: cerință `https` pentru provideri cu cheie (excepție explicită pentru `none`), sau acceptare documentată. **DONE.**
 
 #### 10. Documentație în conflict cu spec și cod: verificarea din `connect`
 
 - `internal/connect/doc.go:5-9` afirmă că orice cale verifică modelul cu o cerere reală de streaming și că nimic nu se salvează fără verificare.
 - `specs/providers/connect.md:4` și `:33` restrâng verificarea la modelele locale; codul confirmă: `internal/connect/catalog.go:114-128` și `:160-178` nu verifică.
-- Conflictul se semnalează, nu se reconciliază. Decizie Main: corectarea documentației sau extinderea verificării.
+- Conflictul se semnalează, nu se reconciliază. Decizie Main: corectarea documentației sau extinderea verificării. **DONE.**
 
 ### Neverificate
 
