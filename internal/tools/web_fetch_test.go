@@ -10,13 +10,13 @@ import (
 	"testing"
 )
 
-func runFetch(t *testing.T, url string) string {
+func runWebFetch(t *testing.T, url string) string {
 	t.Helper()
 	args, _ := json.Marshal(map[string]string{"purpose": "test", "url": url})
-	return NewFetchTool().Execute(context.Background(), args)
+	return NewWebFetchTool().Execute(context.Background(), args)
 }
 
-func TestFetchHTML(t *testing.T) {
+func TestWebFetchHTML(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<html><head><title>My Title</title><style>.x{color:red}</style></head><body>
@@ -27,7 +27,7 @@ func TestFetchHTML(t *testing.T) {
 <div hidden>HIDDENTEXT</div></body></html>`)
 	}))
 	defer srv.Close()
-	out := runFetch(t, srv.URL+"/page")
+	out := runWebFetch(t, srv.URL+"/page")
 	for _, want := range []string{"url: " + srv.URL + "/page", "title: My Title", "## Heading", "Some paragraph link (" + srv.URL + "/rel).", "- item one", "a | b"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
@@ -40,7 +40,7 @@ func TestFetchHTML(t *testing.T) {
 	}
 }
 
-func TestFetchHiddenElements(t *testing.T) {
+func TestWebFetchHiddenElements(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<html><body>
@@ -55,7 +55,7 @@ func TestFetchHiddenElements(t *testing.T) {
 </body></html>`)
 	}))
 	defer srv.Close()
-	out := runFetch(t, srv.URL+"/page")
+	out := runWebFetch(t, srv.URL+"/page")
 	for _, want := range []string{"Visible tail", "VISIBLEBLOCK", "REDVISIBLE", "AFTERINPUT"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
@@ -68,7 +68,7 @@ func TestFetchHiddenElements(t *testing.T) {
 	}
 }
 
-func TestFetchTypesAndErrors(t *testing.T) {
+func TestWebFetchTypesAndErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/txt":
@@ -82,21 +82,21 @@ func TestFetchTypesAndErrors(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	if out := runFetch(t, srv.URL+"/txt"); !strings.HasSuffix(out, "\n\nplain  body") {
+	if out := runWebFetch(t, srv.URL+"/txt"); !strings.HasSuffix(out, "\n\nplain  body") {
 		t.Errorf("text/plain = %q", out)
 	}
-	if out := runFetch(t, srv.URL+"/pdf"); out != "error: unsupported content type application/pdf" {
+	if out := runWebFetch(t, srv.URL+"/pdf"); out != "error: unsupported content type application/pdf" {
 		t.Errorf("pdf = %q", out)
 	}
-	if out := runFetch(t, srv.URL+"/missing"); out != "error: HTTP 404 for "+srv.URL+"/missing" {
+	if out := runWebFetch(t, srv.URL+"/missing"); out != "error: HTTP 404 for "+srv.URL+"/missing" {
 		t.Errorf("404 = %q", out)
 	}
-	if out := runFetch(t, "ftp://example.com/x"); !strings.HasPrefix(out, "error: ") {
+	if out := runWebFetch(t, "ftp://example.com/x"); !strings.HasPrefix(out, "error: ") {
 		t.Errorf("ftp = %q", out)
 	}
 }
 
-func TestFetchLongBodyCompleteAndRedirects(t *testing.T) {
+func TestWebFetchLongBodyCompleteAndRedirects(t *testing.T) {
 	body := strings.Repeat("é", 20000)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/start" {
@@ -107,7 +107,7 @@ func TestFetchLongBodyCompleteAndRedirects(t *testing.T) {
 		fmt.Fprint(w, "<html><body><p>"+body+"</p></body></html>")
 	}))
 	defer srv.Close()
-	out := runFetch(t, srv.URL+"/start")
+	out := runWebFetch(t, srv.URL+"/start")
 	if !strings.HasPrefix(out, "url: "+srv.URL+"/big\n") {
 		t.Errorf("final url missing: %.80q", out)
 	}

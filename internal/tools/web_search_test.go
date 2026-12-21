@@ -133,8 +133,8 @@ func TestSearchHTTP401NamesBackend(t *testing.T) {
 }
 
 func TestSearchOverCapBody(t *testing.T) {
-	big := strings.Repeat("x", searchMaxBody+1)
-	limit := fmt.Sprint(searchMaxBody)
+	big := strings.Repeat("x", webSearchMaxBody+1)
+	limit := fmt.Sprint(webSearchMaxBody)
 	check := func(backend string, err error) {
 		t.Helper()
 		if err == nil || !strings.Contains(err.Error(), backend) || !strings.Contains(err.Error(), limit) {
@@ -163,16 +163,16 @@ func TestSearchOverCapBody(t *testing.T) {
 	})
 }
 
-func serperTool(t *testing.T, body string) *SearchTool {
+func serperTool(t *testing.T, body string) *WebSearchTool {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) }))
 	old := serperURL
 	serperURL = srv.URL
 	t.Cleanup(func() { srv.Close(); serperURL = old })
-	return NewSearchTool(func() (string, string) { return "serper", "k" })
+	return NewWebSearchTool(func() (string, string) { return "serper", "k" })
 }
 
-func TestSearchToolCountOutOfRange(t *testing.T) {
-	tool := NewSearchTool(func() (string, string) { return "duckduckgo", "" })
+func TestWebSearchToolCountOutOfRange(t *testing.T) {
+	tool := NewWebSearchTool(func() (string, string) { return "duckduckgo", "" })
 	for _, c := range []string{"0", "11", "-1"} {
 		out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","query":"q","count":`+c+`}`))
 		if !strings.HasPrefix(out, "error: ") {
@@ -181,7 +181,7 @@ func TestSearchToolCountOutOfRange(t *testing.T) {
 	}
 }
 
-func TestSearchToolFormat(t *testing.T) {
+func TestWebSearchToolFormat(t *testing.T) {
 	long := strings.Repeat("x", 400)
 	tool := serperTool(t, `{"organic":[{"title":"A","link":"https://a/","snippet":"<b>Hi</b> &amp; bye"},{"title":"B","link":"https://b/","snippet":"`+long+`"}]}`)
 	out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","query":"q"}`))
@@ -191,18 +191,18 @@ func TestSearchToolFormat(t *testing.T) {
 	}
 }
 
-func TestSearchToolNoResults(t *testing.T) {
+func TestWebSearchToolNoResults(t *testing.T) {
 	tool := serperTool(t, `{"organic":[]}`)
 	if out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"p","query":"q"}`)); out != "no results" {
 		t.Fatalf("out = %q", out)
 	}
 }
 
-func TestSearchDescriptionLoads(t *testing.T) {
+func TestWebSearchDescriptionLoads(t *testing.T) {
 	r := NewRegistry(realDocs(t))
-	r.Register(NewSearchTool(func() (string, string) { return "duckduckgo", "" }))
+	r.Register(NewWebSearchTool(func() (string, string) { return "duckduckgo", "" }))
 	defs := AllToOpenAI(r)
-	if len(defs) != 1 || defs[0].Function.Name != "search" || defs[0].Function.Description == "" {
-		t.Fatalf("search definition = %+v", defs)
+	if len(defs) != 1 || defs[0].Function.Name != "web_search" || defs[0].Function.Description == "" {
+		t.Fatalf("web_search definition = %+v", defs)
 	}
 }

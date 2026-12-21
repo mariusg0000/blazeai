@@ -1,7 +1,7 @@
-// search.go — search tool: web search through one configured backend.
+// web_search.go — web_search tool: web search through one configured backend.
 //
 // WHAT: Search queries DuckDuckGo (HTML page, no key), Brave, or Serper and returns title/URL/snippet
-// results; the search tool formats them compactly. Errors name the backend; no other backend is tried.
+// results; the web_search tool formats them compactly. Errors name the backend; no other backend is tried.
 // HOW:  DuckDuckGo results are parsed from its HTML form response (redirect links decoded from "uddg"),
 // calls spaced at least 5 s apart in-process. Integration boundary: the network (20 s timeout per request).
 package tools
@@ -25,10 +25,10 @@ import (
 )
 
 const (
-	searchTimeout    = 20 * time.Second
-	searchMaxBody    = 5 << 20
-	searchSnippetMax = 300
-	searchDefault    = 5
+	webSearchTimeout    = 20 * time.Second
+	webSearchMaxBody    = 5 << 20
+	webSearchSnippetMax = 300
+	webSearchDefault    = 5
 )
 
 // Base URLs and spacing; variables only so tests can point them at a local server.
@@ -42,7 +42,7 @@ var (
 	duckduckgoLast time.Time
 )
 
-var errSearchBodyTooLarge = errors.New("response body exceeds limit")
+var errWebSearchBodyTooLarge = errors.New("response body exceeds limit")
 
 // SearchResult is one search hit.
 type SearchResult struct {
@@ -57,11 +57,11 @@ func Search(ctx context.Context, backend, key, query string, count int) ([]Searc
 	)
 	switch backend {
 	case "duckduckgo":
-		results, err = searchDuckDuckGo(ctx, query)
+		results, err = webSearchDuckDuckGo(ctx, query)
 	case "brave":
-		results, err = searchBrave(ctx, key, query, count)
+		results, err = webSearchBrave(ctx, key, query, count)
 	case "serper":
-		results, err = searchSerper(ctx, key, query, count)
+		results, err = webSearchSerper(ctx, key, query, count)
 	default:
 		return nil, fmt.Errorf("search: unknown backend %q", backend)
 	}
@@ -74,21 +74,21 @@ func Search(ctx context.Context, backend, key, query string, count int) ([]Searc
 	return results, nil
 }
 
-// searchDo sends req and returns the body; non-2xx statuses are errors naming the backend.
-func searchDo(backend string, req *http.Request) ([]byte, int, error) {
+// webSearchDo sends req and returns the body; non-2xx statuses are errors naming the backend.
+func webSearchDo(backend string, req *http.Request) ([]byte, int, error) {
 	req.Header.Set("User-Agent", "blazeai/"+strings.TrimPrefix(buildinfo.Version, "v"))
-	client := &http.Client{Timeout: searchTimeout}
+	client := &http.Client{Timeout: webSearchTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("search %s: %w", backend, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, searchMaxBody+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, webSearchMaxBody+1))
 	if err != nil {
 		return nil, 0, fmt.Errorf("search %s: %w", backend, err)
 	}
-	if len(body) > searchMaxBody {
-		return nil, resp.StatusCode, fmt.Errorf("search %s: %w: %d bytes", backend, errSearchBodyTooLarge, searchMaxBody)
+	if len(body) > webSearchMaxBody {
+		return nil, resp.StatusCode, fmt.Errorf("search %s: %w: %d bytes", backend, errWebSearchBodyTooLarge, webSearchMaxBody)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, resp.StatusCode, fmt.Errorf("search %s: HTTP %d", backend, resp.StatusCode)
@@ -96,7 +96,7 @@ func searchDo(backend string, req *http.Request) ([]byte, int, error) {
 	return body, resp.StatusCode, nil
 }
 
-func searchDuckDuckGo(ctx context.Context, query string) ([]SearchResult, error) {
+func webSearchDuckDuckGo(ctx context.Context, query string) ([]SearchResult, error) {
 	duckduckgoMu.Lock()
 	if wait := duckduckgoGap - time.Since(duckduckgoLast); wait > 0 {
 		select {
@@ -116,8 +116,8 @@ func searchDuckDuckGo(ctx context.Context, query string) ([]SearchResult, error)
 		return nil, fmt.Errorf("search duckduckgo: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	body, status, err := searchDo("duckduckgo", req)
-	if errors.Is(err, errSearchBodyTooLarge) {
+	body, status, err := webSearchDo("duckduckgo", req)
+	if errors.Is(err, errWebSearchBodyTooLarge) {
 		return nil, err
 	}
 	if status == http.StatusAccepted || status == http.StatusForbidden || status == http.StatusTooManyRequests {
@@ -176,7 +176,7 @@ func decodeDDGLink(href string) string {
 	return href
 }
 
-func searchBrave(ctx context.Context, key, query string, count int) ([]SearchResult, error) {
+func webSearchBrave(ctx context.Context, key, query string, count int) ([]SearchResult, error) {
 	q := url.Values{"q": {query}, "count": {fmt.Sprint(count)}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, braveURL+"?"+q.Encode(), nil)
 	if err != nil {
@@ -184,7 +184,7 @@ func searchBrave(ctx context.Context, key, query string, count int) ([]SearchRes
 	}
 	req.Header.Set("X-Subscription-Token", key)
 	req.Header.Set("Accept", "application/json")
-	body, _, err := searchDo("brave", req)
+	body, _, err := webSearchDo("brave", req)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func searchBrave(ctx context.Context, key, query string, count int) ([]SearchRes
 	return results, nil
 }
 
-func searchSerper(ctx context.Context, key, query string, count int) ([]SearchResult, error) {
+func webSearchSerper(ctx context.Context, key, query string, count int) ([]SearchResult, error) {
 	payload, _ := json.Marshal(map[string]any{"q": query, "num": count})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serperURL, strings.NewReader(string(payload)))
 	if err != nil {
@@ -215,7 +215,7 @@ func searchSerper(ctx context.Context, key, query string, count int) ([]SearchRe
 	}
 	req.Header.Set("X-API-KEY", key)
 	req.Header.Set("Content-Type", "application/json")
-	body, _, err := searchDo("serper", req)
+	body, _, err := webSearchDo("serper", req)
 	if err != nil {
 		return nil, err
 	}
@@ -236,29 +236,29 @@ func searchSerper(ctx context.Context, key, query string, count int) ([]SearchRe
 	return results, nil
 }
 
-// SearchArgs are the arguments for the search tool.
-type SearchArgs struct {
+// WebSearchArgs are the arguments for the web_search tool.
+type WebSearchArgs struct {
 	Purpose string `json:"purpose,omitempty"`
 	Query   string `json:"query"`
 	Count   *int   `json:"count,omitempty"`
 }
 
-// SearchTool searches the web through the backend currently configured.
-type SearchTool struct {
+// WebSearchTool searches the web through the backend currently configured.
+type WebSearchTool struct {
 	config func() (backend, key string)
 }
 
-// NewSearchTool creates a SearchTool; config is read at each call so backend changes apply at once.
-func NewSearchTool(config func() (backend, key string)) *SearchTool {
-	return &SearchTool{config: config}
+// NewWebSearchTool creates a WebSearchTool; config is read at each call so backend changes apply at once.
+func NewWebSearchTool(config func() (backend, key string)) *WebSearchTool {
+	return &WebSearchTool{config: config}
 }
 
 // Name returns the tool's unique identifier.
-func (t *SearchTool) Name() string { return "search" }
+func (t *WebSearchTool) Name() string { return "web_search" }
 
 // FormatArgs formats a concise UI label.
-func (t *SearchTool) FormatArgs(args json.RawMessage) string {
-	parsed, err := ParseToolCallArgs[SearchArgs](args)
+func (t *WebSearchTool) FormatArgs(args json.RawMessage) string {
+	parsed, err := ParseToolCallArgs[WebSearchArgs](args)
 	if err != nil {
 		return "Searching the web"
 	}
@@ -269,7 +269,7 @@ func (t *SearchTool) FormatArgs(args json.RawMessage) string {
 }
 
 // Parameters returns the JSON schema for the tool's parameters.
-func (t *SearchTool) Parameters() json.RawMessage {
+func (t *WebSearchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
@@ -282,15 +282,15 @@ func (t *SearchTool) Parameters() json.RawMessage {
 }
 
 // Execute runs the search and returns numbered results or an "error: " string.
-func (t *SearchTool) Execute(ctx context.Context, args json.RawMessage) string {
-	parsed, err := ParseToolCallArgs[SearchArgs](args)
+func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) string {
+	parsed, err := ParseToolCallArgs[WebSearchArgs](args)
 	if err != nil {
 		return "error: " + err.Error()
 	}
 	if strings.TrimSpace(parsed.Query) == "" {
 		return "error: query is empty"
 	}
-	count := searchDefault
+	count := webSearchDefault
 	if parsed.Count != nil {
 		count = *parsed.Count
 	}
@@ -325,8 +325,8 @@ func cleanSnippet(s string) string {
 		}
 	}
 	text = collapse(text)
-	if r := []rune(text); len(r) > searchSnippetMax {
-		return string(r[:searchSnippetMax])
+	if r := []rune(text); len(r) > webSearchSnippetMax {
+		return string(r[:webSearchSnippetMax])
 	}
 	return text
 }

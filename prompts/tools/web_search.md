@@ -1,6 +1,6 @@
-# search
+# web_search
 
-Search the web. Returns title, URL, and snippet per result; use fetch to read a page.
+Search the web. Returns title, URL, and snippet per result; use web_fetch to read a page.
 
 ## purpose (string, required)
 Why this call is needed.

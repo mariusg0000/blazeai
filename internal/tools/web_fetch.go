@@ -1,4 +1,4 @@
-// fetch.go — fetch tool: one HTTP GET returned as compact text.
+// web_fetch.go — web_fetch tool: one HTTP GET returned as compact text.
 //
 // WHAT: Fetches an http/https URL and returns "url:", optional "title:", then the content
 // (HTML reduced to text, text/JSON/XML as is), complete. Errors start with "error: ".
@@ -23,29 +23,29 @@ import (
 )
 
 const (
-	fetchTimeout      = 30 * time.Second
-	fetchMaxRedirects = 5
-	fetchMaxBody      = 5 << 20
+	webFetchTimeout      = 30 * time.Second
+	webFetchMaxRedirects = 5
+	webFetchMaxBody      = 5 << 20
 )
 
-// FetchArgs are the arguments for the fetch tool.
-type FetchArgs struct {
+// WebFetchArgs are the arguments for the web_fetch tool.
+type WebFetchArgs struct {
 	Purpose string `json:"purpose,omitempty"`
 	URL     string `json:"url"`
 }
 
-// FetchTool fetches one URL as compact text.
-type FetchTool struct{}
+// WebFetchTool fetches one URL as compact text.
+type WebFetchTool struct{}
 
-// NewFetchTool creates a FetchTool.
-func NewFetchTool() *FetchTool { return &FetchTool{} }
+// NewWebFetchTool creates a WebFetchTool.
+func NewWebFetchTool() *WebFetchTool { return &WebFetchTool{} }
 
 // Name returns the tool's unique identifier.
-func (t *FetchTool) Name() string { return "fetch" }
+func (t *WebFetchTool) Name() string { return "web_fetch" }
 
 // FormatArgs formats a concise UI label.
-func (t *FetchTool) FormatArgs(args json.RawMessage) string {
-	parsed, err := ParseToolCallArgs[FetchArgs](args)
+func (t *WebFetchTool) FormatArgs(args json.RawMessage) string {
+	parsed, err := ParseToolCallArgs[WebFetchArgs](args)
 	if err != nil {
 		return "Fetching URL"
 	}
@@ -56,7 +56,7 @@ func (t *FetchTool) FormatArgs(args json.RawMessage) string {
 }
 
 // Parameters returns the JSON schema for the tool's parameters.
-func (t *FetchTool) Parameters() json.RawMessage {
+func (t *WebFetchTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
@@ -68,8 +68,8 @@ func (t *FetchTool) Parameters() json.RawMessage {
 }
 
 // Execute fetches the URL and returns the formatted text or an "error: " string.
-func (t *FetchTool) Execute(ctx context.Context, args json.RawMessage) string {
-	parsed, err := ParseToolCallArgs[FetchArgs](args)
+func (t *WebFetchTool) Execute(ctx context.Context, args json.RawMessage) string {
+	parsed, err := ParseToolCallArgs[WebFetchArgs](args)
 	if err != nil {
 		return "error: " + err.Error()
 	}
@@ -79,10 +79,10 @@ func (t *FetchTool) Execute(ctx context.Context, args json.RawMessage) string {
 	}
 
 	client := &http.Client{
-		Timeout: fetchTimeout,
+		Timeout: webFetchTimeout,
 		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-			if len(via) > fetchMaxRedirects {
-				return fmt.Errorf("stopped after %d redirects", fetchMaxRedirects)
+			if len(via) > webFetchMaxRedirects {
+				return fmt.Errorf("stopped after %d redirects", webFetchMaxRedirects)
 			}
 			return nil
 		},
@@ -106,11 +106,11 @@ func (t *FetchTool) Execute(ctx context.Context, args json.RawMessage) string {
 	if !isHTML && !isPlainTextType(mediaType) {
 		return "error: unsupported content type " + mediaType
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, fetchMaxBody+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, webFetchMaxBody+1))
 	if err != nil {
 		return "error: " + err.Error()
 	}
-	if len(body) > fetchMaxBody {
+	if len(body) > webFetchMaxBody {
 		return "error: response body exceeds 5 MiB"
 	}
 
@@ -138,12 +138,12 @@ func isPlainTextType(mt string) bool {
 		strings.HasSuffix(mt, "+json") || strings.HasSuffix(mt, "+xml")
 }
 
-var fetchDropped = map[string]bool{
+var webFetchDropped = map[string]bool{
 	"script": true, "style": true, "noscript": true, "nav": true, "header": true,
 	"footer": true, "form": true, "svg": true, "iframe": true, "head": true,
 }
 
-var fetchBlocks = map[string]bool{
+var webFetchBlocks = map[string]bool{
 	"p": true, "div": true, "section": true, "article": true, "main": true, "aside": true,
 	"ul": true, "ol": true, "table": true, "blockquote": true, "br": true, "hr": true,
 	"dl": true, "dt": true, "dd": true, "figure": true, "figcaption": true, "tbody": true,
@@ -242,7 +242,7 @@ func (r *htmlRenderer) walk(n *html.Node) {
 		}
 		return
 	}
-	if fetchDropped[n.Data] || isHidden(n) {
+	if webFetchDropped[n.Data] || isHidden(n) {
 		return
 	}
 	switch {
@@ -276,7 +276,7 @@ func (r *htmlRenderer) walk(n *html.Node) {
 		}
 	case n.Data == "a":
 		r.cur.WriteString(r.inlineLink(n))
-	case fetchBlocks[n.Data]:
+	case webFetchBlocks[n.Data]:
 		r.flush()
 		r.walkChildren(n)
 		r.flush()
@@ -297,7 +297,7 @@ func (r *htmlRenderer) inline(n *html.Node) string {
 		return n.Data
 	}
 	if n.Type == html.ElementNode {
-		if fetchDropped[n.Data] || isHidden(n) {
+		if webFetchDropped[n.Data] || isHidden(n) {
 			return ""
 		}
 		if n.Data == "a" {

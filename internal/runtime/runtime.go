@@ -289,8 +289,8 @@ func newAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 	registry.Register(tools.NewReplaceBlockTool(func() string { return agent.WorkDir }))
 	registry.Register(tools.NewReadFileTool(func() string { return agent.WorkDir }, func() int { return agent.Config.MaxImageLongSize }))
 	registry.Register(tools.NewWriteFileTool(func() string { return agent.WorkDir }))
-	registry.Register(tools.NewFetchTool())
-	registry.Register(tools.NewSearchTool(func() (string, string) {
+	registry.Register(tools.NewWebFetchTool())
+	registry.Register(tools.NewWebSearchTool(func() (string, string) {
 		s := agent.Config.Search
 		switch s.Backend {
 		case "brave":

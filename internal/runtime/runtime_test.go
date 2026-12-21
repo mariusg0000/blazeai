@@ -989,11 +989,11 @@ func TestNewAgent(t *testing.T) {
 	if agent.Tools.Get("worker") == nil {
 		t.Error("worker tool not registered")
 	}
-	if agent.Tools.Get("fetch") == nil {
-		t.Error("fetch tool not registered")
+	if agent.Tools.Get("web_fetch") == nil {
+		t.Error("web_fetch tool not registered")
 	}
-	if agent.Tools.Get("search") == nil {
-		t.Error("search tool not registered")
+	if agent.Tools.Get("web_search") == nil {
+		t.Error("web_search tool not registered")
 	}
 	if agent.Tools.Get("replace_block") == nil {
 		t.Error("replace_block tool not registered")

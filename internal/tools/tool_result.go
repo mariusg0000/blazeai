@@ -32,9 +32,9 @@ func ToolEmoji(name string) string {
 		return "📄"
 	case "write_file":
 		return "💾"
-	case "search":
+	case "web_search":
 		return "🔍"
-	case "fetch":
+	case "web_fetch":
 		return "🌐"
 	default:
 		return "🔧"

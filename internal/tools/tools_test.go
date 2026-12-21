@@ -411,12 +411,12 @@ func TestReadFileSchemaRange(t *testing.T) {
 	}
 }
 
-// TestFetchDescriptionLoads verifies fetch.md parses and matches the tool schema.
-func TestFetchDescriptionLoads(t *testing.T) {
+// TestWebFetchDescriptionLoads verifies web_fetch.md parses and matches the tool schema.
+func TestWebFetchDescriptionLoads(t *testing.T) {
 	r := NewRegistry(realDocs(t))
-	r.Register(NewFetchTool())
+	r.Register(NewWebFetchTool())
 	defs := AllToOpenAI(r)
-	if len(defs) != 1 || defs[0].Function.Name != "fetch" || defs[0].Function.Description == "" {
-		t.Fatalf("fetch definition = %+v", defs)
+	if len(defs) != 1 || defs[0].Function.Name != "web_fetch" || defs[0].Function.Description == "" {
+		t.Fatalf("web_fetch definition = %+v", defs)
 	}
 }

@@ -155,8 +155,8 @@ with generous idle budgets for slow hardware.
 
 Ten focused tools, described in plain files you can read
 (`prompts/tools/*.md`): `shell`, `read_file`, `write_file`, `replace_block`
-(atomic multi-edit), `worker`, `jobs`, `compact`, `load_skill`, `fetch`,
-`search`. Each acting call states its purpose, so you see *why* it happens.
+(atomic multi-edit), `worker`, `jobs`, `compact`, `load_skill`, `web_fetch`,
+`web_search`. Each acting call states its purpose, so you see *why* it happens.
 Secrets typed through `BLAZEAI_SECRET` reach only their process, never the
 model. → [specs/tools/tools.md](specs/tools/tools.md),
 [specs/tools/web.md](specs/tools/web.md)
