@@ -1,7 +1,7 @@
 // Package workerdef loads named worker definitions from {APP_HOME}/workers/<name>.md.
 //
-// WHAT: A definition is optional --- frontmatter (model, effort, max_turns, skills,
-// required_skills) plus a trimmed prompt body. No frontmatter key is mandatory.
+// WHAT: A definition is optional --- frontmatter (model, effort, max_turns,
+// max_context_tokens, skills, required_skills) plus a trimmed prompt body. No frontmatter key is mandatory.
 // HOW: Parse is pure; Load reads one file; List enumerates valid names; Check
 // validates set model/effort against the effective model and its config adapter.
 package workerdef
@@ -23,14 +23,15 @@ var namePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Definition is one named worker definition.
 type Definition struct {
-	Name           string
-	Path           string
-	Model          string
-	Effort         string
-	MaxTurns       *int
-	Skills         []string
-	RequiredSkills []string
-	Body           string
+	Name             string
+	Path             string
+	Model            string
+	Effort           string
+	MaxTurns         *int
+	MaxContextTokens *int
+	Skills           []string
+	RequiredSkills   []string
+	Body             string
 }
 
 // ValidName reports whether name matches ^[A-Za-z0-9_-]+$.
@@ -116,6 +117,15 @@ func Parse(name string, content []byte) (Definition, error) {
 				}
 				turns := int(n)
 				def.MaxTurns = &turns
+			}
+		case "max_context_tokens":
+			if value != "" {
+				n, err := strconv.ParseInt(value, 10, 64)
+				if err != nil || n < 1 {
+					return Definition{}, fmt.Errorf("worker definition %q: frontmatter key %q value %q must be a positive integer", name, key, value)
+				}
+				tokens := int(n)
+				def.MaxContextTokens = &tokens
 			}
 		case "skills":
 			def.Skills = parseList(value)

@@ -32,7 +32,7 @@ type Settings struct {
 // LoadSettings resolves exec settings from an optional worker definition and the config defaults.
 //
 // WHAT: Returns settings for an exec run; a set definition name must exist and be valid, otherwise an error naming the file or key. Without `-p`, defaults come from config only and no definition file is read.
-// HOW: Model defaults to worker_model when set, else default_model; a definition `model` overrides it. With a definition model, Reasoning is its effort (possibly empty); with only an effort, Reasoning is that effort; with neither, Reasoning stays worker_reasoning. Timeout is always 20 minutes and MaxContextTokens always the config compaction default. Rules is the definition body and Skills its skills list.
+// HOW: Model defaults to worker_model when set, else default_model; a definition `model` overrides it. With a definition model, Reasoning is its effort (possibly empty); with only an effort, Reasoning is that effort; with neither, Reasoning stays worker_reasoning. Timeout is always 20 minutes; MaxContextTokens is the config compaction default unless the definition sets `max_context_tokens`. Rules is the definition body and Skills its skills list.
 func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Settings, error) {
 	model := cfg.DefaultModel
 	if cfg.WorkerModel != "" {
@@ -71,6 +71,9 @@ func LoadSettings(cfg *config.Config, appHome, name string, profileSet bool) (Se
 	}
 	if def.MaxTurns != nil {
 		settings.MaxTurns = *def.MaxTurns
+	}
+	if def.MaxContextTokens != nil {
+		settings.MaxContextTokens = *def.MaxContextTokens
 	}
 	settings.Rules = def.Body
 	settings.Skills = def.Skills

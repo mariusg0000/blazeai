@@ -24,4 +24,4 @@ Skill names from [SKILLS] the worker needs; only those. Resume: adds new ones.
 Named worker definition, optional: definition file {APP_HOME}/workers/<name>.md.
 Definition skills union with call skills; definition body replaces worker rules.
 required_skills gate: launch fails before launch when a required skill is not loaded in delegating session.
-model/effort/max_turns: definition values when set, inherit snapshot/config defaults when unset.
+model/effort/max_turns/max_context_tokens: definition values when set, inherit snapshot/config defaults when unset.

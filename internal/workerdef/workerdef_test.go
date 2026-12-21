@@ -70,8 +70,8 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name:    "all frontmatter keys",
-			content: "---\nmodel: prov/model-x\neffort: high\nmax_turns: 7\nskills: alpha, beta\nrequired_skills: gamma\n---\n\n  rule body  \n",
-			want:    Definition{Name: "w", Model: "prov/model-x", Effort: "high", MaxTurns: intPtr(7), Skills: []string{"alpha", "beta"}, RequiredSkills: []string{"gamma"}, Body: "rule body"},
+			content: "---\nmodel: prov/model-x\neffort: high\nmax_turns: 7\nmax_context_tokens: 50000\nskills: alpha, beta\nrequired_skills: gamma\n---\n\n  rule body  \n",
+			want:    Definition{Name: "w", Model: "prov/model-x", Effort: "high", MaxTurns: intPtr(7), MaxContextTokens: intPtr(50000), Skills: []string{"alpha", "beta"}, RequiredSkills: []string{"gamma"}, Body: "rule body"},
 		},
 		{
 			name:    "empty frontmatter",
@@ -146,6 +146,21 @@ func TestParse(t *testing.T) {
 		{
 			name:    "max_turns empty is unset",
 			content: "---\nmax_turns:\n---\nbody",
+			want:    Definition{Name: "w", Body: "body"},
+		},
+		{
+			name:    "max_context_tokens zero",
+			content: "---\nmax_context_tokens: 0\n---\nbody",
+			wantErr: `"max_context_tokens"`,
+		},
+		{
+			name:    "max_context_tokens non-numeric",
+			content: "---\nmax_context_tokens: many\n---\nbody",
+			wantErr: `"max_context_tokens"`,
+		},
+		{
+			name:    "max_context_tokens empty is unset",
+			content: "---\nmax_context_tokens:\n---\nbody",
 			want:    Definition{Name: "w", Body: "body"},
 		},
 		{

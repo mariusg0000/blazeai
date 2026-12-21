@@ -89,12 +89,12 @@ func TestLoadSettingsWorkerConfigDefaults(t *testing.T) {
 }
 
 func TestLoadSettingsFullDefinition(t *testing.T) {
-	appHome := writeDefinition(t, "full", "---\nmodel: opencode01/shared-model\neffort: high\nmax_turns: 10\nskills: a, b\n---\n  definition body  \n")
+	appHome := writeDefinition(t, "full", "---\nmodel: opencode01/shared-model\neffort: high\nmax_turns: 10\nmax_context_tokens: 50000\nskills: a, b\n---\n  definition body  \n")
 	got, err := LoadSettings(testConfig(t), appHome, "full", true)
 	if err != nil {
 		t.Fatalf("LoadSettings() error = %v", err)
 	}
-	want := Settings{Model: "opencode01/shared-model", Reasoning: "high", MaxContextTokens: 100000, Timeout: 20 * time.Minute, MaxTurns: 10, Rules: "definition body", Skills: []string{"a", "b"}}
+	want := Settings{Model: "opencode01/shared-model", Reasoning: "high", MaxContextTokens: 50000, Timeout: 20 * time.Minute, MaxTurns: 10, Rules: "definition body", Skills: []string{"a", "b"}}
 	if got.Model != want.Model || got.Reasoning != want.Reasoning || got.MaxContextTokens != want.MaxContextTokens || got.Timeout != want.Timeout || got.MaxTurns != want.MaxTurns || got.Rules != want.Rules || !reflect.DeepEqual(got.Skills, want.Skills) {
 		t.Fatalf("LoadSettings() = %+v, want %+v", got, want)
 	}
@@ -180,7 +180,6 @@ func TestLoadSettingsLegacyAndUnknownKeysError(t *testing.T) {
 	}{
 		{"legacy reasoning", "---\nreasoning: high\n---\nbody\n", "reasoning"},
 		{"legacy timeout", "---\ntimeout: 30\n---\nbody\n", "timeout"},
-		{"legacy max_context_tokens", "---\nmax_context_tokens: 50000\n---\nbody\n", "max_context_tokens"},
 		{"unknown key", "---\nbogus: 1\n---\nbody\n", "bogus"},
 	}
 	for _, test := range tests {

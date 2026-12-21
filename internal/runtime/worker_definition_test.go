@@ -44,19 +44,20 @@ func assertNoWorkerFolders(t *testing.T, agent *Agent) {
 }
 
 func TestEffectiveWorkerSettingsTable(t *testing.T) {
-	parent := childParent{model: "M0", reasoning: "R0", workerMaxTurns: 7}
+	parent := childParent{model: "M0", reasoning: "R0", workerMaxTurns: 7, maxContext: 1000}
 	cases := []struct {
 		name string
 		def  *workerdef.Definition
 		want workerEffectiveSettings
 	}{
-		{"all unset", &workerdef.Definition{}, workerEffectiveSettings{model: "M0", reasoning: "R0", maxTurns: 7}},
-		{"nil def", nil, workerEffectiveSettings{model: "M0", reasoning: "R0", maxTurns: 7}},
-		{"model and effort set", &workerdef.Definition{Model: "M1", Effort: "R1"}, workerEffectiveSettings{model: "M1", reasoning: "R1", maxTurns: 7}},
-		{"model set effort unset clears reasoning", &workerdef.Definition{Model: "M1"}, workerEffectiveSettings{model: "M1", reasoning: "", maxTurns: 7}},
-		{"effort only", &workerdef.Definition{Effort: "R1"}, workerEffectiveSettings{model: "M0", reasoning: "R1", maxTurns: 7}},
-		{"max_turns set", &workerdef.Definition{MaxTurns: intPtr(3)}, workerEffectiveSettings{model: "M0", reasoning: "R0", maxTurns: 3}},
-		{"all set", &workerdef.Definition{Model: "M1", Effort: "R1", MaxTurns: intPtr(9)}, workerEffectiveSettings{model: "M1", reasoning: "R1", maxTurns: 9}},
+		{"all unset", &workerdef.Definition{}, workerEffectiveSettings{model: "M0", reasoning: "R0", maxTurns: 7, maxContextTokens: 1000}},
+		{"nil def", nil, workerEffectiveSettings{model: "M0", reasoning: "R0", maxTurns: 7, maxContextTokens: 1000}},
+		{"model and effort set", &workerdef.Definition{Model: "M1", Effort: "R1"}, workerEffectiveSettings{model: "M1", reasoning: "R1", maxTurns: 7, maxContextTokens: 1000}},
+		{"model set effort unset clears reasoning", &workerdef.Definition{Model: "M1"}, workerEffectiveSettings{model: "M1", reasoning: "", maxTurns: 7, maxContextTokens: 1000}},
+		{"effort only", &workerdef.Definition{Effort: "R1"}, workerEffectiveSettings{model: "M0", reasoning: "R1", maxTurns: 7, maxContextTokens: 1000}},
+		{"max_turns set", &workerdef.Definition{MaxTurns: intPtr(3)}, workerEffectiveSettings{model: "M0", reasoning: "R0", maxTurns: 3, maxContextTokens: 1000}},
+		{"max_context_tokens set", &workerdef.Definition{MaxContextTokens: intPtr(2000)}, workerEffectiveSettings{model: "M0", reasoning: "R0", maxTurns: 7, maxContextTokens: 2000}},
+		{"all set", &workerdef.Definition{Model: "M1", Effort: "R1", MaxTurns: intPtr(9), MaxContextTokens: intPtr(9000)}, workerEffectiveSettings{model: "M1", reasoning: "R1", maxTurns: 9, maxContextTokens: 9000}},
 	}
 	for _, tc := range cases {
 		if got := effectiveWorkerSettings(parent, tc.def); got != tc.want {

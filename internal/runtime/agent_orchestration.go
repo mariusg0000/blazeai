@@ -432,6 +432,7 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 	effectiveModel := parent.model
 	effectiveReasoning := parent.reasoning
 	effectiveMaxTurns := parent.workerMaxTurns
+	effectiveMaxContext := parent.maxContext
 	var defBody string
 	var named bool
 	var incomingSkills []string
@@ -445,6 +446,7 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 		effectiveModel = plan.settings.model
 		effectiveReasoning = plan.settings.reasoning
 		effectiveMaxTurns = plan.settings.maxTurns
+		effectiveMaxContext = plan.settings.maxContextTokens
 		if plan.def != nil {
 			defBody = plan.def.Body
 		}
@@ -494,7 +496,7 @@ func runChildCore(parentCtx context.Context, parent childParent, call childCall)
 			return run, err
 		}
 	}
-	child, err := newAgent(parent.cfg, childSession, parent.os, parent.promptsFS, parent.skillsFS, parent.workDir, &childHandler{agentID: displayID, emit: parent.emit, onText: parent.onText}, parent.transport, effectiveModel, effectiveReasoning, parent.maxContext)
+	child, err := newAgent(parent.cfg, childSession, parent.os, parent.promptsFS, parent.skillsFS, parent.workDir, &childHandler{agentID: displayID, emit: parent.emit, onText: parent.onText}, parent.transport, effectiveModel, effectiveReasoning, effectiveMaxContext)
 	if err != nil {
 		return run, fmt.Errorf("cannot initialize worker child %q: %w", displayID, err)
 	}

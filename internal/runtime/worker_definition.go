@@ -35,20 +35,21 @@ func (e *workerRequiredSkillsError) Error() string {
 	return fmt.Sprintf("worker %q requires skills not loaded in this session: %s; load them with load_skill first", e.name, strings.Join(e.missing, ", "))
 }
 
-// workerEffectiveSettings is the model/reasoning/max-turns a child run uses.
+// workerEffectiveSettings is the model/reasoning/max-turns/max-context-tokens a child run uses.
 type workerEffectiveSettings struct {
-	model     string
-	reasoning string
-	maxTurns  int
+	model            string
+	reasoning        string
+	maxTurns         int
+	maxContextTokens int
 }
 
 // effectiveWorkerSettings derives child settings from the parent snapshot and an optional definition.
-// WHAT: Starts from parent model/reasoning/workerMaxTurns. A set def.Model replaces model and sets
+// WHAT: Starts from parent model/reasoning/workerMaxTurns/maxContext. A set def.Model replaces model and sets
 // reasoning to def.Effort (may be ""); otherwise a set def.Effort replaces reasoning. A set
-// def.MaxTurns replaces maxTurns. A nil def leaves the parent values unchanged.
+// def.MaxTurns replaces maxTurns; a set def.MaxContextTokens replaces maxContextTokens. A nil def leaves the parent values unchanged.
 // HOW: Pure; table-testable.
 func effectiveWorkerSettings(parent childParent, def *workerdef.Definition) workerEffectiveSettings {
-	settings := workerEffectiveSettings{model: parent.model, reasoning: parent.reasoning, maxTurns: parent.workerMaxTurns}
+	settings := workerEffectiveSettings{model: parent.model, reasoning: parent.reasoning, maxTurns: parent.workerMaxTurns, maxContextTokens: parent.maxContext}
 	if def == nil {
 		return settings
 	}
@@ -60,6 +61,9 @@ func effectiveWorkerSettings(parent childParent, def *workerdef.Definition) work
 	}
 	if def.MaxTurns != nil {
 		settings.maxTurns = *def.MaxTurns
+	}
+	if def.MaxContextTokens != nil {
+		settings.maxContextTokens = *def.MaxContextTokens
 	}
 	return settings
 }
@@ -110,7 +114,7 @@ func loadWorkerDefinition(parent childParent, name string) (workerdef.Definition
 // workerLaunchPlan is the pre-session result shared by foreground and background launches.
 // WHAT: skillNames is the effective union def.Skills ++ callSkills; resolvedSkills is that union
 // resolved via resolveWorkerSkills (deduped by resolved id, first-seen). settings carries
-// effective model/reasoning/maxTurns.
+// effective model/reasoning/maxTurns/maxContextTokens.
 type workerLaunchPlan struct {
 	def            *workerdef.Definition
 	settings       workerEffectiveSettings

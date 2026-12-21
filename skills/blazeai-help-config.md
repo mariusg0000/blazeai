@@ -89,6 +89,7 @@ Reload: adapter edits apply model re-selection (`/model` / `Ctrl+\`). Daemon def
 Related:
 - scheduled tasks, daemons → `daemons-crud`
 - disk skills → `skill-crud`
+- named worker definitions (`workers/<name>.md`) → `workers-crud`
 - MCP server as a skill → `mcp-crud`
 - Telegram bridge → `telegram-bridge-crud`
 - explicitly dictated personal facts or standing rules → `user-info-crud`
