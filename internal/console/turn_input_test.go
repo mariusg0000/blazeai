@@ -59,3 +59,27 @@ func TestEscDetector(t *testing.T) {
 		}
 	})
 }
+
+// TestEscDetectorStaleESCKeepsRestOfChunk verifies a pending ESC older than the
+// window aborts at Feed entry without discarding the rest of the chunk.
+func TestEscDetectorStaleESCKeepsRestOfChunk(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	ms := func(n int) time.Time { return t0.Add(time.Duration(n) * time.Millisecond) }
+
+	var d escDetector
+	if len(d.Feed([]byte{0x1b}, ms(0))) != 0 {
+		t.Fatal("aborted early")
+	}
+	if got := d.Feed([]byte("ab"), ms(51)); !slices.Equal(got, []turnKey{turnKeyAbort}) {
+		t.Fatalf("stale ESC + \"ab\" = %v, want [abort]", got)
+	}
+	if d.Tick(ms(500)) != turnKeyNone {
+		t.Fatal("aborted twice")
+	}
+
+	var d2 escDetector
+	d2.Feed([]byte{0x1b}, ms(0))
+	if got := d2.Feed([]byte("\x1b[1;5A"), ms(51)); !slices.Equal(got, []turnKey{turnKeyAbort, turnKeyCtrlUp}) {
+		t.Fatalf("stale ESC + ctrl-up chunk = %v, want [abort ctrlUp]; rest of chunk discarded", got)
+	}
+}

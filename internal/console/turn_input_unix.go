@@ -4,6 +4,7 @@
 package console
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -51,13 +52,19 @@ func newTurnAbortWatcher(input *os.File) (*turnAbortWatcher, error) {
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	var once sync.Once
-	cleanup := func() {
+	var cleanupErr error
+	cleanup := func() error {
 		once.Do(func() {
 			close(stop)
 			<-done
-			_, _ = unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags)
-			_ = term.Restore(fd, state)
+			if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags); err != nil {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("cannot restore terminal input flags: %w", err))
+			}
+			if err := term.Restore(fd, state); err != nil {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("cannot restore terminal mode: %w", err))
+			}
 		})
+		return cleanupErr
 	}
 
 	go func() {

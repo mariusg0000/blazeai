@@ -37,38 +37,43 @@ const (
 
 // LineEditor owns raw-mode input for one console REPL.
 type LineEditor struct {
-	out           io.Writer
-	in            *os.File
-	prompt        func() string
-	statusLine    func() string
-	history       []string
-	histPos       int
-	histDraft     string
-	histActive    bool
-	buf           []rune
-	pos           int
-	notify        string
-	notifyActive  bool
-	header        string
-	submitStyle   func(string) string
-	submitWidth   func() int
-	startCols     int
-	rows          int
-	cols          int
-	lastCursorRow int
-	laneRows      int
-	raw           bool
-	pasteArmed    bool
-	actions       map[byte]func()
-	keyActions    map[int]func()
-	mu            sync.Mutex
-	wakeCh        chan struct{}
-	wakeArmed     bool
-	lastKey       time.Time
-	idleDelay     time.Duration
-	draft         []rune
-	draftPos      int
-	hasDraft      bool
+	out             io.Writer
+	in              *os.File
+	prompt          func() string
+	statusLine      func() string
+	history         []string
+	histPos         int
+	histDraft       string
+	histActive      bool
+	buf             []rune
+	pos             int
+	notify          string
+	notifyActive    bool
+	header          string
+	submitStyle     func(string) string
+	submitWidth     func() int
+	startCols       int
+	rows            int
+	cols            int
+	lastCursorRow   int
+	laneRows        int
+	raw             bool
+	savedState      *term.State
+	savedFlags      int
+	flagsSaved      bool
+	rawFd           int
+	sizeErrReported bool
+	pasteArmed      bool
+	actions         map[byte]func()
+	keyActions      map[int]func()
+	mu              sync.Mutex
+	wakeCh          chan struct{}
+	wakeArmed       bool
+	lastKey         time.Time
+	idleDelay       time.Duration
+	draft           []rune
+	draftPos        int
+	hasDraft        bool
 }
 
 // NewLineEditor creates a line editor writing to out and reading raw keys from in.
@@ -87,7 +92,7 @@ func NewLineEditor(out io.Writer, in *os.File, prompt func() string) *LineEditor
 // draft saves it and returns ErrWake, and the loop wakes on time for an idle draft.
 // RETURNS: submitted line, ErrInterrupt on Ctrl+C, io.EOF on Ctrl+D with an empty buffer,
 // ErrWake when an armed wake fires, or a context error wrapped with the cancellation cause.
-func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
+func (e *LineEditor) ReadLine(ctx context.Context) (line string, err error) {
 	if err := e.enterRaw(); err != nil {
 		return "", fmt.Errorf("cannot read line: %w", err)
 	}
@@ -95,7 +100,10 @@ func (e *LineEditor) ReadLine(ctx context.Context) (string, error) {
 	// cancellation, read error) so the terminal is never left paste-armed.
 	defer func() {
 		e.writeBracketedPaste(false)
-		e.exitRaw()
+		if restoreErr := e.exitRaw(); restoreErr != nil && err == nil {
+			line = ""
+			err = restoreErr
+		}
 	}()
 	e.writeBracketedPaste(true)
 
@@ -571,15 +579,39 @@ func (e *LineEditor) historyNext() {
 	e.histPos = len(e.history)
 }
 
+// inputFd returns the fd captured by enterRaw for the raw session, or e.in's fd
+// outside a session. Reusing the captured fd matters: (*os.File).Fd() resets
+// O_NONBLOCK on pollable files, so per-byte Fd() calls would undo enterRaw's
+// session flag.
+func (e *LineEditor) inputFd() int {
+	if e.rawFd != 0 {
+		return e.rawFd
+	}
+	return int(e.in.Fd())
+}
+
 // updateSize refreshes the terminal dimensions used for cursor math.
+//
+// WHAT:  Keeps the stale size on failure and reports the failure to e.out once per
+// consecutive failure; a later success clears the reported guard.
 func (e *LineEditor) updateSize() {
-	width, height, err := term.GetSize(int(e.in.Fd()))
+	width, height, err := term.GetSize(e.inputFd())
 	if err != nil || width <= 0 {
+		if err == nil {
+			err = errors.New("terminal size unavailable")
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if !e.sizeErrReported {
+			e.sizeErrReported = true
+			fmt.Fprintf(e.out, "line editor: cannot get terminal size: %v\n", err)
+		}
 		return
 	}
 	e.mu.Lock()
 	e.cols = width
 	e.rows = height
+	e.sizeErrReported = false
 	e.mu.Unlock()
 }
 

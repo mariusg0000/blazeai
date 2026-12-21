@@ -841,3 +841,94 @@ func TestReadLineConcurrentRefreshLane(t *testing.T) {
 		t.Fatalf("ReadLine = %+v, want line hello", r)
 	}
 }
+
+// TestLineEditorEnterExitRawPerInstance verifies saved terminal state and the
+// O_NONBLOCK session flag live on the editor instance, not a package global.
+func TestLineEditorEnterExitRawPerInstance(t *testing.T) {
+	e1, _ := ptyEditor(t, io.Discard)
+	e2, _ := ptyEditor(t, io.Discard)
+	// Capture raw fds once: (*os.File).Fd() resets O_NONBLOCK on pollable files,
+	// so flag checks must not call it again.
+	fd1 := int(e1.in.Fd())
+	fd2 := int(e2.in.Fd())
+	if err := e1.enterRaw(); err != nil {
+		t.Fatalf("e1.enterRaw(): %v", err)
+	}
+	if err := e2.enterRaw(); err != nil {
+		t.Fatalf("e2.enterRaw(): %v", err)
+	}
+	for i, fd := range []int{fd1, fd2} {
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+		if err != nil {
+			t.Fatalf("editor %d F_GETFL: %v", i, err)
+		}
+		if flags&unix.O_NONBLOCK == 0 {
+			t.Fatalf("editor %d: O_NONBLOCK not set by enterRaw, flags=%#x", i, flags)
+		}
+	}
+	if err := e1.exitRaw(); err != nil {
+		t.Fatalf("e1.exitRaw(): %v", err)
+	}
+	if e1.savedState != nil {
+		t.Fatal("e1.savedState not cleared by exitRaw")
+	}
+	if e2.savedState == nil {
+		t.Fatal("e1.exitRaw cleared e2.savedState")
+	}
+	if err := e2.exitRaw(); err != nil {
+		t.Fatalf("e2.exitRaw(): %v", err)
+	}
+	if e2.savedState != nil {
+		t.Fatal("e2.savedState not cleared by exitRaw")
+	}
+	for i, fd := range []int{fd1, fd2} {
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+		if err != nil {
+			t.Fatalf("editor %d F_GETFL after exitRaw: %v", i, err)
+		}
+		if flags&unix.O_NONBLOCK != 0 {
+			t.Fatalf("editor %d: O_NONBLOCK not restored by exitRaw, flags=%#x", i, flags)
+		}
+	}
+}
+
+// TestLineEditorUpdateSizeReportsOnce verifies a GetSize failure keeps the stale
+// size and reports to out once per consecutive failure.
+func TestLineEditorUpdateSizeReportsOnce(t *testing.T) {
+	out := &bytes.Buffer{}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe(): %v", err)
+	}
+	defer r.Close()
+	defer w.Close()
+	e := &LineEditor{out: out, in: r, cols: 80, rows: 7}
+	e.updateSize()
+	e.updateSize()
+	if n := strings.Count(out.String(), "cannot get terminal size"); n != 1 {
+		t.Fatalf("size error reported %d times, want 1; out=%q", n, out.String())
+	}
+	if e.cols != 80 || e.rows != 7 {
+		t.Fatalf("stale size not kept: cols=%d rows=%d", e.cols, e.rows)
+	}
+	if !e.sizeErrReported {
+		t.Fatal("sizeErrReported not set after failure")
+	}
+}
+
+// TestLineEditorUpdateSizeSuccessClearsGuard verifies a later GetSize success
+// updates cols/rows and clears the once-per-failure guard.
+func TestLineEditorUpdateSizeSuccessClearsGuard(t *testing.T) {
+	e, _ := ptyEditor(t, io.Discard)
+	if err := unix.IoctlSetWinsize(int(e.in.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 100}); err != nil {
+		t.Fatalf("IoctlSetWinsize: %v", err)
+	}
+	e.sizeErrReported = true
+	e.updateSize()
+	if e.cols != 100 || e.rows != 24 {
+		t.Fatalf("cols/rows = %d/%d, want 100/24", e.cols, e.rows)
+	}
+	if e.sizeErrReported {
+		t.Fatal("sizeErrReported not cleared on success")
+	}
+}

@@ -1189,6 +1189,9 @@ func (c *Console) resumeLine(i int, r session.RecentSession, width int) string {
 // WHAT:  Front-truncates a plain-text path so the cut is visible, keeping the distinguishing tail.
 // HOW:   Fills width-1 columns from the end by runeWidth; the one-column "…" marks the cut.
 func frontCutToWidth(s string, width int) string {
+	if width < 1 {
+		width = 1
+	}
 	runes := []rune(s)
 	if visibleWidth(runes) <= width {
 		return s
@@ -1210,6 +1213,9 @@ func frontCutToWidth(s string, width int) string {
 // WHAT:  Cuts a plain-text row to width display columns with a one-column ellipsis.
 // HOW:   Counts columns per rune with runeWidth so wide runes never overflow the cut.
 func cutToWidth(s string, width int) string {
+	if width < 1 {
+		width = 1
+	}
 	runes := []rune(s)
 	if visibleWidth(runes) <= width {
 		return s
@@ -1234,7 +1240,7 @@ var sessionBaseRe = regexp.MustCompile(`^\d{8}-\d{6}-[0-9a-f]{8}`)
 // WHAT:  Renders a section header with accent color on the label and subtle separator line.
 // PARAMS: label — section name; labelColor — ANSI color for the label.
 func (c *Console) sectionLabel(label string, labelColor string) {
-	fill := strings.Repeat("─", dividerWidth-len(label)-1)
+	fill := strings.Repeat("─", max(dividerWidth-len(label)-1, 0))
 	fmt.Fprint(c.Out, c.color(labelColor, c.bold(label+" ")))
 	fmt.Fprintln(c.Out, c.color(colorLightGray, fill))
 }
@@ -1555,10 +1561,14 @@ func (c *Console) startUserTurn() {
 // WHAT:  min(terminal columns - 1, Agent.Config.TerminalWidth).
 // HOW:   Configured width caps wide terminals; Agent.Config is required, with no fallback.
 func (c *Console) proseWidth() int {
-	if w := c.terminalWidth() - 1; w < c.Agent.Config.TerminalWidth {
-		return w
+	w := c.terminalWidth() - 1
+	if w >= c.Agent.Config.TerminalWidth {
+		w = c.Agent.Config.TerminalWidth
 	}
-	return c.Agent.Config.TerminalWidth
+	if w < 1 {
+		return 1
+	}
+	return w
 }
 
 // mainToolHang returns the continuation prefix under main tool text: 2 margin + width of "▸ ".
@@ -2280,13 +2290,23 @@ func parseToolResult(result string) (badge, content, colorCode string) {
 			content = strings.TrimSpace(content[:idx])
 		}
 	}
+	return badge, content, badgeColor(badge)
+}
+
+// badgeColor returns the display color for a tool-result badge.
+//
+// WHAT:  DONE is green, TIMEOUT/LARGE are orange, ERROR is red, and any unknown badge is red.
+// WHY:   An unrecognized badge must never render with the success color.
+func badgeColor(badge string) string {
 	switch badge {
+	case "DONE":
+		return colorGreen
 	case "TIMEOUT", "LARGE":
-		return badge, content, colorOrange
+		return colorOrange
 	case "ERROR":
-		return badge, content, colorRed
+		return colorRed
 	default:
-		return badge, content, colorGreen
+		return colorRed
 	}
 }
 
@@ -2982,7 +3002,7 @@ func (c *Console) runAgentTurn(input string, interrupts <-chan os.Signal) error 
 }
 
 // runAgentRun drives one agent run with abort and threshold shortcuts; run is RunTurn or RunWake.
-func (c *Console) runAgentRun(run func(context.Context) error, interrupts <-chan os.Signal) error {
+func (c *Console) runAgentRun(run func(context.Context) error, interrupts <-chan os.Signal) (err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -2990,7 +3010,11 @@ func (c *Console) runAgentRun(run func(context.Context) error, interrupts <-chan
 	if err != nil {
 		return err
 	}
-	defer escWatcher.stop()
+	defer func() {
+		if stopErr := escWatcher.stop(); stopErr != nil && err == nil {
+			err = stopErr
+		}
+	}()
 
 	c.startSpinner("Connect", c.providerTimeout(provider.PhaseConnecting))
 	defer c.stopSpinner()

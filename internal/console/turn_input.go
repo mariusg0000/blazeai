@@ -53,11 +53,13 @@ func (d *escDetector) Tick(now time.Time) turnKey {
 }
 
 // Feed consumes bytes read at now and returns every confirmed key event, in order.
+// A pending ESC older than escWindow at entry aborts, and the rest of the chunk
+// is still processed in the same call.
 func (d *escDetector) Feed(data []byte, now time.Time) []turnKey {
-	if d.Tick(now) == turnKeyAbort {
-		return []turnKey{turnKeyAbort}
-	}
 	var events []turnKey
+	if d.Tick(now) == turnKeyAbort {
+		events = append(events, turnKeyAbort)
+	}
 	for _, b := range data {
 		switch d.state {
 		case escIdle:
@@ -115,5 +117,5 @@ func (d *escDetector) Feed(data []byte, now time.Time) []turnKey {
 type turnAbortWatcher struct {
 	aborted <-chan struct{}
 	keys    <-chan turnKey
-	stop    func()
+	stop    func() error
 }

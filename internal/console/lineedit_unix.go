@@ -4,6 +4,7 @@ package console
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -12,14 +13,12 @@ import (
 	"golang.org/x/term"
 )
 
-// lineEditorSavedState holds the termios state restored by exitRaw.
-var lineEditorSavedState *term.State
-
 // enterRaw switches the input terminal to raw mode and preserves newline output.
 //
 // WHAT:  Enables character-at-a-time input while keeping OPOST|ONLCR on Linux.
-// HOW:   Stores the termios state for exitRaw; MakeRaw disables output translation,
-// so preserveTerminalOutput restores it where the platform supports it.
+// HOW:   Stores the termios state on the editor for exitRaw, and sets O_NONBLOCK
+// once for the ReadLine session; MakeRaw disables output translation, so
+// preserveTerminalOutput restores it where the platform supports it.
 func (e *LineEditor) enterRaw() error {
 	fd := int(e.in.Fd())
 	state, err := term.MakeRaw(fd)
@@ -30,39 +29,63 @@ func (e *LineEditor) enterRaw() error {
 		_ = term.Restore(fd, state)
 		return fmt.Errorf("cannot preserve terminal output: %w", err)
 	}
-	lineEditorSavedState = state
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil {
+		_ = term.Restore(fd, state)
+		return fmt.Errorf("cannot inspect terminal input flags: %w", err)
+	}
+	if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
+		_ = term.Restore(fd, state)
+		return fmt.Errorf("cannot enable nonblocking terminal input: %w", err)
+	}
 	e.mu.Lock()
+	e.savedState = state
+	e.savedFlags = flags
+	e.flagsSaved = true
+	e.rawFd = fd
 	e.raw = true
 	e.mu.Unlock()
 	return nil
 }
 
-// exitRaw restores the terminal state saved by enterRaw.
-func (e *LineEditor) exitRaw() {
+// exitRaw restores the terminal state and file flags saved by enterRaw.
+func (e *LineEditor) exitRaw() error {
 	e.mu.Lock()
 	e.raw = false
+	state := e.savedState
+	flags := e.savedFlags
+	flagsSaved := e.flagsSaved
+	fd := e.rawFd
+	e.savedState = nil
+	e.flagsSaved = false
+	e.rawFd = 0
 	e.mu.Unlock()
-	if lineEditorSavedState != nil {
-		_ = term.Restore(int(e.in.Fd()), lineEditorSavedState)
-		lineEditorSavedState = nil
+	if state == nil {
+		return nil
 	}
+	if fd == 0 {
+		fd = int(e.in.Fd())
+	}
+	var errs []error
+	if flagsSaved {
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags); err != nil {
+			errs = append(errs, fmt.Errorf("cannot restore terminal input flags: %w", err))
+		}
+	}
+	if err := term.Restore(fd, state); err != nil {
+		errs = append(errs, fmt.Errorf("cannot restore terminal mode: %w", err))
+	}
+	return errors.Join(errs...)
 }
 
 // readByte reads one byte from the terminal, honoring context cancellation.
 //
 // WHAT:  Returns the next input byte, io.EOF at end of input, or the context error.
-// HOW:   Polls the non-blocking fd so no read is ever left pending, which would take
-// the next key from a later reader (ESC aborts during turns).
+// HOW:   Polls the fd (non-blocking for the ReadLine session, set by enterRaw) so no
+// read is ever left pending, which would take the next key from a later reader
+// (ESC aborts during turns).
 func (e *LineEditor) readByte(ctx context.Context) (byte, bool, error) {
-	fd := int(e.in.Fd())
-	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
-	if err != nil {
-		return 0, false, err
-	}
-	if _, err = unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
-		return 0, false, err
-	}
-	defer unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags)
+	fd := e.inputFd()
 	for {
 		if err := ctx.Err(); err != nil {
 			return 0, false, err
@@ -100,7 +123,7 @@ const inputPollMillis = 10
 // HOW:   Only polls the fd; the byte is read later by readByte, so a wake never drops input.
 // A zero deadline waits without a time limit. The deadline is checked once per poll interval.
 func (e *LineEditor) waitInput(ctx context.Context, wake <-chan struct{}, deadline time.Time) (bool, error) {
-	fd := int(e.in.Fd())
+	fd := e.inputFd()
 	for {
 		select {
 		case <-ctx.Done():
