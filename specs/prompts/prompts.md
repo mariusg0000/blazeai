@@ -24,6 +24,10 @@ Bare list of installed helpers only: `installed: <names>`; no missing helper nam
 Rationale: helper descriptions cost ~65 words per call for facts every model knows; name lists keep the actionable signal at near-zero cost.
 Sources: `internal/helpers/helpers.go`, `internal/prompt/prompt.go`
 
+### [ ] Workers list in main prompt
+Description: Template value `WORKERS_AVAILABLE` feeds a `{WORKERS_AVAILABLE}` placeholder in `prompts/sysprompt.md` after the skills block, main (non-worker) mode only. The builder fills it from `workerdef.List` over `{APP_HOME}/workers/` as `[WORKERS]` followed by one `- <name>` line per valid definition, sorted; a missing directory or no valid definitions yields `""` (no heading residue). Separately, in the worker branch the rules text (`Builder.Rules`, a worker definition body) is rendered through variable injection with `HOST_HELPERS_AVAILABLE` as an extra value before it is substituted for `{PROFILE_RULES}`, so variables inside a definition body expand once; the surrounding template substitution still never rescans injected content.
+Acceptance: main prompt lists exactly the valid sorted definition names and omits the section entirely when there are none; worker prompts never carry `[WORKERS]`; `{HOST_HELPERS_AVAILABLE}` and built-ins such as `{APP_HOME}` inside definition rules expand in the child prompt, unknown placeholders stay unchanged.
+
 ### [X] Behavioral prompt rules
 - Writing style: the main prompt asks for concise plain text in the user's language for user replies and telegraphic English for worker tasks and contracts; the worker prompt asks for telegraphic English throughout.
 - Conclusion rule: after tool results, before the next tool call, the main prompt requires one short sentence with the results' conclusions and the next step; the worker prompt requires one sentence stating only what the results showed. The sentence stays in the messages, which the compaction reads even when reasoning is partial or missing.

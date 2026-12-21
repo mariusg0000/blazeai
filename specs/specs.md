@@ -30,7 +30,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## prompts
 
-- [X] [prompts/prompts.md](prompts/prompts.md) — Per-call prompt assembly from embedded templates, raw injection, variables, helpers, behavioral rules.
+- [~] [prompts/prompts.md](prompts/prompts.md) — Per-call prompt assembly from embedded templates, raw injection, variables, helpers, behavioral rules.
   Keywords: prompts, templates, assembly, variables, injection, helpers, sysprompt, worker, directives, debug
 - [X] [prompts/skills.md](prompts/skills.md) — Plain-text skills: format, scopes, discovery, load_skill, deterministic skill suggestion, worker skills, skill-based specialized sub-agents, builtin skills, MCP skills.
   Keywords: skills, loadskill, builtin, discovery, scopes, naming, plaintext, mcp, project, suggestion
@@ -62,9 +62,9 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: background, jobs, notifications, wake, kill, shell, worker, lanes, concurrency, statusbar
 - [X] [runtime/core.md](runtime/core.md) — Main agent turn loop, sudo pipeline, secret input, model switching, handler contract.
   Keywords: runtime, turn, agent, loop, sudo, secrets, dispatch, handler, abort, models
-- [X] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: profiles, profile rules, skills, resume, stdout result block, progress, exit codes.
+- [~] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: profiles, profile rules, skills, resume, stdout result block, progress, exit codes.
   Keywords: exec, cli, headless, profiles, rules, worker, resume, stdout, progress, orchestrator
-- [X] [runtime/worker.md](runtime/worker.md) — Worker delegation tool, skill-based specialized sub-agents, sub-sessions, turn budget, completion protocol, memory files.
+- [~] [runtime/worker.md](runtime/worker.md) — Worker delegation tool, skill-based specialized sub-agents, sub-sessions, turn budget, completion protocol, memory files.
   Keywords: worker, delegation, specialization, skills, subsession, resume, budget, memory, report, followup
 
 ## sessions
