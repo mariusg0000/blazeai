@@ -382,7 +382,7 @@ func TestFormatStatusTokens(t *testing.T) {
 func TestStatusBarShowsContextMax(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
 	c.Agent.SetMaxContextTokens(40000)
-	c.lastPromptTokens = 12000
+	c.lastPromptTokens.Store(12000)
 	c.contextMax = 128000
 	c.contextMaxModel = c.Agent.ModelID
 
@@ -424,7 +424,7 @@ func TestStatusBarHidesUnknownContextMax(t *testing.T) {
 	for name, tc := range cases {
 		c, _ := newConsole(mockAgent(t))
 		c.Agent.SetMaxContextTokens(40000)
-		c.lastPromptTokens = 12000
+		c.lastPromptTokens.Store(12000)
 		c.contextMax = tc.max
 		c.contextMaxModel = tc.model
 

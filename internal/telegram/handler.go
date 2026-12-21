@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mariusg0000/blazeai/internal/runtime"
 	"github.com/mariusg0000/blazeai/internal/tools"
@@ -303,7 +304,7 @@ func (h *Handler) HandleCallbackQuery(ctx context.Context, cq *CallbackQuery) {
 // RequestSecret is not supported in the Telegram transport; the call is declined.
 // Secrets typed into a chat would be stored by Telegram, so hidden input stays console-only.
 func (h *Handler) RequestSecret(ctx context.Context, command string) (string, error) {
-	return "", nil
+	return "", fmt.Errorf("secrets are console-only")
 }
 
 // OnContent appends a streamed text delta to the Telegram buffer.
@@ -554,9 +555,25 @@ func splitTelegramText(text string, limit int) []string {
 	parts := make([]string, 0, (len(text)/limit)+1)
 	remaining := text
 	for len(remaining) > limit {
-		splitAt := strings.LastIndex(remaining[:limit], "\n")
+		cut := limit
+		for cut > 0 {
+			r, size := utf8.DecodeLastRuneInString(remaining[:cut])
+			if r == utf8.RuneError && size == 1 {
+				cut--
+				continue
+			}
+			break
+		}
+		if cut == 0 {
+			_, size := utf8.DecodeRuneInString(remaining)
+			if size <= 0 {
+				size = 1
+			}
+			cut = size
+		}
+		splitAt := strings.LastIndex(remaining[:cut], "\n")
 		if splitAt <= 0 {
-			splitAt = limit
+			splitAt = cut
 		}
 		parts = append(parts, remaining[:splitAt])
 		remaining = strings.TrimLeft(remaining[splitAt:], "\n")
@@ -610,8 +627,9 @@ func summarizeToolArgs(args string) string {
 		return ""
 	}
 	text = strings.Join(strings.Fields(text), " ")
-	if len(text) > 90 {
-		return text[:87] + "..."
+	runes := []rune(text)
+	if len(runes) > 90 {
+		return string(runes[:87]) + "..."
 	}
 	return text
 }

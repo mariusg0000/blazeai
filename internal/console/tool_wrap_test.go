@@ -55,7 +55,7 @@ func TestToolResultCtxWrapsToHungRow(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.Agent.Config.TerminalWidth = 100
 	c.terminalWidthFn = func() int { return 200 }
-	c.lastPromptTokens = 34000
+	c.lastPromptTokens.Store(34000)
 	purpose := strings.TrimSpace(strings.Repeat("abcdefghi ", 9))
 	c.OnToolCall("shell", purpose)
 	c.OnToolResult("shell", "exit_code: 0\nstdout:\na\n")

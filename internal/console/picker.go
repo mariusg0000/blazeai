@@ -103,7 +103,7 @@ func renderPick(out io.Writer, title string, items []PickItem, current, width in
 //
 // WHAT:  Reads raw bytes on a terminal, otherwise one line from readLine.
 // HOW:   Raw mode is entered per call and restored before returning, so the caller's output stays in cooked mode. ESC, Ctrl+C, and Ctrl+D on empty input cancel.
-// RETURNS: trimmed input (may be empty); ErrPickCancelled on cancel or read failure.
+// RETURNS: trimmed input (may be empty); ErrPickCancelled on cancel or read failure; wrapped "cannot enter raw mode" error when MakeRaw fails on a terminal.
 func readPickLine(out io.Writer, readLine func() (string, error)) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
@@ -111,7 +111,7 @@ func readPickLine(out io.Writer, readLine func() (string, error)) (string, error
 	}
 	state, err := term.MakeRaw(fd)
 	if err != nil {
-		return readPickCooked(readLine)
+		return "", fmt.Errorf("cannot enter raw mode: %w", err)
 	}
 	defer term.Restore(fd, state)
 	var buf []byte

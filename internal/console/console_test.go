@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -389,7 +390,7 @@ func TestOnToolResultSuccess(t *testing.T) {
 // TestOnMaintenanceResultOmitsContextAndKeepsDetailInline verifies maintenance status formatting.
 func TestOnMaintenanceResultOmitsContextAndKeepsDetailInline(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
-	c.lastPromptTokens = 106000
+	c.lastPromptTokens.Store(106000)
 	c.OnMaintenanceCall("compaction", "Compacting")
 	c.OnMaintenanceResult("compaction", "ok 20 messages pruned and summarized")
 	c.stopSpinner()
@@ -802,8 +803,8 @@ func TestToolEmojiMapping(t *testing.T) {
 func TestBuildStatusBarContextBreakdown(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
 	c.OnUsage(12345, 2345, 10000)
-	if c.lastCachedTokens != 2345 || c.lastUncachedInputTokens != 10000 {
-		t.Fatalf("token tracking = cached %d uncached %d, want 2345 and 10000", c.lastCachedTokens, c.lastUncachedInputTokens)
+	if c.lastCachedTokens.Load() != 2345 || c.lastUncachedInputTokens.Load() != 10000 {
+		t.Fatalf("token tracking = cached %d uncached %d, want 2345 and 10000", c.lastCachedTokens.Load(), c.lastUncachedInputTokens.Load())
 	}
 
 	plain := stripANSICodes(c.buildStatusBar())
@@ -1974,10 +1975,89 @@ func TestFinishStatusBarPlainFallback(t *testing.T) {
 // TestResetTurnStateKeepsLastPromptTokens verifies CTX survives turn resets.
 func TestResetTurnStateKeepsLastPromptTokens(t *testing.T) {
 	c, _ := newConsole(mockAgent(t))
-	c.lastPromptTokens = 50000
+	c.lastPromptTokens.Store(50000)
 	c.resetTurnState()
-	if c.lastPromptTokens != 50000 {
-		t.Errorf("lastPromptTokens = %d, want 50000", c.lastPromptTokens)
+	if c.lastPromptTokens.Load() != 50000 {
+		t.Errorf("lastPromptTokens = %d, want 50000", c.lastPromptTokens.Load())
+	}
+}
+
+// TestTokenFieldsConcurrentAccess exercises concurrent OnUsage stores,
+// /new-style Store(0) resets, and status-bar loads under the race detector.
+func TestTokenFieldsConcurrentAccess(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			for j := range 100 {
+				c.OnUsage(n*1000+j, j, j)
+				_ = c.buildStatusBar()
+				_ = c.lastCachedTokens.Load()
+				_ = c.lastUncachedInputTokens.Load()
+			}
+		}(i)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			c.lastPromptTokens.Store(0)
+			c.lastCachedTokens.Store(0)
+			c.lastUncachedInputTokens.Store(0)
+		}
+	}()
+	wg.Wait()
+}
+
+func TestTruncatePathTailMultibyte(t *testing.T) {
+	cases := []struct {
+		path   string
+		maxLen int
+		want   string
+	}{
+		{path: "/home/user/project", maxLen: 30, want: "/home/user/project"},
+		{path: strings.Repeat("a", 40), maxLen: 10, want: "..." + strings.Repeat("a", 7)},
+		{path: "/日本語パス/ファイル名長い", maxLen: 8, want: "...イル名長い"},
+		{path: "a😀b😀c😀d😀e", maxLen: 6, want: "...d😀e"},
+		{path: "/日本語パス", maxLen: 6, want: "/日本語パス"},
+		{path: "/日本語パス長い", maxLen: 2, want: ".."},
+		{path: "/日本語パス長い", maxLen: 1, want: "."},
+		{path: "/日本語パス長い", maxLen: 0, want: ""},
+		{path: "/日本語パス長い", maxLen: -1, want: ""},
+	}
+	for _, tc := range cases {
+		got := truncatePathTail(tc.path, tc.maxLen)
+		if got != tc.want {
+			t.Errorf("truncatePathTail(%q, %d) = %q, want %q", tc.path, tc.maxLen, got, tc.want)
+		}
+		if !utf8.ValidString(got) {
+			t.Errorf("truncatePathTail(%q, %d) = %q, invalid UTF-8", tc.path, tc.maxLen, got)
+		}
+	}
+}
+
+func TestFormatErrorDetailMultibyte(t *testing.T) {
+	cases := []struct {
+		content string
+		want    string
+	}{
+		{content: strings.Repeat("a", 200), want: strings.Repeat("a", 200)},
+		{content: strings.Repeat("a", 201), want: strings.Repeat("a", 197) + "..."},
+		{content: strings.Repeat("語", 200), want: strings.Repeat("語", 200)},
+		{content: strings.Repeat("語", 201), want: strings.Repeat("語", 197) + "..."},
+		{content: strings.Repeat("😀", 201), want: strings.Repeat("😀", 197) + "..."},
+		{content: "line1\nline2", want: "line1 line2"},
+	}
+	for _, tc := range cases {
+		got := formatErrorDetail(tc.content)
+		if got != tc.want {
+			t.Errorf("formatErrorDetail(%q) = %q, want %q", tc.content, got, tc.want)
+		}
+		if !utf8.ValidString(got) {
+			t.Errorf("formatErrorDetail(%q) = %q, invalid UTF-8", tc.content, got)
+		}
 	}
 }
 

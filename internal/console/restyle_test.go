@@ -39,7 +39,7 @@ func TestTextTurnMarkerAndMargin(t *testing.T) {
 // TestToolLineStatusSuffixes verifies success with context, error, and timeout line endings.
 func TestToolLineStatusSuffixes(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
-	c.lastPromptTokens = 28000
+	c.lastPromptTokens.Store(28000)
 	c.OnToolCall("shell", "ls")
 	c.OnToolResult("shell", "exit_code: 0\nstdout:\na\n")
 	c.OnToolCall("shell", "bad")
@@ -94,7 +94,7 @@ func TestStatusBarLayoutWidth100(t *testing.T) {
 		c, _ := newConsole(mockAgent(t))
 		c.terminalWidthFn = func() int { return 100 }
 		c.Agent.ReasoningLevel = reasoning
-		c.lastPromptTokens = 12000
+		c.lastPromptTokens.Store(12000)
 		c.Agent.SetMaxContextTokens(40000)
 		c.contextMax = 128000
 		c.contextMaxModel = c.Agent.ModelID
@@ -125,7 +125,7 @@ func TestStatusBarNarrowWidth(t *testing.T) {
 	c.Agent.ReasoningLevel = "high"
 	c.Agent.ModelID = "provider/a-very-long-model-identifier-for-testing-19"
 	c.Agent.WorkDir = "/home/someone/projects/a/very/deep/working/directory/tree"
-	c.lastPromptTokens = 12000
+	c.lastPromptTokens.Store(12000)
 	c.Agent.SetMaxContextTokens(40000)
 	c.contextMax = 128000
 	c.contextMaxModel = c.Agent.ModelID
@@ -174,7 +174,7 @@ func TestSpinnerErasesDisplayWidth(t *testing.T) {
 func TestConversationPaletteInvariant(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.terminalWidthFn = func() int { return 100 }
-	c.lastPromptTokens = 28000
+	c.lastPromptTokens.Store(28000)
 	c.OnContent("# Title\nSome **bold** and `code` and [link](http://x)\n- item\n10. n\n```\ncode\n```\n")
 	c.OnToolCall("shell", "ls")
 	c.OnToolResult("shell", "exit_code: 0\nstdout:\na\n")

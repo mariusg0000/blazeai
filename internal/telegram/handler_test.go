@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/mariusg0000/blazeai/internal/tools"
 )
@@ -348,5 +349,59 @@ func TestToolEmojiMapping(t *testing.T) {
 		if got := tools.ToolEmoji(name); got != want {
 			t.Errorf("tools.ToolEmoji(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+func TestRequestSecretConsoleOnly(t *testing.T) {
+	h := NewHandler(&mockMessenger{}, 42)
+	value, err := h.RequestSecret(context.Background(), "echo $BLAZEAI_SECRET")
+	if value != "" {
+		t.Fatalf("RequestSecret() value = %q, want empty", value)
+	}
+	if err == nil || !strings.Contains(err.Error(), "console-only") {
+		t.Fatalf("RequestSecret() error = %v, want error containing console-only", err)
+	}
+}
+
+func TestSplitTelegramTextMultibyteBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		text  string
+		limit int
+	}{
+		{strings.Repeat("\u20ac", 100), 10},
+		{strings.Repeat("\u00e9", 100), 11},
+		{strings.Repeat("a", 5) + "\n" + strings.Repeat("\u20ac", 50), 10},
+	} {
+		parts := splitTelegramText(tc.text, tc.limit)
+		if len(parts) < 2 {
+			t.Fatalf("splitTelegramText(%q, %d) parts = %d, want >=2", tc.text, tc.limit, len(parts))
+		}
+		for i, part := range parts {
+			if !utf8.ValidString(part) {
+				t.Errorf("splitTelegramText part %d invalid UTF-8: %q", i, part)
+			}
+			if len(part) > tc.limit {
+				t.Errorf("splitTelegramText part %d len = %d bytes, want <= %d", i, len(part), tc.limit)
+			}
+		}
+	}
+}
+
+func TestSummarizeToolArgsMultibyte(t *testing.T) {
+	got := summarizeToolArgs(strings.Repeat("\u00e9", 100))
+	if !utf8.ValidString(got) {
+		t.Fatalf("summarizeToolArgs multibyte invalid UTF-8: %q", got)
+	}
+	if want := strings.Repeat("\u00e9", 87) + "..."; got != want {
+		t.Fatalf("summarizeToolArgs multibyte = %q, want %q", got, want)
+	}
+	if utf8.RuneCountInString(got) != 90 {
+		t.Fatalf("summarizeToolArgs multibyte rune count = %d, want 90", utf8.RuneCountInString(got))
+	}
+	if got := summarizeToolArgs(strings.Repeat("a", 100)); got != strings.Repeat("a", 87)+"..." {
+		t.Fatalf("summarizeToolArgs ASCII = %q, want 87 a + ...", got)
+	}
+	if got := summarizeToolArgs(strings.Repeat("a", 90)); got != strings.Repeat("a", 90) {
+		t.Fatalf("summarizeToolArgs 90 ASCII = %q, want unchanged", got)
 	}
 }

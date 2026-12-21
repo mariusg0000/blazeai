@@ -366,4 +366,69 @@ func TestTelegramBotCommandsIncludeSupportedMenuEntries(t *testing.T) {
 	}
 }
 
+// unwritableStatePath returns a state path under a regular file, so SaveTo fails reliably (MkdirAll cannot create it).
+func unwritableStatePath(t *testing.T) string {
+	t.Helper()
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0644); err != nil {
+		t.Fatalf("write blocker file: %v", err)
+	}
+	return filepath.Join(blocker, stateFileName)
+}
+
+func TestHandleCommandModelSaveFailureLeavesLiveModelUnchanged(t *testing.T) {
+	agent, cfg, state, _ := newTelegramAgent(t)
+	prevModel := agent.ModelID
+	handled, _, err := HandleCommand(context.Background(), "/model test/other", agent, cfg, state, unwritableStatePath(t), "")
+	if err == nil {
+		t.Fatal("HandleCommand() error = nil, want persist failure")
+	}
+	if !handled {
+		t.Fatal("HandleCommand() should handle /model")
+	}
+	if agent.ModelID != prevModel {
+		t.Fatalf("agent model = %q, want unchanged %q", agent.ModelID, prevModel)
+	}
+	if state.SelectedModel != "test/main" {
+		t.Fatalf("SelectedModel = %q, want unchanged test/main", state.SelectedModel)
+	}
+}
+
+func TestHandleModelSelectionSaveFailureLeavesLiveModelUnchanged(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"main"},{"id":"other"}]}`))
+	}))
+	defer server.Close()
+
+	agent, cfg, state, statePath := newTelegramAgent(t)
+	cfg.Providers[0].Endpoint = server.URL
+	prevModel := agent.ModelID
+
+	handled, _, err := HandleCommand(context.Background(), "/model", agent, cfg, state, statePath, "")
+	if err != nil || !handled {
+		t.Fatalf("HandleCommand(/model) = handled=%v err=%v", handled, err)
+	}
+	if state.PendingStage != modelStageModel {
+		t.Fatalf("PendingStage = %q, want %q", state.PendingStage, modelStageModel)
+	}
+
+	handled, _, err = HandleModelSelection("2", agent, cfg, state, unwritableStatePath(t))
+	if err == nil {
+		t.Fatal("HandleModelSelection() error = nil, want persist failure")
+	}
+	if !handled {
+		t.Fatal("HandleModelSelection() should handle selection")
+	}
+	if agent.ModelID != prevModel {
+		t.Fatalf("agent model = %q, want unchanged %q", agent.ModelID, prevModel)
+	}
+	if state.SelectedModel != "test/main" {
+		t.Fatalf("SelectedModel = %q, want unchanged test/main", state.SelectedModel)
+	}
+	if state.PendingStage != modelStageModel {
+		t.Fatalf("PendingStage = %q, want restored %q", state.PendingStage, modelStageModel)
+	}
+}
+
 var _ = http.MethodGet

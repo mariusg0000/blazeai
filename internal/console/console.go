@@ -126,9 +126,9 @@ type Console struct {
 	toolCol                  int    // visible column of the open tool row
 	toolStart                int    // content column of the open tool row
 	toolHang                 string // continuation prefix of the open tool row
-	lastPromptTokens         int
-	lastCachedTokens         int
-	lastUncachedInputTokens  int
+	lastPromptTokens         atomic.Int64
+	lastCachedTokens         atomic.Int64
+	lastUncachedInputTokens  atomic.Int64
 	lineOpen                 bool
 	toolsStarted             bool
 	turnAborting             atomic.Bool
@@ -408,7 +408,7 @@ func (c *Console) buildStatusBar() string {
 		width = 1
 	}
 
-	ctx := formatStatusTokens(c.lastPromptTokens)
+	ctx := formatStatusTokens(int(c.lastPromptTokens.Load()))
 	thresholdTokens := c.Agent.MaxContextTokens()
 	threshold := formatStatusTokens(thresholdTokens)
 	maxTokens := 0
@@ -738,18 +738,25 @@ func formatStatusTokens(n int) string {
 	return fmt.Sprintf("%dk", n/1000)
 }
 
-// truncatePathTail returns the last maxLen characters of an absolute path.
-// If the path is longer than maxLen, prepends "..." to indicate truncation.
-// The total result including "..." does not exceed maxLen.
+// truncatePathTail returns the last maxLen runes of an absolute path.
+// If the path is longer than maxLen runes, prepends "..." to indicate truncation.
+// The total result including "..." does not exceed maxLen runes.
 //
 // WHAT:  Truncates a path for compact display, keeping the tail.
-// PARAMS: path — the full absolute path; maxLen — maximum output length including "...".
+// PARAMS: path — the full absolute path; maxLen — maximum output length in runes including "...".
 // RETURNS: string — the truncated path.
 func truncatePathTail(path string, maxLen int) string {
-	if len(path) <= maxLen {
+	runes := []rune(path)
+	if len(runes) <= maxLen {
 		return path
 	}
-	return "..." + path[len(path)-maxLen+3:]
+	if maxLen <= 0 {
+		return ""
+	}
+	if maxLen < len("...") {
+		return strings.Repeat(".", maxLen)
+	}
+	return "..." + string(runes[len(runes)-(maxLen-3):])
 }
 
 // truncateModelTail shortens a model ID to maxWidth terminal columns by keeping
@@ -1448,9 +1455,9 @@ func (c *Console) providerTimeout(phase provider.StreamPhase) time.Duration {
 // WHAT:  Stores context size for end-of-turn separator rendering.
 // PARAMS: promptTokens — total input tokens; cachedTokens — cache hits; uncachedTokens — cache misses.
 func (c *Console) OnUsage(promptTokens, cachedTokens, uncachedTokens int) {
-	c.lastPromptTokens = promptTokens
-	c.lastCachedTokens = cachedTokens
-	c.lastUncachedInputTokens = uncachedTokens
+	c.lastPromptTokens.Store(int64(promptTokens))
+	c.lastCachedTokens.Store(int64(cachedTokens))
+	c.lastUncachedInputTokens.Store(int64(uncachedTokens))
 }
 
 // OnContent is called for each streaming text chunk from the LLM.
@@ -1698,7 +1705,7 @@ func (c *Console) renderToolResult(name string, result string, showContext bool,
 	defer c.unlockOutput()
 	ctxTokens := 0
 	if showContext {
-		ctxTokens = c.lastPromptTokens
+		ctxTokens = int(c.lastPromptTokens.Load())
 	}
 	c.renderToolResultLine("  ", name, result, ctxTokens, showDetail)
 	c.startSpinnerLocked("Wait", c.providerTimeout(provider.PhaseWaitingFirstEvent))
@@ -2285,13 +2292,13 @@ func parseToolResult(result string) (badge, content, colorCode string) {
 
 // formatErrorDetail flattens tool error content into one display line.
 //
-// WHAT:  Replaces newlines with spaces and caps content over 200 bytes at 197 bytes plus "...".
+// WHAT:  Replaces newlines with spaces and caps content over 200 runes at 197 runes plus "...".
 // WHY:   Error detail follows the status badge on a single tool line; multi-line output breaks the layout.
-// HOW:   Truncation is byte-based, as before; empty content stays empty.
+// HOW:   Truncation is rune-based so multibyte content is never sliced mid-rune; empty content stays empty.
 func formatErrorDetail(content string) string {
 	content = strings.ReplaceAll(content, "\n", " ")
-	if len(content) > 200 {
-		content = content[:197] + "..."
+	if runes := []rune(content); len(runes) > 200 {
+		return string(runes[:197]) + "..."
 	}
 	return content
 }
@@ -3097,9 +3104,9 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 			return true, false, fmt.Errorf("cannot start new session: %w", err)
 		}
 		c.cachedSudoPassword = ""
-		c.lastPromptTokens = 0
-		c.lastCachedTokens = 0
-		c.lastUncachedInputTokens = 0
+		c.lastPromptTokens.Store(0)
+		c.lastCachedTokens.Store(0)
+		c.lastUncachedInputTokens.Store(0)
 		c.showStartupSplash()
 		return true, false, nil
 	default:

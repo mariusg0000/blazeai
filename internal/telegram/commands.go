@@ -46,12 +46,24 @@ func HandleCommand(_ context.Context, input string, agent *runtime.Agent, cfg *c
 			response, err := beginModelSelection(agent, cfg, state, statePath)
 			return true, response, err
 		}
+		prevModel := agent.ModelID
+		prevSelected := state.SelectedModel
+		prevStage := state.PendingStage
+		prevProvider := state.PendingProvider
+		prevModels := state.PendingModels
 		if err := agent.SetModelLocal(arg); err != nil {
 			return true, "", fmt.Errorf("cannot set model: %w", err)
 		}
 		clearModelSelection(state)
 		state.SelectedModel = arg
 		if err := state.SaveTo(statePath, cfg); err != nil {
+			state.SelectedModel = prevSelected
+			state.PendingStage = prevStage
+			state.PendingProvider = prevProvider
+			state.PendingModels = prevModels
+			if revertErr := agent.SetModelLocal(prevModel); revertErr != nil {
+				return true, "", fmt.Errorf("cannot persist telegram state: %w; cannot restore previous model %q: %v", err, prevModel, revertErr)
+			}
 			return true, "", fmt.Errorf("cannot persist telegram state: %w", err)
 		}
 		return true, fmt.Sprintf("Model set to: %s", arg), nil
@@ -162,12 +174,24 @@ func HandleModelSelection(input string, agent *runtime.Agent, cfg *config.Config
 			return true, fmt.Sprintf("invalid model selection: enter 1-%d", len(state.PendingModels)), nil
 		}
 		modelID := state.PendingProvider + "/" + state.PendingModels[num-1]
+		prevModel := agent.ModelID
+		prevSelected := state.SelectedModel
+		prevStage := state.PendingStage
+		prevProvider := state.PendingProvider
+		prevModels := state.PendingModels
 		if err := agent.SetModelLocal(modelID); err != nil {
 			return true, "", fmt.Errorf("cannot set model: %w", err)
 		}
 		state.SelectedModel = modelID
 		clearModelSelection(state)
 		if err := state.SaveTo(statePath, cfg); err != nil {
+			state.SelectedModel = prevSelected
+			state.PendingStage = prevStage
+			state.PendingProvider = prevProvider
+			state.PendingModels = prevModels
+			if revertErr := agent.SetModelLocal(prevModel); revertErr != nil {
+				return true, "", fmt.Errorf("cannot persist telegram state: %w; cannot restore previous model %q: %v", err, prevModel, revertErr)
+			}
 			return true, "", fmt.Errorf("cannot persist telegram state: %w", err)
 		}
 		return true, fmt.Sprintf("Model set to: %s", modelID), nil
