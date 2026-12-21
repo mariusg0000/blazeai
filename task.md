@@ -52,7 +52,7 @@ Named worker definitions in `{APP_HOME}/workers/<name>.md` (frontmatter + prompt
 - Acceptance: no `-p` → defaults as today (`worker_model`/`default_model`, `worker_reasoning`/`""`); `-p` with each field set/unset → inheritance matrix as task 3; unknown frontmatter key (incl. legacy `timeout`, `max_context_tokens`, `reasoning`) → exit 1 naming file/key, no session created; `-skill` + definition skills union order/dedupe as `worker`; `required_skills` in definition does not block exec; body reaches child as rules; `-p` naming a missing definition → exit 1; files under `profiles/` have no effect.
 - Specs: `specs/runtime/exec.md` planned "Worker definitions replace profiles".
 
-### [ ] 6. Final review and specs delivered state (depends on 3, 4, 5)
+### [X] 6. Final review and specs delivered state (depends on 3, 4, 5) — full feature diff reviewed, delivered sections [X], CLAUDE.md orientation updated (local, gitignored)
 - Scope: review of the full feature diff vs request/specs; `specs/runtime/worker.md`, `specs/runtime/exec.md`, `specs/prompts/prompts.md`, `specs/specs.md` index; `CLAUDE.md` only if orientation text (profiles in the headless entry) is affected. Out: new behavior.
 - Acceptance: every finding from per-task reviews resolved or reported to the user; delivered sections rewritten `[X]` (fully delivered + verified) or `[~]` with remaining part explicitly `[ ]`; superseded profile sections in exec spec deleted, conflicting `[X]` lines in worker spec ("no definition files") revised, `Sources:` on every `[X]`; index marks match document state, entry keywords still exactly ten; no canceled/superseded content left in `specs/`; this `task.md` fully checked.
 - Specs: themselves.
