@@ -49,3 +49,5 @@ app_home/
 # Local scripts (not versioned)
 /deploy_nas.sh
 /CLAUDE.md
+
+/private/
