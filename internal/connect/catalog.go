@@ -313,7 +313,6 @@ func listModelsWithKey(p Prompter, endpoint, key string) ([]string, error) {
 	if len(models) == 0 {
 		return nil, errors.New("provider returned no models")
 	}
-	sort.Strings(models)
 	return models, nil
 }
 

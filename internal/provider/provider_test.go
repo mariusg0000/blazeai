@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -1514,6 +1515,21 @@ func TestProviderLevelOpencodeEndpointUnchanged(t *testing.T) {
 	}
 	if len(ids) != 1 || ids[0] != "glm-5.3" {
 		t.Fatalf("ListModels() = %v, want [glm-5.3]", ids)
+	}
+}
+
+// TestListModelsAlphabetical verifies the listing is alphabetical by vendor, then model, ignoring letter case.
+func TestListModelsAlphabetical(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"openai/gpt-b"},{"id":"meta-llama/l"},{"id":"meta/m"},{"id":"Qwen/q"},{"id":"models/anthropic/c"},{"id":"openai/gpt-a"}]}`)
+	}))
+	defer server.Close()
+	ids, err := NewClientRaw(server.URL, "test-key").ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels() error: %v", err)
+	}
+	if want := []string{"anthropic/c", "meta/m", "meta-llama/l", "openai/gpt-a", "openai/gpt-b", "Qwen/q"}; !slices.Equal(ids, want) {
+		t.Errorf("ListModels() = %v, want %v", ids, want)
 	}
 }
 

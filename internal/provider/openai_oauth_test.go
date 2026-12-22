@@ -91,7 +91,7 @@ func TestListChatGPTModelsUsesLiveAccountCatalog(t *testing.T) {
 			t.Errorf("ChatGPT-Account-ID = %q", r.Header.Get("ChatGPT-Account-ID"))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-live-a"},{"slug":""},{"slug":"gpt-live-b"}]}`))
+		_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-live-b"},{"slug":""},{"slug":"gpt-live-a"}]}`))
 	})}}
 	server.Start()
 	defer server.Close()
@@ -112,7 +112,7 @@ func TestListChatGPTModelsUsesLiveAccountCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListModels() error: %v", err)
 	}
-	want := []string{"gpt-live-a", "gpt-live-b"}
+	want := []string{"gpt-live-b", "gpt-live-a"} // service order
 	if !reflect.DeepEqual(models, want) {
 		t.Errorf("ListModels() = %v, want %v", models, want)
 	}

@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -433,7 +434,8 @@ type modelsResponse struct {
 // WHAT:  Fetches the model list from the provider's /models endpoint.
 // WHY:   First-run setup presents available models to the user for selection.
 // HOW:   GET {endpoint}/models with Authorization header, parse JSON response.
-// RETURNS: []string — sorted list of model IDs; error if the request or parse fails.
+// RETURNS: []string — model IDs ordered by SortModelIDs, except for ChatGPT accounts,
+// which keep the service order because connect takes the first usable model; error if the request or parse fails.
 func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 	if c.AuthType == config.OAuthAuthType {
 		return c.listChatGPTModels(ctx)
@@ -470,7 +472,17 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 		id = strings.TrimPrefix(id, "models/")
 		ids = append(ids, id)
 	}
+	SortModelIDs(ids)
 	return ids, nil
+}
+
+// SortModelIDs sorts model IDs in place for selection menus.
+//
+// WHAT:  Alphabetical order ignoring case, by vendor first in "vendor/model" IDs.
+// HOW:   "/" compares lowest, so "meta/..." comes before "meta-llama/...".
+func SortModelIDs(ids []string) {
+	key := func(id string) string { return strings.ToLower(strings.ReplaceAll(id, "/", "\x00")) }
+	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(key(a), key(b)) })
 }
 
 type chatGPTModelEntry struct {

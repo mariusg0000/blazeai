@@ -50,7 +50,7 @@ func (f *firstRunPrompter) ReadLine(prompt string) (string, error) {
 
 // Choose shows the numbered picker on the first-run output and input.
 //
-// WHAT:  Width is min(terminal-1, 100), 80 when the terminal size is unknown.
+// WHAT:  Width is the terminal width minus one, 80 when the terminal size is unknown.
 func (f *firstRunPrompter) Choose(title string, items []connect.Choice, current int) (int, error) {
 	pickItems := make([]console.PickItem, len(items))
 	for i, it := range items {
@@ -74,7 +74,7 @@ func firstRunWidth() int {
 	if err != nil || cols <= 0 {
 		return 80
 	}
-	return min(cols-1, 100)
+	return cols - 1
 }
 
 // bufferedInputError rejects secret reads when input is already buffered in

@@ -1072,6 +1072,41 @@ func TestInteractiveSelectModelUsesProviderAlias(t *testing.T) {
 	}
 }
 
+// TestInteractiveSelectModelSortedAcrossTerminal verifies the model list is alphabetical, uses the
+// whole terminal beyond terminal_width, and maps the number and the ✓ to the sorted list.
+func TestInteractiveSelectModelSortedAcrossTerminal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"zeta-model-with-a-long-name"},{"id":"test-model"},{"id":"other-model"},{"id":"beta-model-with-a-long-name"},{"id":"alpha-model-with-a-long-name"}]}`)
+	}))
+	defer server.Close()
+	c, out := newConsole(mockAgentAt(t, server.URL))
+	c.terminalWidthFn = func() int { return 160 }
+	stdin := os.Stdin
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe() error: %v", err)
+	}
+	t.Cleanup(func() {
+		os.Stdin = stdin
+		_ = reader.Close()
+	})
+	os.Stdin = reader
+	if _, err := writer.WriteString("1\n3\n"); err != nil {
+		t.Fatalf("stdin write error: %v", err)
+	}
+	_ = writer.Close()
+	if err := c.interactiveSelectModel(); err != nil {
+		t.Fatalf("interactiveSelectModel() error: %v", err)
+	}
+	row := "  1  alpha-model-with-a-long-name    2  beta-model-with-a-long-name    3  other-model  ✓ 4  test-model    5  zeta-model-with-a-long-name\n"
+	if got := stripANSICodes(out.String()); !strings.Contains(got, row) {
+		t.Errorf("model list = %q, want row %q", got, row)
+	}
+	if c.Agent.ModelID != "test/other-model" {
+		t.Errorf("ModelID = %q, want test/other-model", c.Agent.ModelID)
+	}
+}
+
 func TestInteractiveSelectModelExitAtProvider(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	modelBefore := c.Agent.ModelID
@@ -2254,8 +2289,8 @@ func TestFormatColumnsLongSkillNamesWidth(t *testing.T) {
 			t.Errorf("line too wide: %q", l)
 		}
 	}
-	if first := strings.Split(got, "\n")[0]; strings.Count(first, "  ") < 1 || len(strings.Fields(first)) != 2 {
-		t.Errorf("want 2 columns, got first line %q", first)
+	if first := strings.Split(got, "\n")[0]; strings.Count(first, "  ") < 1 || len(strings.Fields(first)) != 4 {
+		t.Errorf("want 4 columns, got first line %q", first)
 	}
 }
 

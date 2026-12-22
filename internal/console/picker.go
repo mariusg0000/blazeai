@@ -25,7 +25,7 @@ type PickItem struct{ Label, Detail string }
 //
 // WHAT:  Renders title and items, then reads input until a valid choice, Enter on the current item, or cancel.
 // HOW:   On a terminal each line is read in raw mode so ESC cancels without Enter; otherwise readLine supplies lines. Invalid input prints a red error and re-prompts without re-rendering the list.
-// PARAMS: out — destination; readLine — line source off-terminal; current — active item index, -1 for none; width — block width for the column layout.
+// PARAMS: out — destination; readLine — line source off-terminal; current — active item index, -1 for none; width — block width for the column layout (callers pass the terminal width minus one).
 // RETURNS: zero-based index, or ErrPickCancelled on 0, ESC, Ctrl+C, Ctrl+D on empty input, or EOF;
 // any other read error is returned as that real error.
 func Pick(out io.Writer, readLine func() (string, error), title string, items []PickItem, current int, width int) (int, error) {
@@ -57,6 +57,8 @@ func Pick(out io.Writer, readLine func() (string, error), title string, items []
 // renderPick writes the title, the item block, and the key hint.
 //
 // WHAT:  Items with any Detail go one per row with aligned details; items without Detail flow in column-major columns.
+// HOW:   Without Detail, consecutive "vendor/model" labels form a block: the vendor is printed once in a left
+// column shared by all blocks and removed from the labels. Labels without a vendor leave that column empty.
 func renderPick(out io.Writer, title string, items []PickItem, current, width int) {
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, colorBlue+title+colorReset)
@@ -89,10 +91,25 @@ func renderPick(out io.Writer, title string, items []PickItem, current, width in
 		}
 	} else {
 		entries := make([]string, len(items))
+		vendors := make([]string, len(items))
+		offset := 0
 		for i, it := range items {
-			entries[i] = head(i) + it.Label
+			name := it.Label
+			if slash := strings.Index(name, "/"); slash > 0 {
+				vendors[i], name = name[:slash], name[slash+1:]
+				offset = max(offset, visibleWidth([]rune(vendors[i]))+2)
+			}
+			entries[i] = head(i) + name
 		}
-		fmt.Fprint(out, formatColumns(entries, 0, width))
+		for start, end := 0, 0; start < len(items); start = end {
+			vendor := vendors[start]
+			for end < len(items) && vendors[end] == vendor {
+				end++
+			}
+			block := formatColumns(entries[start:end], offset, width)
+			// The block starts with offset spaces; the vendor takes the place of the first ones.
+			fmt.Fprint(out, colorBold+vendor+colorReset+block[visibleWidth([]rune(vendor)):])
+		}
 	}
 	hint := "number + Enter · ESC cancels"
 	if current >= 0 {

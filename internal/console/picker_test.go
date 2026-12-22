@@ -63,6 +63,32 @@ func TestPickColumnsWithoutDetailFitWidth(t *testing.T) {
 	}
 }
 
+// TestPickGroupsVendors verifies vendor/model labels show the vendor once, fit the width per vendor,
+// and keep one numbering across vendors and labels without a vendor.
+func TestPickGroupsVendors(t *testing.T) {
+	var out bytes.Buffer
+	var items []PickItem
+	for _, l := range []string{"/srv/m.gguf", "ai/one", "openai/gpt-a", "openai/gpt-b", "openai/gpt-long-name", "openai/x/y", "plain"} {
+		items = append(items, PickItem{Label: l})
+	}
+	idx, err := Pick(&out, lineSource("5"), "Select model", items, 3, 42)
+	if err != nil || idx != 4 {
+		t.Fatalf("Pick() = %d, %v; want 4, nil", idx, err)
+	}
+	want := "\n" +
+		"Select model\n" +
+		"          1  /srv/m.gguf\n" +
+		"ai        2  one\n" +
+		"openai    3  gpt-a    5  gpt-long-name\n" +
+		"        ✓ 4  gpt-b    6  x/y\n" +
+		"          7  plain\n" +
+		"number + Enter · Enter keeps ✓ · ESC cancels\n" +
+		"❯ "
+	if got := stripANSICodes(out.String()); got != want {
+		t.Errorf("render = %q, want %q", got, want)
+	}
+}
+
 func TestPickInvalidInputRetries(t *testing.T) {
 	var out bytes.Buffer
 	items := []PickItem{{Label: "a"}, {Label: "b"}, {Label: "c"}}

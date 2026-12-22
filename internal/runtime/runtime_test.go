@@ -1286,12 +1286,12 @@ func TestNextFavoriteModelNotInList(t *testing.T) {
 	}
 }
 
-// TestListProviderModels verifies that ListProviderModels calls the provider endpoint and returns models.
+// TestListProviderModels verifies that ListProviderModels returns the endpoint models alphabetically, ignoring case.
 func TestListProviderModels(t *testing.T) {
 	modelsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/models" && r.Method == "GET" {
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintln(w, `{"data":[{"id":"model-a"},{"id":"model-b"},{"id":"model-c"}]}`)
+			fmt.Fprintln(w, `{"data":[{"id":"model-c"},{"id":"model-a"},{"id":"Model-b"}]}`)
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -1310,8 +1310,8 @@ func TestListProviderModels(t *testing.T) {
 	if len(models) != 3 {
 		t.Fatalf("ListProviderModels() returned %d models, want 3", len(models))
 	}
-	if models[0] != "model-a" || models[1] != "model-b" || models[2] != "model-c" {
-		t.Errorf("ListProviderModels() = %v, want [model-a model-b model-c]", models)
+	if models[0] != "model-a" || models[1] != "Model-b" || models[2] != "model-c" {
+		t.Errorf("ListProviderModels() = %v, want [model-a Model-b model-c]", models)
 	}
 }
 

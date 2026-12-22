@@ -19,7 +19,7 @@ Sources: `internal/telegram/config.go`, `internal/telegram/state.go`, `internal/
 Sources: `internal/telegram/telegram.go`
 
 ### [X] Commands
-`/help`, `/start`; `/model` staged interactive selection (provider → model, persisted in `state.json`) or a direct id; `/ctx [n|nk]` shows or sets the threshold (10000–400000), saving `max_context_tokens` to `bridge.json` atomically (0600, other fields kept) before applying it; `/new` resets; `/exit` closes the session while the bridge stays online. An `@botname` suffix is stripped; commands are published via `setMyCommands`.
+`/help`, `/start`; `/model` staged interactive selection (provider → model in alphabetical order, persisted in `state.json`) or a direct id; `/ctx [n|nk]` shows or sets the threshold (10000–400000), saving `max_context_tokens` to `bridge.json` atomically (0600, other fields kept) before applying it; `/new` resets; `/exit` closes the session while the bridge stays online. An `@botname` suffix is stripped; commands are published via `setMyCommands`.
 Sources: `internal/telegram/commands.go`
 
 ### [X] Streaming handler

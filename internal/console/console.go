@@ -3352,7 +3352,7 @@ func (p consolePrompter) Choose(title string, items []connect.Choice, current in
 	for i, it := range items {
 		pickItems[i] = PickItem{Label: it.Label, Detail: it.Detail}
 	}
-	idx, err := Pick(p.c.Out, p.c.readInteractiveLine, title, pickItems, current, p.c.proseWidth())
+	idx, err := Pick(p.c.Out, p.c.readInteractiveLine, title, pickItems, current, p.c.terminalWidth()-1)
 	if errors.Is(err, ErrPickCancelled) {
 		return 0, connect.ErrCancelled
 	}
@@ -3408,7 +3408,7 @@ func (c *Console) interactiveSelectModel() error {
 			currentProvider = i
 		}
 	}
-	idx, err := Pick(c.Out, c.readInteractiveLine, "Select provider", providerItems, currentProvider, c.proseWidth())
+	idx, err := Pick(c.Out, c.readInteractiveLine, "Select provider", providerItems, currentProvider, c.terminalWidth()-1)
 	if errors.Is(err, ErrPickCancelled) {
 		return nil
 	}
@@ -3435,7 +3435,7 @@ func (c *Console) interactiveSelectModel() error {
 			current = i
 		}
 	}
-	idx, err = Pick(c.Out, c.readInteractiveLine, "Select model", modelItems, current, c.proseWidth())
+	idx, err = Pick(c.Out, c.readInteractiveLine, "Select model", modelItems, current, c.terminalWidth()-1)
 	if errors.Is(err, ErrPickCancelled) {
 		return nil
 	}
@@ -3513,7 +3513,7 @@ func (c *Console) selectSearchBackend() error {
 		}
 	}
 	items[0].Detail = "no key"
-	idx, err := Pick(c.Out, c.readInteractiveLine, "Search backend", items, current, c.proseWidth())
+	idx, err := Pick(c.Out, c.readInteractiveLine, "Search backend", items, current, c.terminalWidth()-1)
 	if errors.Is(err, ErrPickCancelled) {
 		return nil
 	}

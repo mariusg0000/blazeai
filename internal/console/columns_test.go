@@ -1,6 +1,6 @@
 // columns_test.go — tests for the reusable columnar list renderer.
-// Covers empty input, column-major order, column caps, narrow widths, uniform
-// padding, offset effects, and ANSI-aware width measurement.
+// Covers empty input, column-major order, use of the whole width, narrow widths,
+// per-column padding, offset effects, and ANSI-aware width measurement.
 // Layer: console transport tests. Dependencies: console package.
 package console
 
@@ -21,12 +21,17 @@ func TestFormatColumns(t *testing.T) {
 		{"single item negative offset", []string{"item"}, 80, -5, "item\n"},
 		{
 			"column-major order",
-			[]string{"a1", "b2", "c3", "d4", "e5", "f6"}, 80, 0,
+			[]string{"a1", "b2", "c3", "d4", "e5", "f6"}, 11, 0,
 			"a1  c3  e5\nb2  d4  f6\n",
 		},
 		{
-			"column cap at four",
-			[]string{"a", "b", "c", "d", "e", "f", "g", "h"}, 200, 0,
+			"one row when everything fits",
+			[]string{"a", "b", "c", "d", "e", "f", "g", "h"}, 22, 0,
+			"a  b  c  d  e  f  g  h\n",
+		},
+		{
+			"two rows one column short of the full row",
+			[]string{"a", "b", "c", "d", "e", "f", "g", "h"}, 21, 0,
 			"a  c  e  g\nb  d  f  h\n",
 		},
 		{
@@ -35,14 +40,9 @@ func TestFormatColumns(t *testing.T) {
 			"longitem\nalso\n",
 		},
 		{
-			"uniform width from longest item",
-			[]string{"a", "longer"}, 80, 0,
-			"a       longer\n",
-		},
-		{
-			"no offset more columns",
-			[]string{"a1", "b2", "c3", "d4", "e5", "f6"}, 11, 0,
-			"a1  c3  e5\nb2  d4  f6\n",
+			"long item widens only its own column",
+			[]string{"a", "bbb", "one-very-long-name", "c", "d", "e"}, 26, 0,
+			"a    one-very-long-name  d\nbbb  c                   e\n",
 		},
 		{
 			"offset reduces columns and prefixes rows",
@@ -56,8 +56,8 @@ func TestFormatColumns(t *testing.T) {
 		},
 		{
 			"ANSI item padded by visible width",
-			[]string{"\x1b[1;31mab\x1b[0m", "long"}, 80, 0,
-			"\x1b[1;31mab\x1b[0m    long\n",
+			[]string{"\x1b[1;31mab\x1b[0m", "long", "x", "y"}, 8, 0,
+			"\x1b[1;31mab\x1b[0m    x\nlong  y\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
