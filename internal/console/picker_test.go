@@ -63,7 +63,7 @@ func TestPickColumnsWithoutDetailFitWidth(t *testing.T) {
 	}
 }
 
-// TestPickGroupsVendors verifies vendor/model labels show the vendor once, fit the width per vendor,
+// TestPickGroupsVendors verifies vendor/model labels show the vendor once, a blank row between vendors,
 // and keep one numbering across vendors and labels without a vendor.
 func TestPickGroupsVendors(t *testing.T) {
 	var out bytes.Buffer
@@ -77,10 +77,10 @@ func TestPickGroupsVendors(t *testing.T) {
 	}
 	want := "\n" +
 		"Select model\n" +
-		"          1  /srv/m.gguf\n" +
-		"ai        2  one\n" +
+		"          1  /srv/m.gguf\n\n" +
+		"ai        2  one\n\n" +
 		"openai    3  gpt-a    5  gpt-long-name\n" +
-		"        ✓ 4  gpt-b    6  x/y\n" +
+		"        ✓ 4  gpt-b    6  x/y\n\n" +
 		"          7  plain\n" +
 		"number + Enter · Enter keeps ✓ · ESC cancels\n" +
 		"❯ "

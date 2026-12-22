@@ -59,6 +59,7 @@ func Pick(out io.Writer, readLine func() (string, error), title string, items []
 // WHAT:  Items with any Detail go one per row with aligned details; items without Detail flow in column-major columns.
 // HOW:   Without Detail, consecutive "vendor/model" labels form a block: the vendor is printed once in a left
 // column shared by all blocks and removed from the labels. Labels without a vendor leave that column empty.
+// A blank row separates the blocks.
 func renderPick(out io.Writer, title string, items []PickItem, current, width int) {
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, colorBlue+title+colorReset)
@@ -105,6 +106,9 @@ func renderPick(out io.Writer, title string, items []PickItem, current, width in
 			vendor := vendors[start]
 			for end < len(items) && vendors[end] == vendor {
 				end++
+			}
+			if start > 0 {
+				fmt.Fprintln(out)
 			}
 			block := formatColumns(entries[start:end], offset, width)
 			// The block starts with offset spaces; the vendor takes the place of the first ones.
