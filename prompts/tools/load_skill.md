@@ -1,6 +1,5 @@
 # load_skill
 
-Load a skill's instructions; not again while its text is still in context.
+Load a skill from [SKILLS] whose text is not in context.
 
 ## name (string, required)
-Skill name as listed in [SKILLS].

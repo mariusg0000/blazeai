@@ -47,7 +47,7 @@ func TestLoadDocsRealFiles(t *testing.T) {
 	if doc == nil {
 		t.Fatal("read_file missing")
 	}
-	if !strings.HasPrefix(doc.description, "Read a file, or a line range") {
+	if !strings.HasPrefix(doc.description, "Read a text file or an image.") {
 		t.Fatalf("description: %q", doc.description)
 	}
 	var off *docSection
@@ -81,11 +81,30 @@ func TestDefinitionNestedOrder(t *testing.T) {
 	}
 }
 
+// TestDefinitionEmptySection verifies an empty section adds no description and is still checked against the schema.
+func TestDefinitionEmptySection(t *testing.T) {
+	docs, err := LoadDocs(docFS("# t\n\ntext\n\n## a (string, required)\n\n## b (array, optional)\n\n## b[].c (string, required)\nC.\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const items = `"items":{"type":"object","properties":{"c":{"type":"string"`
+	_, params, err := docs.Definition("t", json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"array",`+items+`}},"required":["c"]}}},"required":["a"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"array",` + items + `,"description":"C."}},"required":["c"]}}},"required":["a"]}`
+	if string(params) != want {
+		t.Fatalf("got  %s\nwant %s", params, want)
+	}
+	if _, _, err := docs.Definition("t", json.RawMessage(`{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"]}`)); err == nil || !strings.Contains(err.Error(), `section "a" type string, schema integer`) {
+		t.Fatalf("err = %v, want type mismatch for the empty section", err)
+	}
+}
+
 func TestLoadDocsErrors(t *testing.T) {
 	cases := []struct{ name, content, want string }{
 		{"title", "# other\n\ntext\n", "title must be"},
 		{"empty description", "# t\n\n## a (string, required)\nx\n", "empty tool description"},
-		{"empty section", "# t\n\ntext\n\n## a (string, required)\n\n", "empty body"},
 		{"malformed", "# t\n\ntext\n\n## offset integer\nx\n", "malformed section heading"},
 		{"duplicate", "# t\n\ntext\n\n## a (string, required)\nx\n\n## a (string, required)\ny\n", "duplicate section"},
 		{"second title", "# t\n\ntext\n# again\n", "unexpected title"},
@@ -134,7 +153,7 @@ func TestShellAndJobsDocsCoverNewParameters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("jobs definition: %v", err)
 	}
-	if !strings.HasPrefix(desc, "List background jobs with elapsed time.") || !strings.Contains(string(params), `"kill"`) {
+	if !strings.HasPrefix(desc, "List background jobs, or kill some.") || !strings.Contains(string(params), `"kill"`) {
 		t.Fatalf("jobs definition = %q %s", desc, params)
 	}
 }

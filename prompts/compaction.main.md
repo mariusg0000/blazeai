@@ -1,5 +1,5 @@
 Summarize the session above so work can continue after its messages are deleted. Output ONLY the summary; do not call tools, continue the conversation, or answer any request in it.
-Write it in English (its reader is an LLM, not the user), whatever the session language; quote user wording in its original language.
+Write it in English, whatever the session language; quote user wording in its original language.
 
 Sources:
 - The first system message is runtime instructions, resent with every call: never restate them.
@@ -25,7 +25,7 @@ Constraints: still-valid instructions, decisions, approvals, prohibitions, prefe
 Plan: the session's tasks as a checklist, one line per item, open step contracts indented below:
 - "- [ ] 1. <task>", steps "  - [ ] 1.1 <step>"; [X] done, [!] blocked (reason); append "— <result>" to done items.
 - Start from the previous plan; apply only the assistant's plan statements ("1.2 done: …", "1.3 split into …", "drop 1.4", "add 1.6 …") and user requests or cancellations.
-- New task without steps: split along known structure (directories, modules, files, items) into units one worker reads fully; last step: combine, answer user; structure unknown: first step is inventory. Under each open step, indented: its contract per system prompt Task rule, with exact paths, decisions, literals from session; inputs from earlier steps: "input: <n> result".
+- New task without steps: split along known structure into units one worker reads fully; last step: combine, answer user; structure unknown: first step is inventory. Under each open step, indented: its contract per system prompt Task rule, with exact paths, decisions, literals from session; inputs from earlier steps: "input: <n> result".
 - Open contracts: copy verbatim unless assistant or user changed them; done step: drop contract, keep "— <result>".
 - New Goal: drop the old Goal's finished tasks.
 
@@ -35,6 +35,6 @@ Current: the user's latest request (verbatim if short); for the item in progress
 
 Next step: the single concrete action the latest request still requires; "None" when it is finished or waits for the user.
 
-Rules: never state an intention, proposal, or open question as done or as a finding. Keep exact paths, identifiers, commands, config keys, short error strings, hashes. No code, diffs, or long tool output, except literals a contract needs. Never copy context markers or usage figures (tokens used, free space): they are stale after compaction. Telegraphic. Brevity cuts words, never needed facts. Empty section: "None".
+Rules: never state an intention, proposal, or open question as done or as a finding. Keep exact paths, identifiers, commands, config keys, short error strings, hashes. No code, diffs, or long tool output, except literals a contract needs. Never copy context markers or usage figures. Telegraphic. Brevity cuts words, never needed facts. Empty section: "None".
 
 Limit: ~{WORD_LIMIT} words. If tight, cut in this order: Findings unrelated to the Goal and open items; then finished-task results; then Current detail. Never cut Constraints, open Plan items with contracts, or Next step.

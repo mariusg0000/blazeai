@@ -1,18 +1,16 @@
 # replace_block
 
-Replace exact text blocks in one file. All blocks are checked against the current content; if any is missing, ambiguous, or overlapping, nothing is written.
+Replace exact text blocks in one file; one invalid block: nothing is written.
 
 ## purpose (string, required)
-Why this call is needed.
 
 ## file_path (string, required)
-Target file.
 
 ## blocks (array, required)
-All edits for this file, in one call.
+All edits for this file.
 
 ## blocks[].old_block (string, required)
-Exact current text, matching once (whitespace, indentation, newlines included).
+Exact current text, matching once.
 
 ## blocks[].new_block (string, required)
-Replacement; empty deletes.
+Empty deletes.

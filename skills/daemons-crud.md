@@ -1,22 +1,22 @@
 # Daemons CRUD
 
-Create/change daemons only on explicit user request. Never infer pattern.
+Create or change only on explicit user request.
 
 Daemon = one Markdown file `{APP_HOME}/daemons/<name>.md`: strict `key: value` frontmatter between `---` lines, then task body. Scheduler `blazeai -daemons`: run due definitions each minute; each run = headless child `blazeai -daemon <file>`.
 
-Create: ask, never assume; stop on any missing answer; no defaults beyond stated.
+Create: ask the user for each value below; stop on any missing answer; only the defaults stated here.
 1. Run purpose + timing. `schedule`: cron subset, five fields (minute, hour, day-of-month, month, day-of-week); each `*`, number, range `a-b`, step `*/k` or `a-b/k`, comma list thereof. No names, no `@daily`-style aliases, no seconds field. Local time.
-2. `dir`: absolute path, existing directory; never guess.
-3. `model`: `provider/model` id in validated catalog, provider configured; never invent.
+2. `dir`: absolute path, existing directory.
+3. `model`: `provider/model` id in validated catalog, provider configured.
 4. `persistent`: default `true` = session kept/resumed; later runs remember earlier. `false` = fresh empty session each run, cheaper, remembers nothing; temporary session folder deleted at run end.
 5. `timeout`: Go duration (e.g. `10m`), size to task; expiry: scheduler kills run's whole process group.
 6. `retain`: run logs kept, default `20`, minimum `1`; set only when 20 wrong.
 7. `max_context_tokens`: required positive integer, prompt-token compaction threshold, size to model context window (e.g. `100000`); ask when unsure.
 
-Runs always: all tools + skills; no capability fields. Sudo always denied; never depend on sudo.
+Runs always: all tools + skills; no capability fields. Sudo always denied.
 
 Definition rules:
-- Body fully self-contained: nobody at run time; no questions back/approvals/sudo. All needed instructions in body.
+- Body self-contained: nobody answers or approves at run time.
 - No credentials in body/frontmatter: body + results persist in session history/run logs when persistent.
 - Required keys: `model`, `schedule`, `timeout`, `dir`, `max_context_tokens`. Optional: `persistent` (default `true`), `retain` (default `20`). Unknown keys = errors.
 - File name: max 4 lowercase hyphenated keywords.
@@ -120,9 +120,3 @@ Troubleshooting:
 - Timed out: footer `status: timeout`; turn section shows stuck point. Raise `timeout` if task legitimately needs longer.
 - Model mismatch (persistent): definition `model` differs from `meta.json`. Reset: delete `{APP_HOME}/daemons/<name>/session/` + `meta.json` (history lost; logs kept); next run fresh. Never edit `meta.json` to fake match.
 - `already running`: same-daemon run holds `run.lock`; pid from journal `started` line; never delete lock under live process.
-
-Related:
-- BlazeAI config (providers, keys, models, default model, compaction, flags, console commands) → `blazeai-help-config`
-- disk skills → `skill-crud`
-- Telegram bridge → `telegram-bridge-crud`
-- explicitly dictated personal facts or standing rules → `user-info-crud`

@@ -1,20 +1,20 @@
 # Telegram Bridge CRUD
 
-Create/change/remove instances: explicit user request only; never inferred pattern.
+Create, change, or remove only on explicit user request.
 
 Instance = folder `{APP_HOME}/telegram/<instance>/`: `bridge.json` (static config), `state.json` (selected model, bridge-maintained), `session/` (fixed session). One process `blazeai -telegram <instance>` = one bot = one chat = one agent.
 
-Create: ask, never assume; stop on any missing answer; no defaults beyond stated here.
+Create: ask the user for each value below; stop on any missing answer.
 1. Instance name = folder name: max 4 lowercase hyphenated keywords; no path separators.
-2. `workdir`: absolute path, existing directory; never guess.
+2. `workdir`: absolute path, existing directory.
 3. `bot_token`: user gets from BotFather (`/newbot`). Secret: store only in `bridge.json` (mode 0600); never echo in chat/summaries/logs.
-4. `allowed_chat_id`: numeric, from user (positive = user chat, negative = group); via `@userinfobot` or update after messaging bot; never guess.
-5. `selected_model`: `provider/model` id present in validated catalog, provider configured; never invent.
+4. `allowed_chat_id`: numeric, from user (positive = user chat, negative = group); via `@userinfobot` or update after messaging bot.
+5. `selected_model`: `provider/model` id present in validated catalog, provider configured.
 6. `max_context_tokens`: positive integer; prompt-token compaction threshold, sized to model context window; later `/ctx` bounded 10000-400000.
 7. `sudo_password` (optional): enables sudo approval buttons; never typed in chat. Present: `bridge.json` mode 0600 required; validated at startup.
 
 Files:
-- `bridge.json`: exactly `bot_token`, `allowed_chat_id`, `workdir`, `max_context_tokens` — all required; optional `sudo_password`. Missing/invalid field stops startup, naming it. `sudo_password` present requires mode 0600 + startup validation. Example: `{"bot_token": "123456:replace-me", "allowed_chat_id": 123456789, "workdir": "/absolute/path/to/workdir", "max_context_tokens": 100000}`
+- `bridge.json`: exactly `bot_token`, `allowed_chat_id`, `workdir`, `max_context_tokens` — all required; optional `sudo_password`. Missing/invalid field stops startup, naming it. Example: `{"bot_token": "123456:replace-me", "allowed_chat_id": 123456789, "workdir": "/absolute/path/to/workdir", "max_context_tokens": 100000}`
 - `state.json`: `{"selected_model": "provider/model-name"}`; must exist before first start (missing = startup error); bridge maintains afterward (`/model` persists there).
 - Both read at startup: never edit while bridge runs; state edits overwritten.
 
@@ -62,9 +62,3 @@ Logs: no files; foreground terminal/journal: `journalctl --user -u blazeai-teleg
 Troubleshooting:
 - Exits at once: error names file/field; fix while stopped, restart.
 - Bot silent: wrong `allowed_chat_id` (only that chat answered); bot blocked/not started in chat; process down (check unit); token revoked (auth failure terminates; new BotFather token → bridge.json).
-
-Related:
-- BlazeAI config (providers, keys, models, default model, compaction, flags, console commands) → `blazeai-help-config`
-- scheduled or headless tasks, daemons → `daemons-crud`
-- disk skills → `skill-crud`
-- explicitly dictated personal facts or standing rules → `user-info-crud`

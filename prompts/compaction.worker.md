@@ -21,12 +21,12 @@ Plan: the task's steps as a checklist, one line each:
 - [X] only when a message shows the result. Append a short result; when it is saved in a note, cite it as N<k> instead.
 - Repetitive steps may be one range line.
 
-Unsaved findings: final-answer material (verified findings, file:line) that messages show but no append_note call saved. Keep it exact and complete; it will be saved after compaction. "None" when all is saved.
+Unsaved findings: final-answer material (verified findings with source) that messages show but no append_note call saved. Keep it exact and complete; it will be saved after compaction. "None" when all is saved.
 
 State: what is needed to continue the open step: files read or changed, values, working commands, partial results, blockers. Never restate note content.
 
 Next step: the single concrete action that comes next; "Finish with worker_done" when all steps are done.
 
-Rules: never record as done or found what the messages do not show. Keep exact paths, identifiers, commands, short error strings. No code, diffs, or long tool output. Never copy context markers or usage figures (tokens used, free space): they are stale after compaction. English, telegraphic. Brevity cuts words, never needed facts. Empty section: "None".
+Rules: never record as done or found what the messages do not show. Keep exact paths, identifiers, commands, short error strings. No code, diffs, or long tool output. Never copy context markers or usage figures. English, telegraphic. Brevity cuts words, never needed facts. Empty section: "None".
 
 Limit: ~{WORD_LIMIT} words. If tight, cut in this order: State detail, then done-step results. Never cut open Plan steps, Unsaved findings, or Next step.

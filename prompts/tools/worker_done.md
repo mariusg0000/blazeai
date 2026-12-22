@@ -1,12 +1,12 @@
 # worker_done
 
-Finish the task; call it alone, after all other results. done: answer is saved as a report named from outcome; followup: answer goes to the parent, who resumes you.
+Finish the task; call it alone, after all other results.
 
 ## status (string, required)
-done: every task step finished, or the parent asked for the report now. followup: task unfinished (turn budget, blocker) or questions; no report.
+done: every step finished, or the parent asked for the report now. followup: unfinished, blocked, or questions.
 
 ## outcome (string, optional)
-done: result in one line.
+done: required, result in one line.
 
 ## answer (string, required)
-done: the report. followup: what is done (with verification), what remains, blockers, numbered questions.
+done: the report. followup: what is done (with verification), what remains, blockers, numbered questions (exact ambiguity, what you checked, options).

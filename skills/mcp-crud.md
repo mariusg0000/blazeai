@@ -3,9 +3,7 @@
 ## Related skills — load before use
 - `skill-crud`
 
-Mandatory first: `load_skill skill-crud`; format, name, location, content rules apply, not repeated here.
-
-Turns one MCP server into one disk skill calling it via Python client below. Create/change/remove only on explicit user request.
+One MCP server = one disk skill calling it via the Python client below; `skill-crud` format, name, location, content rules apply. Create, change, or remove only on explicit user request.
 
 Skill layout:
 - `<name>/skill.md`: usage instructions.
@@ -18,7 +16,7 @@ server.json, exactly one form:
 Unsupported: legacy SSE-only servers, OAuth login; say so, stop.
 
 Create:
-1. Ask: which server, exact command or URL, required credentials. Never guess package, URL, or variable name.
+1. Ask: which server, exact command or URL, required credentials; user supplies package, URL, variable names.
 2. Python: `{APP_HOME}/scripts/venv/bin/python`, >= 3.10; venv only with user approval; `pip install "mcp>=2"` there if missing/older (client uses 2.x API). Failure: report, stop.
 3. `cp {APP_HOME}/scripts/mcp_client.py <skill-dir>/scripts/client.py`; write `server.json`, credential fields empty; `chmod 600` server.json.
 4. Each credential: one shell call reading `$BLAZEAI_SECRET` (user types it hidden; it reaches only that process; output shows `[secret]`) and sets the field, e.g. `{APP_HOME}/scripts/venv/bin/python -c 'import json,os,sys;p=sys.argv[1];d=json.load(open(p));d["env"]["API_KEY"]=os.environ["BLAZEAI_SECRET"];json.dump(d,open(p,"w"),indent=2)' <skill-dir>/scripts/server.json`. Never ask credential in chat, never print it. Declined: ask user.

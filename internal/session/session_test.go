@@ -888,7 +888,7 @@ func TestDaemonTransportPromptFile(t *testing.T) {
 		t.Fatalf("transport.daemon.md missing [DAEMON RUN] header: %.40q", text)
 	}
 	for _, want := range []string{
-		"Never use sudo.",
+		"sudo: always denied",
 		"scheduled tick time",
 		"run report",
 	} {

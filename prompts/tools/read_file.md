@@ -1,12 +1,10 @@
 # read_file
 
-Read a file, or a line range with offset/limit. Images are returned as images.
+Read a text file or an image.
 
 ## purpose (string, required)
-Why this call is needed.
 
 ## file_path (string, required)
-Absolute, or relative to the working directory.
 
 ## offset (integer, optional)
 First line, from 1.

@@ -19,7 +19,7 @@ type docSection struct {
 	path     string
 	typ      string
 	required bool
-	text     string
+	text     string // empty: the property is sent without a description
 }
 
 // toolDoc is one parsed tool description file.
@@ -67,7 +67,7 @@ func parseToolDoc(file, name, content string) (*toolDoc, error) {
 	var body []string
 	seen := map[string]bool{}
 
-	flush := func(line int) error {
+	flush := func() error {
 		text := strings.TrimSpace(strings.Join(body, "\n"))
 		body = nil
 		if cur == nil {
@@ -77,22 +77,18 @@ func parseToolDoc(file, name, content string) (*toolDoc, error) {
 			doc.description = text
 			return nil
 		}
-		if text == "" {
-			return fmt.Errorf("%s: line %d: empty body for section %q", file, line, cur.path)
-		}
 		cur.text = text
 		doc.sections = append(doc.sections, *cur)
 		return nil
 	}
 
-	startLine := 1
 	for i, line := range lines[1:] {
 		n := i + 2
 		switch {
 		case strings.HasPrefix(line, "# "):
 			return nil, fmt.Errorf("%s: line %d: unexpected title line", file, n)
 		case strings.HasPrefix(line, "## "):
-			if err := flush(startLine); err != nil {
+			if err := flush(); err != nil {
 				return nil, err
 			}
 			m := docSectionRe.FindStringSubmatch(line)
@@ -104,12 +100,11 @@ func parseToolDoc(file, name, content string) (*toolDoc, error) {
 			}
 			seen[m[1]] = true
 			cur = &docSection{path: m[1], typ: m[2], required: m[3] == "required"}
-			startLine = n
 		default:
 			body = append(body, line)
 		}
 	}
-	if err := flush(startLine); err != nil {
+	if err := flush(); err != nil {
 		return nil, err
 	}
 	return doc, nil
@@ -186,8 +181,8 @@ func (m *docMerge) errf(format string, args ...any) error {
 }
 
 // Definition
-// WHAT: returns the tool description and the schema with every property's
-// description set from the tool's description file.
+// WHAT: returns the tool description and the schema with property
+// descriptions set from the tool's description file; an empty section adds none.
 // HOW:  walks the schema as ordered key/value lists so key order is kept; each
 // property must match a section by path, type and required status.
 func (d *Docs) Definition(name string, schema json.RawMessage) (string, json.RawMessage, error) {
@@ -323,6 +318,9 @@ func (m *docMerge) walkProperty(path string, raw json.RawMessage, required bool)
 				break
 			}
 		}
+	}
+	if sec.text == "" {
+		return writeObject(members)
 	}
 	desc, err := encodeString(sec.text)
 	if err != nil {
