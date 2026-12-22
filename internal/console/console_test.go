@@ -220,6 +220,32 @@ func TestOnContentBold(t *testing.T) {
 	}
 }
 
+// TestRenderInlineKeepsCodeAndURLsLiteral verifies markers inside code spans and URLs are shown as
+// written, and that emphasis next to a link leaves both intact.
+func TestRenderInlineKeepsCodeAndURLsLiteral(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
+	bold := func(s string) string { return colorBold + s + colorReset }
+	italic := func(s string) string { return colorItalic + s + colorReset }
+	code := func(s string) string { return colorFgCyan + s + colorReset }
+	url := func(s string) string { return colorDim + "(" + s + ")" + colorReset }
+	for _, tc := range []struct{ in, want string }{
+		{"files `*.go` and `*.md` stay", "files " + code("*.go") + " and " + code("*.md") + " stay"},
+		{"`a ** b` or `c ** d`", code("a ** b") + " or " + code("c ** d")},
+		{"`[a](b)` and ` _x_ `", code("[a](b)") + " and " + code(" _x_ ")},
+		{"**Note** see [guide](http://x)", bold("Note") + " see guide " + url("http://x")},
+		{"`x` then [guide](http://x/*a*)", code("x") + " then guide " + url("http://x/*a*")},
+		{"[**b**](http://x) and *i*", bold("b") + " " + url("http://x") + " and " + italic("i")},
+		{"**use `x*` in [a](u)**", bold("use " + code("x*") + " in a " + url("u"))},
+		{"[`f`](u) [`g`](`h`)", code("f") + " " + url("u") + " " + code("g") + " " + url(code("h"))},
+		{"open `*.go and *x*", "open `" + italic(".go and ") + "x*"},
+		{"stray \x00 before `code`", "stray  before " + code("code")},
+	} {
+		if got := c.renderInline(tc.in); got != tc.want {
+			t.Errorf("renderInline(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 // TestOnContentBoldSplit verifies bold rendered correctly when split across chunks.
 func TestOnContentBoldSplit(t *testing.T) {
 	c, out := newConsole(mockAgent(t))

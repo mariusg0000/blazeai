@@ -6,6 +6,7 @@ package console
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2548,7 +2549,23 @@ var reLink = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 var reUnderscoreItalic = regexp.MustCompile(`(^|\s)_([^_]+)_(\s|$)`)
 
 // renderInline strips or styles simple inline Markdown markers within a rendered line.
+//
+// WHAT:  `code`, [text](url) as text (url), **bold**, _italic_, *italic*; code and URLs stay literal.
+// HOW:   Code spans and URLs are replaced by control-character placeholders before emphasis runs, so
+// their characters never pair as markers and the "[" of an SGR sequence never starts a link.
 func (c *Console) renderInline(text string) string {
+	const codeMark, urlMark = "\x00", "\x01"
+	text = strings.NewReplacer(codeMark, "", urlMark, "").Replace(text)
+	var codes, urls []string
+	text = c.toggleDelimited(text, "`", func(s string) string {
+		codes = append(codes, c.color(colorFgCyan, s))
+		return codeMark
+	})
+	text = reLink.ReplaceAllStringFunc(text, func(match string) string {
+		parts := reLink.FindStringSubmatch(match)
+		urls = append(urls, c.color(colorDim, "("+parts[2]+")"))
+		return parts[1] + " " + urlMark
+	})
 	text = c.toggleDelimited(text, "**", func(s string) string {
 		return c.bold(s)
 	})
@@ -2562,28 +2579,13 @@ func (c *Console) renderInline(text string) string {
 	text = c.toggleDelimited(text, "*", func(s string) string {
 		return c.color(colorItalic, s)
 	})
-	text = c.toggleDelimited(text, "`", func(s string) string {
-		return c.color(colorFgCyan, s)
-	})
-	text = c.renderLinks(text)
+	for _, url := range urls {
+		text = strings.Replace(text, urlMark, url, 1)
+	}
+	for _, code := range codes {
+		text = strings.Replace(text, codeMark, code, 1)
+	}
 	return text
-}
-
-// renderLinks replaces Markdown links with a terminal-friendly format.
-//
-// WHAT:  Converts [text](url) to text (url), coloring the URL portion.
-// PARAMS: text — the line to process.
-// RETURNS: string — the line with links rendered.
-func (c *Console) renderLinks(text string) string {
-	return reLink.ReplaceAllStringFunc(text, func(match string) string {
-		parts := reLink.FindStringSubmatch(match)
-		if len(parts) < 3 {
-			return match
-		}
-		label := parts[1]
-		url := parts[2]
-		return label + " " + c.color(colorDim, "("+url+")")
-	})
 }
 
 // toggleDelimited replaces paired delimiters with styled or plain inner text.
@@ -2647,7 +2649,8 @@ func parseNumbered(line string) (string, string, bool) {
 //
 // WHAT:  The cut is the last space with every inline marker before it closed, so the written part
 // renders the same whatever follows. Headings, tables, and fences wait for the whole line.
-// HOW:   Mirrors renderInline, where each delimiter pairs independently of the others.
+// HOW:   Mirrors renderInline on a copy: code spans, then links, are blanked out, and an unclosed one
+// ends the copy; in the rest each emphasis delimiter pairs independently of the others.
 // PARAMS: line — unwritten text without a newline; continued — the source line's start is already written.
 func streamCut(line string, continued bool) int {
 	start := 0
@@ -2667,48 +2670,72 @@ func streamCut(line string, continued bool) int {
 		start++
 	}
 
-	cut, spanEnd := 0, 0
-	var bold, italic, code bool
-	for i := start; i < len(line); i++ {
-		switch line[i] {
+	rest := []byte(line)
+	for i := start; i < len(rest); i++ {
+		if rest[i] != '`' {
+			continue
+		}
+		n := bytes.IndexByte(rest[i+1:], '`')
+		if n < 0 {
+			rest = rest[:i]
+			break
+		}
+		clear(rest[i : i+n+2])
+		i += n + 1
+	}
+	for i := start; i < len(rest); i++ {
+		if rest[i] != '[' {
+			continue
+		}
+		n := bytes.IndexByte(rest[i+1:], ']')
+		paren := i + n + 2
+		if n < 0 || paren == len(rest) {
+			rest = rest[:i]
+			break
+		}
+		if n == 0 || rest[paren] != '(' {
+			continue
+		}
+		n = bytes.IndexByte(rest[paren+1:], ')')
+		if n < 0 {
+			rest = rest[:i]
+			break
+		}
+		if n == 0 {
+			continue
+		}
+		// A tab in place of a label space keeps the word boundary but is never a cut.
+		copy(rest[i:paren], bytes.ReplaceAll(rest[i:paren], []byte(" "), []byte("\t")))
+		clear(rest[paren : paren+n+2])
+		i = paren + n + 1
+	}
+
+	cut, italicEnd := 0, 0
+	var bold, italic bool
+	for i := start; i < len(rest); i++ {
+		switch rest[i] {
 		case '*':
-			if strings.HasPrefix(line[i:], "**") {
+			if i+1 < len(rest) && rest[i+1] == '*' {
 				bold = !bold
 				i++
 			} else {
 				italic = !italic
 			}
-		case '`':
-			code = !code
 		case '_':
 			// Only _text_ between spaces or line edges is italic; max_tokens never opens.
-			if i > start && line[i-1] != ' ' && line[i-1] != '\t' {
+			if i > start && rest[i-1] != ' ' && rest[i-1] != '\t' {
 				continue
 			}
-			n := strings.IndexByte(line[i+1:], '_')
-			end := i + 1 + n
-			if n < 0 || end+1 == len(line) {
+			n := bytes.IndexByte(rest[i+1:], '_')
+			end := i + n + 2
+			if n < 0 || end == len(rest) {
 				return cut
 			}
-			if n > 0 && (line[end+1] == ' ' || line[end+1] == '\t') {
-				spanEnd = max(spanEnd, end+1)
+			if n > 0 && (rest[end] == ' ' || rest[end] == '\t') {
+				italicEnd = max(italicEnd, end)
 			}
-		case '[':
-			n := strings.IndexByte(line[i+1:], ']')
-			paren := i + 1 + n + 1
-			if n < 0 || paren == len(line) {
-				return cut
-			}
-			if n == 0 || line[paren] != '(' {
-				continue
-			}
-			n = strings.IndexByte(line[paren+1:], ')')
-			if n < 0 {
-				return cut
-			}
-			spanEnd = max(spanEnd, paren+1+n)
 		case ' ':
-			if !bold && !italic && !code && i >= spanEnd && line[i-1] != ' ' {
+			if !bold && !italic && i >= italicEnd && rest[i-1] != ' ' {
 				cut = i
 			}
 		}
