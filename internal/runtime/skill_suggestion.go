@@ -29,6 +29,10 @@ const (
 // shapes produced by the provider in practice).
 const compactionSummaryPrefix = "=== SESSION SUMMARY ==="
 
+// skillReverseIgnored holds common words that never match as the start of a
+// keyword ("per" would trigger "personal", "use" would trigger "user").
+var skillReverseIgnored = map[string]bool{"per": true, "use": true}
+
 // skillSuggestState tracks suggestion state for one compaction epoch.
 type skillSuggestState struct {
 	cursor    int // index of first unscanned message in session history
@@ -54,8 +58,10 @@ func (s *skillSuggestState) resetAfterCompaction(messages []session.Message) {
 }
 
 // skillKeywordsFromNames builds per-skill keywords: tokens of the bare skill
-// name (scope prefix stripped), maximal [a-z0-9]+ runs of length >= 3,
-// deduplicated per skill preserving first-seen order.
+// name (scope prefix and family suffix -crud or -connector stripped), maximal
+// [a-z0-9]+ runs of length >= 3, deduplicated per skill preserving first-seen
+// order. The family suffix is shared by many skills: as a keyword it would
+// suggest all of them at once.
 func skillKeywordsFromNames(names []string) map[string][]string {
 	out := make(map[string][]string, len(names))
 	for _, name := range names {
@@ -66,6 +72,7 @@ func skillKeywordsFromNames(names []string) map[string][]string {
 				bare = rest
 			}
 		}
+		bare = strings.TrimSuffix(strings.TrimSuffix(bare, "-crud"), "-connector")
 		seen := map[string]bool{}
 		var kws []string
 		for _, tok := range tokenizeSkillText(bare) {
@@ -81,13 +88,24 @@ func skillKeywordsFromNames(names []string) map[string][]string {
 }
 
 // tokenizeSkillText lowercases, folds common diacritics/accents, then returns
-// maximal [a-z0-9]+ runs.
+// maximal [a-z0-9]+ runs. A run with doubled letters is followed by its form
+// without them ("connector", "conector"), so spelling variants match; forms
+// under 4 characters are left out because they match unrelated words.
 func tokenizeSkillText(text string) []string {
 	var tokens []string
 	var cur []byte
 	flush := func() {
 		if len(cur) > 0 {
 			tokens = append(tokens, string(cur))
+			single := cur[:1]
+			for _, c := range cur[1:] {
+				if c != single[len(single)-1] || c <= '9' {
+					single = append(single, c)
+				}
+			}
+			if len(single) < len(cur) && len(single) >= 4 {
+				tokens = append(tokens, string(single))
+			}
 			cur = cur[:0]
 		}
 	}
@@ -294,6 +312,9 @@ func recordLoadedSkillCalls(msg session.Message, discovered map[string]*skills.S
 // scanMessages records load_skill calls in the delta, then returns sorted
 // newly triggered skill names (not suggested/loaded in this epoch).
 // cursor always advances to len(messages).
+//
+// Matching is bidirectional on purpose: weaker models regularly skip loading
+// skills, so a missed suggestion costs more than a false positive.
 func (s *skillSuggestState) scanMessages(messages []session.Message, keywords map[string][]string, discovered map[string]*skills.Skill) []string {
 	s.ensureMaps()
 	start := s.cursor
@@ -324,7 +345,7 @@ func (s *skillSuggestState) scanMessages(messages []session.Message, keywords ma
 		for _, kw := range kws {
 			hit := false
 			for tok := range tokenSet {
-				if strings.HasPrefix(tok, kw) {
+				if strings.HasPrefix(tok, kw) || (len(tok) >= 3 && !skillReverseIgnored[tok] && strings.HasPrefix(kw, tok)) {
 					hit = true
 					break
 				}

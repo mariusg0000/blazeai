@@ -15,9 +15,11 @@ Format:
 - Session-only files: `\{SESSION_DIR\}/<skill>/`; deliverables in `\{WORK_DIR\}`; reusable scripts in `\{APP_HOME\}/scripts/tasks/`.
 
 Name: folder name = skill ID = only description in prompt; must say what skill covers.
-- Max 5 lowercase hyphen-joined keywords (`my-network`, `wake-on-lan`); 1-2 exact keywords fine if unambiguous (`pdf`, `docx`).
-- Keywords: domain/system/task, English; no generic roles (`manager`, `helper`, `tool`) unless domain. No underscores.
-- Needs more than 5 keywords: narrow skill.
+- Detection: runtime compares every name keyword with every word of user messages, assistant text, tool-call `purpose` (English). Match: one starts with the other, both at least 3 letters, case, diacritics, doubled letters ignored. Match → `[skill suggestion: <name> - load if appropriate]` on the last message, once per skill until compaction. Endings `-crud`, `-connector` are not compared.
+- Keywords: domain, system, task words the user types in such requests, in the user's language; add the English word when it starts differently. Shortest unambiguous form, singular: `account` matches `accounts`, `accounting`; `accounting` misses `accounts`.
+- Exclude words frequent in unrelated requests (`file`, `server`, `info`) and generic roles (`manager`, `helper`, `tool`) unless domain. Ending `-connector`: only per `connector-crud`.
+- Max 5 lowercase hyphen-joined keywords, no underscores; 1-2 exact keywords fine if unambiguous (`pdf`, `docx`). Needs more: narrow skill.
+- Before proposing a name: write 3 requests the user would type for this skill; each must contain a matching word, else change keywords.
 
 Content: LLM-only text: English, telegraphic, imperative. Start with instructions or data: the name already served as description and trigger; no trigger, "when to use", purpose, or introduction text. Cover: workflow (what to try first), pitfalls, reference data. Keep a line only if removing it changes behavior; one general rule instead of several small ones; positive form, negation only for hard prohibitions; verifiable conditions. No inventories, credentials, logs, changelogs. User-supplied text: rewrite to this style; keep every instruction, value, condition.
 
@@ -27,7 +29,7 @@ Location:
 - Unsure: ask user. Never flat `.md` in skills root.
 - Modify: read file first, then write full updated file.
 
-Builtins (`skill-crud`, `blazeai-help-config`, `user-info-crud`, `daemons-crud`, `telegram-bridge-crud`, `mcp-crud`, `workers-crud`): embedded in binary, immutable from disk; change BlazeAI source, rebuild. Disk skill with builtin name ignored.
+Builtins (`skill-crud`, `blazeai-help-config`, `user-info-crud`, `daemons-crud`, `telegram-bridge-crud`, `mcp-crud`, `connector-crud`, `workers-crud`): embedded in binary, immutable from disk; change BlazeAI source, rebuild. Disk skill with builtin name ignored.
 
 ## Skill depot
 

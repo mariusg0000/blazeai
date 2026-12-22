@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -67,6 +68,17 @@ func TestSkillKeywordsFromNames(t *testing.T) {
 	if got := skillKeywordsFromNames([]string{"builtin/coding-style"})["builtin/coding-style"]; containsStr(got, "builtin") {
 		t.Errorf("scoped keywords = %v, want builtin scope stripped", got)
 	}
+	for name, want := range map[string]string{
+		"builtin/mcp-crud":        "mcp",
+		"builtin/connector-crud":  "connector conector",
+		"global/contab-connector": "contab",
+		"global/gree-app-ssh":     "gree app ssh",
+		"global/error-1100":       "error eror 1100",
+	} {
+		if got := strings.Join(skillKeywordsFromNames([]string{name})[name], " "); got != want {
+			t.Errorf("%s keywords = %q, want %q", name, got, want)
+		}
+	}
 }
 
 func TestSkillFoldAndPrefix(t *testing.T) {
@@ -82,8 +94,8 @@ func TestSkillFoldAndPrefix(t *testing.T) {
 		{"fixing the bug", []string{"fix-bugs"}, nil},
 		{"prefix problems", nil, []string{"fix-bugs"}},
 		{"implementing now", []string{"implement-software"}, nil},
-		{"cod inchis", nil, []string{"coding-style"}},
-		{"brain dump", nil, []string{"braindump"}},
+		{"cod inchis", []string{"coding-style"}, nil},
+		{"brain dump", []string{"braindump"}, nil},
 		{"in", nil, []string{"implement-software"}},
 		{"ac power", nil, []string{"ac-control"}},
 	}
@@ -104,20 +116,35 @@ func TestSkillFoldAndPrefix(t *testing.T) {
 }
 
 func TestSkillPrefixDirection(t *testing.T) {
-	keywords := skillKeywordsFromNames([]string{"docker-tools"})
 	cases := []struct {
-		text string
-		want bool
+		skill string
+		text  string
+		want  bool
 	}{
-		{"doc", false},
-		{"docker", true},
-		{"dockerfile", true},
+		{"docker-tools", "do", false},
+		{"docker-tools", "doc", true},
+		{"docker-tools", "docker", true},
+		{"docker-tools", "dockerfile", true},
+		{"docker-tools", "dockyard", false},
+		{"personal-info", "per", false},
+		{"personal-info", "person", true},
+		{"user-info-crud", "use", false},
+		{"user-info-crud", "users", true},
+		{"mcp-crud", "crud", false},
+		{"connector-crud", "connectors", true},
+		{"connector-crud", "conectori", true},
+		{"adresa-book", "address", true},
+		{"ssh-keys", "sshd", true},
+		{"ssh-keys", "shell", false},
+		{"gree-control", "grep", false},
+		{"contab-connector", "connector", false},
+		{"contab-connector", "Contabilitate", true},
 	}
 	for _, c := range cases {
 		state := skillSuggestState{}
-		got := state.scanMessages([]session.Message{skillTestUser(c.text)}, keywords, nil)
-		if triggered := containsStr(got, "docker-tools"); triggered != c.want {
-			t.Errorf("text %q: triggered = %v, want %v (got %v)", c.text, triggered, c.want, got)
+		got := state.scanMessages([]session.Message{skillTestUser(c.text)}, skillKeywordsFromNames([]string{c.skill}), nil)
+		if triggered := containsStr(got, c.skill); triggered != c.want {
+			t.Errorf("skill %q, text %q: triggered = %v, want %v", c.skill, c.text, triggered, c.want)
 		}
 	}
 }
