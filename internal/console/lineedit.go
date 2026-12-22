@@ -59,9 +59,6 @@ type LineEditor struct {
 	laneRows      int
 	raw           bool
 	savedState    *term.State
-	savedFlags    int
-	flagsSaved    bool
-	rawFd         int
 	pasteArmed    bool
 	actions       map[byte]func()
 	keyActions    map[int]func()
@@ -180,6 +177,8 @@ func (e *LineEditor) ReadLine(ctx context.Context) (line string, err error) {
 			}
 		case keyRune:
 			e.insertRunes(event.runes)
+			// A repaint per pasted rune is quadratic output; the end marker repaints once.
+			skipRender = e.pasteArmed
 		case keyBackspace:
 			e.deleteBefore()
 		case keyDelete:
@@ -218,7 +217,7 @@ func (e *LineEditor) ReadLine(ctx context.Context) (line string, err error) {
 		case keyCtrlUp, keyCtrlDown:
 			didKeyAct = true
 			actionKey = event.key
-		case keyPasteStart, keyPasteEnd, keyUnknown:
+		case keyPasteStart, keyUnknown:
 			skipRender = true
 		}
 		switch {
@@ -580,23 +579,12 @@ func (e *LineEditor) historyNext() {
 	e.histPos = len(e.history)
 }
 
-// inputFd returns the fd captured by enterRaw for the raw session, or e.in's fd
-// outside a session. Reusing the captured fd matters: (*os.File).Fd() resets
-// O_NONBLOCK on pollable files, so per-byte Fd() calls would undo enterRaw's
-// session flag.
-func (e *LineEditor) inputFd() int {
-	if e.rawFd != 0 {
-		return e.rawFd
-	}
-	return int(e.in.Fd())
-}
-
 // updateSize refreshes the terminal dimensions used for cursor math.
 //
 // WHAT:  Stores the terminal size, or clears it and returns an explicit error
 // when the size is unavailable; there is no default or stale-size fallback.
 func (e *LineEditor) updateSize() error {
-	width, height, err := term.GetSize(e.inputFd())
+	width, height, err := term.GetSize(int(e.in.Fd()))
 	if err != nil {
 		e.mu.Lock()
 		e.cols = 0

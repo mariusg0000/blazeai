@@ -4,6 +4,7 @@
 package console
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -124,10 +125,15 @@ type turnAbortWatcher struct {
 	keys    <-chan turnKey
 	stop    func() error
 	paused  atomic.Bool
+	readMu  sync.Mutex // held by the read loop from the paused check through the read
 }
 
-// pause stops the watcher from reading input until resume is called.
-func (w *turnAbortWatcher) pause() { w.paused.Store(true) }
+// pause stops the watcher from reading input until resume is called; no read is in progress once it returns.
+func (w *turnAbortWatcher) pause() {
+	w.readMu.Lock()
+	defer w.readMu.Unlock()
+	w.paused.Store(true)
+}
 
 // resume lets the watcher read input again after pause.
 func (w *turnAbortWatcher) resume() { w.paused.Store(false) }

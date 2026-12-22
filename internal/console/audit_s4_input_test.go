@@ -1,4 +1,4 @@
-// audit_s4_input_test.go — audit section 4 items 12-15: tty session flags, SS3 keys, paste controls, picker read errors.
+// audit_s4_input_test.go — audit section 4 items 12-15: terminal file flags, SS3 keys, paste controls, picker read errors.
 // Layer: console transport tests. Dependencies: internal/console seams (pty/pipe, no real tty).
 package console
 
@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -127,77 +128,58 @@ func TestAuditS4PickerReadErrors(t *testing.T) {
 	}
 }
 
-// TestAuditS4TTYSessionFlags verifies the tty input session sets O_NONBLOCK
-// once at open, keeps it across next/try calls (never restored per byte), and
-// restores the original flags on close / readLineCore exit (audit item 12).
-// Uses a pty slave so file flags start in blocking state; flag checks use the
-// fd captured before the session, never (*os.File).Fd() again.
-func TestAuditS4TTYSessionFlags(t *testing.T) {
+// TestTerminalInputKeepsFileFlags verifies no terminal reader sets O_NONBLOCK: stdin and
+// stdout share one open file, so the flag would make console writes fail and lose text.
+func TestTerminalInputKeepsFileFlags(t *testing.T) {
 	e, master := ptyEditor(t, io.Discard)
 	tty := e.in
-	fd := int(tty.Fd())
-
-	flagsOf := func() int {
+	assertBlocking := func(when string) {
 		t.Helper()
-		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+		flags, err := unix.FcntlInt(tty.Fd(), unix.F_GETFL, 0)
 		if err != nil {
 			t.Fatalf("F_GETFL: %v", err)
 		}
-		return flags
+		if flags&unix.O_NONBLOCK != 0 {
+			t.Fatalf("O_NONBLOCK set %s (flags=%#x)", when, flags)
+		}
 	}
-	baseline := flagsOf()
-	if baseline&unix.O_NONBLOCK != 0 {
-		t.Skipf("pty slave starts O_NONBLOCK (flags=%#x); cannot observe set/restore", baseline)
+	assertBlocking("before the test")
+
+	if err := e.enterRaw(); err != nil {
+		t.Fatalf("enterRaw() error: %v", err)
+	}
+	assertBlocking("by enterRaw")
+	if err := e.exitRaw(); err != nil {
+		t.Fatalf("exitRaw() error: %v", err)
 	}
 
-	src, err := ttyByteSource(context.Background(), tty)
-	if err != nil {
-		t.Fatalf("ttyByteSource() error: %v", err)
-	}
-	if flagsOf()&unix.O_NONBLOCK == 0 {
-		t.Fatal("O_NONBLOCK not set at session open")
-	}
-
+	src := ttyByteSource(context.Background(), tty)
 	// Canonical pty: bytes become readable after the newline.
-	if _, err := master.Write([]byte("a\n")); err != nil {
+	if _, err := master.Write([]byte("ok\n")); err != nil {
 		t.Fatalf("write pty: %v", err)
 	}
-	b, err := src.next()
-	if err != nil || b != 'a' {
-		t.Fatalf("next() = %q, %v; want 'a'", b, err)
-	}
-	if flagsOf()&unix.O_NONBLOCK == 0 {
-		t.Fatal("O_NONBLOCK restored after one next() (per-byte toggle)")
-	}
-	if b, err := src.next(); err != nil || b != '\n' {
-		t.Fatalf("next() = %q, %v; want newline", b, err)
+	value, err := readLineCore(src, func(string) { assertBlocking("during a line read") }, true)
+	if err != nil || value != "ok" {
+		t.Fatalf("readLineCore() = %q, %v; want ok", value, err)
 	}
 	if _, ok, err := src.try(); err != nil || ok {
 		t.Fatalf("try() = ok=%v err=%v, want no byte within timeout", ok, err)
 	}
-	if flagsOf()&unix.O_NONBLOCK == 0 {
-		t.Fatal("O_NONBLOCK not held across try()")
-	}
-	if err := src.close(); err != nil {
-		t.Fatalf("close() error: %v", err)
-	}
-	if got := flagsOf(); got != baseline {
-		t.Fatalf("flags after close = %#x, want baseline %#x", got, baseline)
-	}
 
-	// readLineCore exit (Enter) must restore flags too.
-	src2, err := ttyByteSource(context.Background(), tty)
+	w, err := newTurnAbortWatcher(tty)
 	if err != nil {
-		t.Fatalf("ttyByteSource() error: %v", err)
+		t.Fatalf("newTurnAbortWatcher() error: %v", err)
 	}
-	if _, err := master.Write([]byte("ok\n")); err != nil {
+	assertBlocking("by the turn watcher")
+	if _, err := master.Write([]byte{0x1b}); err != nil {
 		t.Fatalf("write pty: %v", err)
 	}
-	value, err := readLineCore(src2, func(string) {}, true)
-	if err != nil || value != "ok" {
-		t.Fatalf("readLineCore() = %q, %v; want ok", value, err)
+	select {
+	case <-w.aborted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("lone ESC did not abort")
 	}
-	if got := flagsOf(); got != baseline {
-		t.Fatalf("flags after readLineCore = %#x, want baseline %#x", got, baseline)
+	if err := w.stop(); err != nil {
+		t.Fatalf("watcher stop() error: %v", err)
 	}
 }

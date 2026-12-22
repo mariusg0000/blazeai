@@ -149,10 +149,7 @@ func (r *Reader) ReadApprovalLine(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("cannot enter raw terminal mode: %w", err)
 	}
 	defer term.Restore(fd, oldState)
-	src, err := ttyByteSource(ctx, tty)
-	if err != nil {
-		return "", err
-	}
+	src := ttyByteSource(ctx, tty)
 	out := r.outWriter()
 	return readLineCore(src, func(s string) { fmt.Fprint(out, s) }, true)
 }
@@ -177,10 +174,7 @@ func (r *Reader) readHiddenInputTTY(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("cannot enter raw terminal mode: %w", err)
 	}
 	defer term.Restore(fd, oldState)
-	src, err := ttyByteSource(ctx, tty)
-	if err != nil {
-		return "", err
-	}
+	src := ttyByteSource(ctx, tty)
 	out := r.outWriter()
 	return readLineCore(src, func(s string) { fmt.Fprint(out, s) }, false)
 }
@@ -274,10 +268,7 @@ func readTerminalLine(ctx context.Context, tty *os.File, echo bool, out io.Write
 	if out == nil {
 		out = os.Stdout
 	}
-	src, err := ttyByteSource(ctx, tty)
-	if err != nil {
-		return "", err
-	}
+	src := ttyByteSource(ctx, tty)
 	value, err := readLineCore(src, func(s string) { fmt.Fprint(out, s) }, echo)
 	if err == nil || err == context.Canceled {
 		fmt.Fprint(out, "\r\n")
@@ -290,13 +281,9 @@ func readTerminalLine(ctx context.Context, tty *os.File, echo bool, out io.Write
 // WHAT:  next blocks for a byte; try reports a byte only when one is already pending.
 // WHY:   A lone Esc (no following byte) must cancel, while an escape sequence must be dropped;
 // distinguishing them needs a non-blocking peek after ESC.
-// HOW:   close, when set, ends the input session (restores terminal file flags saved
-// at session open); readLineCore/readPickFromSource close it on every exit path.
-// A source is single-session: do not reuse it after its consumer returns.
 type byteSource struct {
-	next  func() (byte, error)
-	try   func() (byte, bool, error)
-	close func() error
+	next func() (byte, error)
+	try  func() (byte, bool, error)
 }
 
 // readEscapeSequence consumes the bytes after ESC when a sequence follows.
@@ -362,20 +349,9 @@ func dropLastRune(buf []byte) []byte {
 // approval/masked prompts (the LineEditor handles paste separately), so while
 // inside bracketed paste embedded CR/LF are dropped — neither submit nor
 // insert — and ESC[201~ only exits paste mode; Enter outside paste submits.
-// No trailing newline is emitted: callers own the line. A session source
-// (src.close set, see ttyByteSource) is closed on every exit; a restore
-// failure replaces a successful result, preserving the previous per-byte
-// restore-error propagation.
+// No trailing newline is emitted: callers own the line.
 // PARAMS: echo — true echoes typed bytes unchanged; false masks.
-func readLineCore(src byteSource, emit func(string), echo bool) (value string, err error) {
-	if src.close != nil {
-		defer func() {
-			if cerr := src.close(); cerr != nil && err == nil {
-				value = ""
-				err = cerr
-			}
-		}()
-	}
+func readLineCore(src byteSource, emit func(string), echo bool) (string, error) {
 	var buf []byte
 	inPaste := false
 	for {

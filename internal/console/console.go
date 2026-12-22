@@ -360,13 +360,14 @@ func (c *Console) ensureLineBreakBeforeBlock() {
 
 // flushPendingContent renders any buffered assistant content that has not ended with a newline yet.
 //
-// WHAT:  Flushes the current partial Markdown line before non-content output or turn end.
+// WHAT:  Flushes the current partial Markdown line before non-content output or turn end; content that
+// follows starts a new source line, so its block markers are recognized again.
 func (c *Console) flushPendingContent() {
-	if c.contentBuffer == "" {
-		return
+	if c.contentBuffer != "" {
+		c.renderLine(c.contentBuffer, false)
+		c.contentBuffer = ""
 	}
-	c.renderLine(c.contentBuffer, false)
-	c.contentBuffer = ""
+	c.lineFlushed = false
 }
 
 // closeOutputLine terminates any open inline output line before prompt rendering.
@@ -1537,16 +1538,13 @@ func (c *Console) renderContent(delta string) {
 		c.renderLine(line, true)
 		c.contentBuffer = c.contentBuffer[idx+1:]
 	}
-	if c.contentBuffer != "" && !c.inVerbatimBlock && !shouldBufferMarkdownLine(c.contentBuffer) {
-		// The trailing word (from the last space on) stays buffered until its end is known.
-		if cut := strings.LastIndexByte(c.contentBuffer, ' '); cut > 0 {
-			if !c.lineFlushed {
-				c.proseHang = c.hangFor("")
-			}
-			c.lineFlushed = true
-			c.writeProse(c.renderInline(c.contentBuffer[:cut]), false)
-			c.contentBuffer = c.contentBuffer[cut:]
-		}
+	if c.inVerbatimBlock {
+		return
+	}
+	if cut := streamCut(c.contentBuffer, c.lineFlushed); cut > 0 {
+		c.renderLine(c.contentBuffer[:cut], false)
+		c.lineFlushed = true
+		c.contentBuffer = c.contentBuffer[cut:]
 	}
 }
 
@@ -2645,31 +2643,77 @@ func parseNumbered(line string) (string, string, bool) {
 	return trimmedLeft[:idx+1], strings.TrimSpace(trimmedLeft[idx+2:]), true
 }
 
-// shouldBufferMarkdownLine reports whether a partial line should wait for completion.
-func shouldBufferMarkdownLine(line string) bool {
-	trimmedLeft := strings.TrimLeft(line, " ")
-	if trimmedLeft == "" {
-		return false
+// streamCut returns how many bytes of a partial source line can be written now; 0 means wait.
+//
+// WHAT:  The cut is the last space with every inline marker before it closed, so the written part
+// renders the same whatever follows. Headings, tables, and fences wait for the whole line.
+// HOW:   Mirrors renderInline, where each delimiter pairs independently of the others.
+// PARAMS: line — unwritten text without a newline; continued — the source line's start is already written.
+func streamCut(line string, continued bool) int {
+	start := 0
+	if !continued {
+		text := strings.TrimLeft(line, " ")
+		if strings.HasPrefix(text, "```") || strings.HasPrefix(text, "#") || strings.HasPrefix(text, "|") {
+			return 0
+		}
+		start = len(line) - len(text)
+		if _, ok := parseBullet(line); ok {
+			start += 2
+		} else if number, _, ok := parseNumbered(line); ok {
+			start += len(number) + 1
+		}
 	}
-	if strings.HasPrefix(trimmedLeft, "```") || strings.HasPrefix(trimmedLeft, "#") {
-		return true
+	for start < len(line) && line[start] == ' ' {
+		start++
 	}
-	if strings.HasPrefix(trimmedLeft, "- ") || strings.HasPrefix(trimmedLeft, "* ") {
-		return true
+
+	cut, spanEnd := 0, 0
+	var bold, italic, code bool
+	for i := start; i < len(line); i++ {
+		switch line[i] {
+		case '*':
+			if strings.HasPrefix(line[i:], "**") {
+				bold = !bold
+				i++
+			} else {
+				italic = !italic
+			}
+		case '`':
+			code = !code
+		case '_':
+			// Only _text_ between spaces or line edges is italic; max_tokens never opens.
+			if i > start && line[i-1] != ' ' && line[i-1] != '\t' {
+				continue
+			}
+			n := strings.IndexByte(line[i+1:], '_')
+			end := i + 1 + n
+			if n < 0 || end+1 == len(line) {
+				return cut
+			}
+			if n > 0 && (line[end+1] == ' ' || line[end+1] == '\t') {
+				spanEnd = max(spanEnd, end+1)
+			}
+		case '[':
+			n := strings.IndexByte(line[i+1:], ']')
+			paren := i + 1 + n + 1
+			if n < 0 || paren == len(line) {
+				return cut
+			}
+			if n == 0 || line[paren] != '(' {
+				continue
+			}
+			n = strings.IndexByte(line[paren+1:], ')')
+			if n < 0 {
+				return cut
+			}
+			spanEnd = max(spanEnd, paren+1+n)
+		case ' ':
+			if !bold && !italic && !code && i >= spanEnd && line[i-1] != ' ' {
+				cut = i
+			}
+		}
 	}
-	if trimmedLeft[0] >= '0' && trimmedLeft[0] <= '9' {
-		return true
-	}
-	if strings.HasPrefix(trimmedLeft, "|") {
-		return true
-	}
-	if strings.Contains(line, "**") || strings.Contains(line, "*") || strings.Contains(line, "`") {
-		return true
-	}
-	if strings.Contains(line, "_") || strings.Contains(line, "[") {
-		return true
-	}
-	return false
+	return cut
 }
 
 // isTableSeparator detects Markdown table separator lines like |---|---|.

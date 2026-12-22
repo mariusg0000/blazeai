@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -845,29 +846,16 @@ func TestReadLineConcurrentRefreshLane(t *testing.T) {
 	}
 }
 
-// TestLineEditorEnterExitRawPerInstance verifies saved terminal state and the
-// O_NONBLOCK session flag live on the editor instance, not a package global.
+// TestLineEditorEnterExitRawPerInstance verifies saved terminal state lives on the
+// editor instance, not a package global.
 func TestLineEditorEnterExitRawPerInstance(t *testing.T) {
 	e1, _ := ptyEditor(t, io.Discard)
 	e2, _ := ptyEditor(t, io.Discard)
-	// Capture raw fds once: (*os.File).Fd() resets O_NONBLOCK on pollable files,
-	// so flag checks must not call it again.
-	fd1 := int(e1.in.Fd())
-	fd2 := int(e2.in.Fd())
 	if err := e1.enterRaw(); err != nil {
 		t.Fatalf("e1.enterRaw(): %v", err)
 	}
 	if err := e2.enterRaw(); err != nil {
 		t.Fatalf("e2.enterRaw(): %v", err)
-	}
-	for i, fd := range []int{fd1, fd2} {
-		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
-		if err != nil {
-			t.Fatalf("editor %d F_GETFL: %v", i, err)
-		}
-		if flags&unix.O_NONBLOCK == 0 {
-			t.Fatalf("editor %d: O_NONBLOCK not set by enterRaw, flags=%#x", i, flags)
-		}
 	}
 	if err := e1.exitRaw(); err != nil {
 		t.Fatalf("e1.exitRaw(): %v", err)
@@ -883,15 +871,6 @@ func TestLineEditorEnterExitRawPerInstance(t *testing.T) {
 	}
 	if e2.savedState != nil {
 		t.Fatal("e2.savedState not cleared by exitRaw")
-	}
-	for i, fd := range []int{fd1, fd2} {
-		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
-		if err != nil {
-			t.Fatalf("editor %d F_GETFL after exitRaw: %v", i, err)
-		}
-		if flags&unix.O_NONBLOCK != 0 {
-			t.Fatalf("editor %d: O_NONBLOCK not restored by exitRaw, flags=%#x", i, flags)
-		}
 	}
 }
 
@@ -931,4 +910,71 @@ func TestLineEditorUpdateSizeSuccessSetsSize(t *testing.T) {
 	if e.cols != 100 || e.rows != 24 {
 		t.Fatalf("cols/rows = %d/%d, want 100/24", e.cols, e.rows)
 	}
+}
+
+// TestPasteOnBusyTerminalShowsAllText verifies a long paste is drawn completely, in one repaint,
+// on a terminal that stops reading while the paste arrives.
+func TestPasteOnBusyTerminalShowsAllText(t *testing.T) {
+	e, master := ptyEditor(t, io.Discard)
+	writes := &countingWriter{w: e.in}
+	e.out = writes
+	done := startReadLine(e)
+
+	var screen []byte
+	readUntil := func(marker string) {
+		t.Helper()
+		buf := make([]byte, 4096)
+		deadline := time.Now().Add(5 * time.Second)
+		for !bytes.Contains(screen, []byte(marker)) {
+			if err := master.SetReadDeadline(deadline); err != nil {
+				t.Fatalf("SetReadDeadline: %v", err)
+			}
+			n, err := master.Read(buf)
+			if err != nil {
+				t.Fatalf("terminal never received %q: %v", marker, err)
+			}
+			screen = append(screen, buf[:n]...)
+		}
+	}
+	readUntil(bracketedPasteOn)
+	before := writes.n.Load()
+
+	text := strings.Repeat("cuvant ", 1500) + "FINAL"
+	go master.Write([]byte("\x1b[200~" + text + "\x1b[201~"))
+	time.Sleep(200 * time.Millisecond) // terminal busy: the output buffer fills up
+	screen = nil
+	readUntil("FINAL")
+	if !bytes.Contains(screen, []byte(text)) {
+		t.Fatal("pasted text reached the terminal incomplete")
+	}
+	if n := writes.n.Load() - before; n > 2 {
+		t.Fatalf("paste caused %d repaints, want one", n)
+	}
+
+	go io.Copy(io.Discard, master)
+	if _, err := master.Write([]byte("\r")); err != nil {
+		t.Fatalf("write pty: %v", err)
+	}
+	if r := awaitReadLine(t, done); r.err != nil || r.line != text {
+		t.Fatalf("ReadLine returned %d bytes, err %v; want %d bytes", len(r.line), r.err, len(text))
+	}
+	if err := writes.err.Load(); err != nil {
+		t.Fatalf("terminal write failed: %v", err)
+	}
+}
+
+// countingWriter counts writes and keeps the last write error.
+type countingWriter struct {
+	w   io.Writer
+	n   atomic.Int64
+	err atomic.Value
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.n.Add(1)
+	n, err := c.w.Write(p)
+	if err != nil {
+		c.err.Store(err)
+	}
+	return n, err
 }

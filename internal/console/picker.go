@@ -117,14 +117,7 @@ func readPickLine(out io.Writer, readLine func() (string, error)) (string, error
 		return "", fmt.Errorf("cannot enter raw mode: %w", err)
 	}
 	defer term.Restore(fd, state)
-	// One O_NONBLOCK session for the whole line: the polling next honors the
-	// session flags (a blocking Read would surface EAGAIN), and
-	// readPickFromSource closes the session on exit.
-	src, err := ttyByteSource(context.Background(), os.Stdin)
-	if err != nil {
-		return "", err
-	}
-	return readPickFromSource(src, out)
+	return readPickFromSource(ttyByteSource(context.Background(), os.Stdin), out)
 }
 
 // readPickFromSource reads one raw pick line from src.
@@ -135,17 +128,8 @@ func readPickLine(out io.Writer, readLine func() (string, error)) (string, error
 // Ctrl+D on empty input cancel; Backspace drops the whole last rune.
 // RETURNS: trimmed input (may be empty); ErrPickCancelled on ESC, Ctrl+C,
 // Ctrl+D on empty input, or EOF from src.next; any other src.next error is
-// returned as that real error. A session source (src.close set) is closed on
-// every exit, and a restore failure replaces a successful result.
-func readPickFromSource(src byteSource, out io.Writer) (value string, err error) {
-	if src.close != nil {
-		defer func() {
-			if cerr := src.close(); cerr != nil && err == nil {
-				value = ""
-				err = cerr
-			}
-		}()
-	}
+// returned as that real error.
+func readPickFromSource(src byteSource, out io.Writer) (string, error) {
 	var buf []byte
 	for {
 		b, err := src.next()

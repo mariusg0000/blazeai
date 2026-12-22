@@ -4,31 +4,19 @@ package console
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// ttyByteSource binds terminal polling to a byteSource for one read session.
+// ttyByteSource binds terminal polling to a byteSource.
 //
 // WHAT:  next blocks (10 ms polls) honoring ctx; try waits up to 50 ms for a pending byte,
 // so a lone Esc is told apart from a following escape sequence without hanging.
-// HOW:   Sets O_NONBLOCK once here, at session open, on the fd captured once; the
-// returned source's close restores the saved flags once. The polling loops never
-// touch file flags, so flags are not toggled per byte. The consumer
-// (readLineCore/readPickFromSource) closes the source on every exit path and
-// propagates a restore failure when the read itself succeeded.
-func ttyByteSource(ctx context.Context, tty *os.File) (byteSource, error) {
+// HOW:   Reads only after poll reports input; file flags stay untouched (see enterRaw).
+func ttyByteSource(ctx context.Context, tty *os.File) byteSource {
 	fd := int(tty.Fd())
-	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
-	if err != nil {
-		return byteSource{}, fmt.Errorf("cannot inspect terminal input flags: %w", err)
-	}
-	if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
-		return byteSource{}, fmt.Errorf("cannot enable nonblocking terminal input: %w", err)
-	}
 	return byteSource{
 		next: func() (byte, error) { return readTerminalByte(ctx, fd) },
 		try: func() (byte, bool, error) {
@@ -41,19 +29,10 @@ func ttyByteSource(ctx context.Context, tty *os.File) (byteSource, error) {
 			}
 			return byte(b), true, nil
 		},
-		close: func() error {
-			if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags); err != nil {
-				return fmt.Errorf("cannot restore terminal input flags: %w", err)
-			}
-			return nil
-		},
-	}, nil
+	}
 }
 
 // tryReadTerminalByte reads one byte within timeout, or -1 when nothing arrives in time.
-//
-// WHAT:  Assumes the caller (ttyByteSource session) already set O_NONBLOCK;
-// this loop only polls and reads, never touches file flags.
 func tryReadTerminalByte(ctx context.Context, fd int, timeout time.Duration) (int, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -91,9 +70,6 @@ func tryReadTerminalByte(ctx context.Context, fd int, timeout time.Duration) (in
 }
 
 // readTerminalByte polls one raw terminal byte while honoring cancellation.
-//
-// WHAT:  Assumes the caller (ttyByteSource session) already set O_NONBLOCK;
-// this loop only polls and reads, never touches file flags.
 func readTerminalByte(ctx context.Context, fd int) (byte, error) {
 	for {
 		select {

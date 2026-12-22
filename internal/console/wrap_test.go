@@ -1,5 +1,5 @@
 // wrap_test.go — tests for word wrap of assistant prose rows: width limits, hanging indents,
-// over-wide words, streamed partial lines, SGR handling, summary gutter, and replay parity.
+// over-wide words, word-by-word streaming, SGR handling, summary gutter, and replay parity.
 // Layer: console transport tests. Dependencies: console_test.go helpers.
 package console
 
@@ -200,5 +200,82 @@ func TestWrapReplayMatchesLive(t *testing.T) {
 	replay := strings.Split(strings.Trim(stripANSICodes(out.String()), "\n"), "\n")
 	if strings.Join(replay, "\n") != strings.Join(live, "\n") {
 		t.Errorf("replay differs from live:\nlive:   %q\nreplay: %q", live, replay)
+	}
+}
+
+// TestStreamShowsWordsBeforeLineEnd verifies a partial line is shown word by word: only the trailing
+// word and an unclosed inline marker wait.
+func TestStreamShowsWordsBeforeLineEnd(t *testing.T) {
+	for _, tc := range []struct{ name, partial, want string }{
+		{"prose", "one two thr", "● one two"},
+		{"bullet", "- one two thr", "● • one two"},
+		{"nested bullet", "  - one two thr", "●   • one two"},
+		{"numbered", "12. one two thr", "● 12. one two"},
+		{"leading number", "2026 was good ye", "● 2026 was good"},
+		{"closed code", "see `a b` now an", "● see a b now"},
+		{"open code", "see now `a b c", "● see now"},
+		{"closed bold", "- **a b** now an", "● • a b now"},
+		{"open bold", "see **a b c", "● see"},
+		{"open italic", "see *a b c", "● see"},
+		{"identifier", "set max_tokens to fiv", "● set max_tokens to"},
+		{"open underscore", "see _a b c", "● see"},
+		{"closed underscore", "see _a b_ now an", "● see a b now"},
+		{"open link", "see [a b](http://x", "● see"},
+		{"closed link", "see [a b](http://x) now an", "● see a b (http://x) now"},
+		{"brackets, no link", "- [ ] one two thr", "● • [ ] one two"},
+		{"heading", "## one two thr", ""},
+		{"table", "| one | two", ""},
+		{"fence", "```go one two", ""},
+	} {
+		c, out := newConsole(mockAgent(t))
+		for _, r := range tc.partial {
+			c.OnContent(string(r))
+		}
+		if got := strings.Trim(stripANSICodes(out.String()), "\n"); got != tc.want {
+			t.Errorf("%s: shown before line end %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestStreamMatchesWholeLine verifies streaming by bytes writes exactly what a complete line writes.
+func TestStreamMatchesWholeLine(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("some words ", 12))
+	for _, line := range []string{
+		long,
+		"- " + long + " `code x` " + long,
+		"  - nested " + long + " **bold words** " + long,
+		"10. " + long + " [label](http://x.y/z) " + long,
+		"-   item  with   spaces " + long,
+		"5 * 3 is 15 and `open " + long,
+		"read_file and _emphasis here_ then __init__ " + long,
+		"## Title with `code` and words",
+		"| a b | c d |",
+		"`x` starts the line " + long,
+	} {
+		whole, wholeOut := newConsole(mockAgent(t))
+		whole.terminalWidthFn = func() int { return 60 }
+		whole.OnContent(line + "\nnext\n")
+		streamed, streamedOut := newConsole(mockAgent(t))
+		streamed.terminalWidthFn = func() int { return 60 }
+		for i := range len(line) {
+			streamed.OnContent(line[i : i+1])
+		}
+		streamed.OnContent("\nnext\n")
+		if streamedOut.String() != wholeOut.String() {
+			t.Errorf("%q\nstreamed: %q\nwhole:    %q", line, streamedOut.String(), wholeOut.String())
+		}
+	}
+}
+
+// TestStreamBlockMarkerAfterTool verifies content after a tool call starts a new source line even
+// when the text before the call had no trailing newline.
+func TestStreamBlockMarkerAfterTool(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.OnContent("Checking the file now")
+	c.OnToolCall("shell", "Read file")
+	c.OnToolResult("shell", "ok")
+	c.OnContent("- first item\n")
+	if plain := stripANSICodes(out.String()); !strings.Contains(plain, "• first item") {
+		t.Errorf("list after a tool call not rendered as a bullet: %q", plain)
 	}
 }
