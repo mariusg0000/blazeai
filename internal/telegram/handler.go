@@ -221,7 +221,7 @@ func (h *Handler) RequestSudoApproval(ctx context.Context, command string) (bool
 		return false, "", fmt.Errorf("sudo is not configured for this Telegram bridge: set sudo_password in %s", bridgePath)
 	}
 	if always {
-		if _, err := h.client.SendMessage(ctx, h.chatID, fmt.Sprintf("\U0001f510 sudo \u2713 auto: %s", command)); err != nil {
+		if _, err := sendMessageWithRetry(ctx, h.client, h.chatID, fmt.Sprintf("\U0001f510 sudo \u2713 auto: %s", command)); err != nil {
 			return false, "", err
 		}
 		return true, password, nil
@@ -232,7 +232,9 @@ func (h *Handler) RequestSudoApproval(ctx context.Context, command string) (bool
 		{Text: "\u274c No", CallbackData: "sudo:no"},
 		{Text: "\u267e Always", CallbackData: "sudo:always"},
 	}}
-	messageID, err := h.client.SendMessageWithKeyboard(ctx, h.chatID, text, keyboard)
+	messageID, err := withNetworkRetry(ctx, pollingRetryDelay, func() (int, error) {
+		return h.client.SendMessageWithKeyboard(ctx, h.chatID, text, keyboard)
+	})
 	if err != nil {
 		return false, "", err
 	}
@@ -449,7 +451,7 @@ func (h *Handler) flushNowLocked() {
 			}
 			if err := h.client.EditMessage(ctx, h.chatID, sentIDs[i], chunk); err != nil {
 				h.sendNotice(fmt.Sprintf("telegram edit failed for message %d: %v", sentIDs[i], err))
-				messageID, sendErr := h.client.SendMessage(ctx, h.chatID, chunk)
+				messageID, sendErr := sendMessageWithRetry(ctx, h.client, h.chatID, chunk)
 				if sendErr != nil {
 					h.mu.Lock()
 					h.setErrLocked(fmt.Errorf("cannot send telegram message: %w", sendErr))
@@ -463,7 +465,7 @@ func (h *Handler) flushNowLocked() {
 			sentTexts[i] = chunk
 			continue
 		}
-		messageID, err := h.client.SendMessage(ctx, h.chatID, chunk)
+		messageID, err := sendMessageWithRetry(ctx, h.client, h.chatID, chunk)
 		if err != nil {
 			h.mu.Lock()
 			h.setErrLocked(fmt.Errorf("cannot send telegram message: %w", err))

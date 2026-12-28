@@ -372,6 +372,56 @@ func TestGetUpdatesWithRetryStopsOnNonRetryableError(t *testing.T) {
 	}
 }
 
+// TestNetworkRetryAfterClientTimeout verifies a real HTTP client timeout is retried and a cancelled bridge stops.
+func TestNetworkRetryAfterClientTimeout(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			<-release
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":11}]}`))
+	}))
+	defer server.Close()
+	defer close(release)
+	client := &BotClient{baseURL: server.URL, httpClient: &http.Client{Timeout: 200 * time.Millisecond}}
+	updates, err := getUpdatesWithRetry(context.Background(), client, 0, 0, 0, getUpdatesLimit)
+	if err != nil || len(updates) != 1 || calls.Load() != 2 {
+		t.Fatalf("updates = %+v, err = %v, calls = %d; want one update after 2 calls", updates, err, calls.Load())
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	attempts := 0
+	_, err = withNetworkRetry(ctx, time.Hour, func() (int, error) {
+		attempts++
+		cancel()
+		return 0, context.DeadlineExceeded
+	})
+	if err == nil || attempts != 1 {
+		t.Fatalf("err = %v, attempts = %d; want an error after 1 attempt", err, attempts)
+	}
+}
+
+// TestRequestErrorsHideBotToken verifies failed requests never show the token; only connection errors are retryable.
+func TestRequestErrorsHideBotToken(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close() // connection refused
+	for _, base := range []string{server.URL + "/bot123:SECRET", "http://127.0.0.1/bot123:SECRET\n"} {
+		client := &BotClient{baseURL: base, fileBaseURL: base, httpClient: http.DefaultClient}
+		_, requestErr := client.GetUpdates(context.Background(), 0, 0, 0)
+		_, downloadErr := client.Download(context.Background(), "photos/x.jpg")
+		for _, err := range []error{requestErr, downloadErr} {
+			if err == nil || strings.Contains(err.Error(), "SECRET") {
+				t.Errorf("error = %v, want an error without the token", err)
+			}
+			if want := strings.HasPrefix(base, server.URL); isRetryablePollingError(err) != want {
+				t.Errorf("isRetryablePollingError(%v) = %v, want %v", err, !want, want)
+			}
+		}
+	}
+}
+
 func TestIsRetryablePollingError(t *testing.T) {
 	tests := []struct {
 		name string
@@ -380,7 +430,7 @@ func TestIsRetryablePollingError(t *testing.T) {
 	}{
 		{name: "nil", err: nil, want: false},
 		{name: "context canceled", err: context.Canceled, want: false},
-		{name: "deadline", err: context.DeadlineExceeded, want: false},
+		{name: "http client timeout", err: context.DeadlineExceeded, want: true},
 		{name: "eof", err: io.EOF, want: true},
 		{name: "net error", err: &net.DNSError{IsTemporary: true, Err: "timeout"}, want: true},
 		{name: "connection reset text", err: errors.New("telegram getUpdates request failed: read tcp [::1]:443: read: connection reset by peer"), want: true},

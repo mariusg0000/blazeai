@@ -13,7 +13,9 @@ Bridge instances, polling and turn control, commands, streaming output. Photos: 
 Sources: `internal/telegram/config.go`, `internal/telegram/state.go`, `internal/telegram/telegram.go`, `skills/telegram-bridge-crud.md`
 
 ### [X] Polling, input, and turn control
-- `getUpdates` long poll 30 s; pending updates are drained at startup; transient network errors retry after a fixed 2 s; auth or invalid-response failures terminate.
+- `getUpdates` long poll 30 s; pending updates are drained at startup; auth or invalid-response failures terminate.
+- Network errors, HTTP client timeouts, 429, and 5xx retry without a limit every 2 s (longer when `Retry-After` says so) for `getUpdates`, `setMyCommands` at startup, and every message whose loss would stop the bridge or fail the turn (answers, replies, sudo prompts); the first failure and the recovery are logged. Typing, activity, notices, and edits are not retried. Accepted drawback: a message whose request timed out may arrive twice.
+- Errors never contain the bot token: the request URL is replaced by the method name.
 - One turn at a time (`turnLoop`); agent and state are touched only by the turn goroutine while it runs. During a turn `/stop` cancels via the runtime abort path (`ErrTurnAborted`, abort marker) and replies `Turn stopped.`; any other input (text, photo, commands, model replies) gets `Busy: a turn is running. Send /stop to cancel it.` and is dropped. `/stop` when idle replies `No active turn.`.
 - Text runs a turn. A photo message downloads the largest variant (`GetFile` + in-memory `Download`, 20 MB cap) and saves the original bytes to `<session>/images/<file_unique_id>.jpg`, then runs a text turn (caption when present, then the saved path) that the model loads via `read_file`; intake failures reply `error: ...` and start no turn; other non-text messages are ignored. No direct multimodal attach.
 Sources: `internal/telegram/telegram.go`

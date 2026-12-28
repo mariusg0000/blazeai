@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -96,7 +97,10 @@ func Run(ctx context.Context, cfg *config.Config, osType platform.OS, promptsFS,
 }
 
 func publishTelegramCommands(ctx context.Context, client telegramClient) error {
-	if err := client.SetCommands(ctx, telegramBotCommands()); err != nil {
+	_, err := withNetworkRetry(ctx, pollingRetryDelay, func() (struct{}, error) {
+		return struct{}{}, client.SetCommands(ctx, telegramBotCommands())
+	})
+	if err != nil {
 		return fmt.Errorf("cannot publish telegram bot commands: %w", err)
 	}
 	return nil
@@ -320,14 +324,14 @@ func (l *turnLoop) handleUpdate(update Update) error {
 	if strings.HasPrefix(text, "/") {
 		handled, response, err := HandleCommand(l.ctx, text, l.agent, l.cfg, l.state, l.statePath, l.bridgePath)
 		if err != nil {
-			if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
+			if _, sendErr := sendMessageWithRetry(l.ctx, l.client, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
 				return fmt.Errorf("telegram command failed: %v; cannot send error to chat: %w", err, sendErr)
 			}
 			return nil
 		}
 		if handled {
 			if response != "" {
-				if _, err := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, response); err != nil {
+				if _, err := sendMessageWithRetry(l.ctx, l.client, l.bridgeCfg.AllowedChatID, response); err != nil {
 					return fmt.Errorf("cannot send telegram command response: %w", err)
 				}
 			}
@@ -337,14 +341,14 @@ func (l *turnLoop) handleUpdate(update Update) error {
 
 	handled, response, err := HandleModelSelection(text, l.agent, l.cfg, l.state, l.statePath)
 	if err != nil {
-		if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
+		if _, sendErr := sendMessageWithRetry(l.ctx, l.client, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
 			return fmt.Errorf("telegram model selection failed: %v; cannot send error to chat: %w", err, sendErr)
 		}
 		return nil
 	}
 	if handled {
 		if response != "" {
-			if _, err := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, response); err != nil {
+			if _, err := sendMessageWithRetry(l.ctx, l.client, l.bridgeCfg.AllowedChatID, response); err != nil {
 				return fmt.Errorf("cannot send telegram model selection response: %w", err)
 			}
 		}
@@ -363,7 +367,7 @@ func (l *turnLoop) handleBusy(message *Message) error {
 		l.turn.cancel()
 		return nil
 	}
-	if _, err := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, busyReply); err != nil {
+	if _, err := sendMessageWithRetry(l.ctx, l.client, l.bridgeCfg.AllowedChatID, busyReply); err != nil {
 		return fmt.Errorf("cannot send telegram busy reply: %w", err)
 	}
 	return nil
@@ -372,7 +376,7 @@ func (l *turnLoop) handleBusy(message *Message) error {
 func (l *turnLoop) handlePhoto(message *Message) error {
 	path, err := saveTelegramPhoto(l.ctx, l.client, l.agent.Session.Folder, message.Photo)
 	if err != nil {
-		if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
+		if _, sendErr := sendMessageWithRetry(l.ctx, l.client, l.bridgeCfg.AllowedChatID, truncateTelegramMessage("error: "+err.Error())); sendErr != nil {
 			return fmt.Errorf("telegram photo failed: %v; cannot send error to chat: %w", err, sendErr)
 		}
 		return nil
@@ -429,7 +433,7 @@ func (l *turnLoop) runTurn(ctx context.Context, turn *activeTurn, run func(conte
 	default:
 		reply = truncateTelegramMessage("error: " + turnErr.Error())
 	}
-	if _, sendErr := l.client.SendMessage(l.ctx, l.bridgeCfg.AllowedChatID, reply); sendErr != nil {
+	if _, sendErr := sendMessageWithRetry(l.ctx, l.client, l.bridgeCfg.AllowedChatID, reply); sendErr != nil {
 		l.reportFatal(fmt.Errorf("cannot send telegram turn reply: %w", sendErr))
 	}
 }
@@ -481,22 +485,52 @@ func pollingRetryWait(err error, base time.Duration) time.Duration {
 }
 
 func getUpdatesWithRetry(ctx context.Context, client telegramClient, offset int, timeoutSeconds int, retryDelay time.Duration, limit int) ([]Update, error) {
+	return withNetworkRetry(ctx, retryDelay, func() ([]Update, error) {
+		return client.GetUpdates(ctx, offset, timeoutSeconds, limit)
+	})
+}
+
+// sendMessageWithRetry sends a message whose loss would stop the bridge.
+func sendMessageWithRetry(ctx context.Context, client messenger, chatID int64, text string) (int, error) {
+	return withNetworkRetry(ctx, pollingRetryDelay, func() (int, error) {
+		return client.SendMessage(ctx, chatID, text)
+	})
+}
+
+// withNetworkRetry repeats a Telegram call until it succeeds, fails for good, or ctx ends.
+//
+// WHAT:  Retries network errors, timeouts, HTTP 429 and 5xx without a limit; logs the first failure and the recovery.
+// HOW:   A request that timed out may have been processed, so a message can arrive twice.
+func withNetworkRetry[T any](ctx context.Context, retryDelay time.Duration, call func() (T, error)) (T, error) {
+	var zero T
+	failures := 0
 	for {
-		updates, err := client.GetUpdates(ctx, offset, timeoutSeconds, limit)
+		result, err := call()
 		if err == nil {
-			return updates, nil
+			if failures > 0 {
+				log.Printf("telegram: connection restored after %d failed attempts", failures)
+			}
+			return result, nil
 		}
-		if !isRetryablePollingError(err) {
-			return nil, err
+		if ctx.Err() != nil || !isRetryablePollingError(err) {
+			return zero, err
+		}
+		failures++
+		if failures == 1 {
+			log.Printf("telegram: %v; retrying", err)
 		}
 		if err := waitForPollingRetry(ctx, pollingRetryWait(err, retryDelay)); err != nil {
-			return nil, err
+			return zero, err
 		}
 	}
 }
 
+// isRetryablePollingError reports whether a Telegram call failed for a transient reason.
+//
+// HOW:   The HTTP client timeout matches context.DeadlineExceeded and is transient;
+// callers check their own context first.
 func isRetryablePollingError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
 	var statusErr *httpStatusError
@@ -849,11 +883,11 @@ const maxTelegramErrorBodySize = 64 * 1024
 func (c *BotClient) Download(ctx context.Context, filePath string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.fileBaseURL+"/"+strings.TrimPrefix(filePath, "/"), nil)
 	if err != nil {
-		return nil, fmt.Errorf("cannot create telegram file download request: %w", err)
+		return nil, fmt.Errorf("cannot create telegram file download request: %w", invalidRequestURLCause(err))
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("telegram file download failed: %w", err)
+		return nil, fmt.Errorf("telegram file download failed: %w", redactRequestURL(err, "file download"))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -870,15 +904,37 @@ func (c *BotClient) Download(ctx context.Context, filePath string) ([]byte, erro
 	return data, nil
 }
 
+// redactRequestURL removes the request URL, which contains the bot token, from an HTTP client error.
+//
+// HOW:   Keeps the *url.Error type and its cause, so retry classification is unchanged.
+func redactRequestURL(err error, method string) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	return &url.Error{Op: urlErr.Op, URL: "telegram " + method, Err: urlErr.Err}
+}
+
+// invalidRequestURLCause returns why a request URL is invalid, without the URL, which contains the bot token.
+//
+// HOW:   Drops the *url.Error wrapper, which counts as a network error: an invalid URL must not be retried.
+func invalidRequestURLCause(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
 func (c *BotClient) doJSONRequest(ctx context.Context, method string, values url.Values) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/"+method, bytes.NewBufferString(values.Encode()))
 	if err != nil {
-		return nil, fmt.Errorf("cannot create telegram %s request: %w", method, err)
+		return nil, fmt.Errorf("cannot create telegram %s request: %w", method, invalidRequestURLCause(err))
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("telegram %s request failed: %w", method, err)
+		return nil, fmt.Errorf("telegram %s request failed: %w", method, redactRequestURL(err, method))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTelegramJSONResponseSize+1))
