@@ -993,6 +993,31 @@ func (e *LineEditor) Repaint() {
 	e.renderLocked()
 }
 
+// PrintAbove runs write, which prints whole lines to the terminal, above the live frame.
+//
+// WHAT:  Clears the frame, writes, and redraws it with the typed buffer and cursor kept.
+// WHY:   Output written into a live frame is erased by the next keystroke's render.
+// HOW:   Holds e.mu throughout so no keystroke render interleaves; write must not call editor methods.
+//
+//	Without a live frame write runs as is.
+func (e *LineEditor) PrintAbove(write func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.raw {
+		write()
+		return
+	}
+	var b strings.Builder
+	if e.lastCursorRow > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", e.lastCursorRow)
+	}
+	b.WriteString("\r\x1b[J")
+	fmt.Fprint(e.out, b.String())
+	write()
+	e.lastCursorRow = 0
+	e.renderLocked()
+}
+
 // eraseNotifyLineLocked removes the notify row after the frame has been ended.
 // The caller must hold e.mu.
 //

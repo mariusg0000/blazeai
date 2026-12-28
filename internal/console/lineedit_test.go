@@ -978,3 +978,34 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// TestOnSystemWhileTypingKeepsNotice verifies a notice arriving at the prompt is printed
+// above the frame, the typed draft is redrawn below it, and typing continues.
+func TestOnSystemWhileTypingKeepsNotice(t *testing.T) {
+	out := &syncBuffer{}
+	e, master := ptyEditor(t, out)
+	c := &Console{Out: out}
+	c.setEditor(e)
+	if _, err := master.Write([]byte("ab")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	done := startReadLine(e)
+	waitOutput(t, out, "ab")
+	c.OnSystem("update v9.9.9 installed, restart required")
+	after := out.String()
+	after = after[strings.LastIndex(after, "\r\x1b[J"):]
+	notice := strings.Index(after, "restart required")
+	if notice < 0 || !strings.Contains(after[notice:], "ab") {
+		t.Fatalf("notice not above the redrawn draft: %q", after)
+	}
+	if _, err := master.Write([]byte("c\r")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	if r := awaitReadLine(t, done); r.err != nil || r.line != "abc" {
+		t.Fatalf("ReadLine = %+v, want line abc", r)
+	}
+	// No later render may clear from a row above the notice.
+	if tail := out.String(); strings.Contains(tail[strings.LastIndex(tail, "restart required"):], "\x1b[1A") {
+		t.Fatalf("a later render moved above the notice: %q", tail)
+	}
+}

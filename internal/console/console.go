@@ -1294,10 +1294,17 @@ func (c *Console) OnSystem(message string) {
 	c.lockOutput()
 	defer c.unlockOutput()
 	c.ensureLineBreakBeforeBlock()
-	if c.writeJobNotice(message) {
+	write := func() {
+		if !c.writeJobNotice(message) {
+			fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "! "+message))
+		}
+	}
+	// Background notices (update check) arrive while the user types at the prompt.
+	if c.editor != nil {
+		c.editor.PrintAbove(write)
 		return
 	}
-	fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "! "+message))
+	write()
 }
 
 // writeJobNotice renders a background job notice as the header row of a wake turn.
@@ -2822,10 +2829,12 @@ func (c *Console) Run() error {
 // WHY:   LineEditor owns cursor movement, redraw, history, bracketed paste, and multiline display.
 // HOW:   Enter accepts the buffer; pasted newlines remain inside it.
 func (c *Console) runTTY() error {
-	c.editor = NewLineEditor(c.Out, os.Stdin, func() string { return userPrompt })
-	c.editor.SetSubmitStyle(c.userText)
-	c.editor.SetSubmitWidth(c.proseWidth)
-	defer func() { c.editor = nil }()
+	editor := NewLineEditor(c.Out, os.Stdin, func() string { return userPrompt })
+	editor.SetSubmitStyle(c.userText)
+	editor.SetSubmitWidth(c.proseWidth)
+	// Assigned under outMu: OnSystem reads it from the update-check goroutine.
+	c.setEditor(editor)
+	defer c.setEditor(nil)
 	if c.statusBarHeight() >= 3 {
 		c.editor.SetStatusLine(c.idleStatusLine)
 	}
@@ -2903,6 +2912,13 @@ func (c *Console) runTTY() error {
 		c.finishTurn(turnErr)
 		c.finishStatusBar()
 	}
+}
+
+// setEditor publishes the live line editor to goroutines that print while it reads.
+func (c *Console) setEditor(editor *LineEditor) {
+	c.outMu.Lock()
+	defer c.outMu.Unlock()
+	c.editor = editor
 }
 
 // finishTurn prints the outcome of one turn: an error line, or the abort notice
