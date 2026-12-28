@@ -25,5 +25,5 @@ Sources: `internal/session/session.go` (`Sanitize`)
 Sources: `internal/session/session.go`, `internal/runtime/runtime.go` (`nameSession`)
 
 ### [X] Usage report and cache identity
-`token-usage.json`: per-session aggregate per model (requests; prompt, completion, total, cached, cache_write, reasoning, uncached tokens; cache hits/misses/unknown; last_updated); temp + rename write; a parse error is an error, not a reset; for personal inspection only, never used for runtime decisions. `CacheKeyForSession` = SHA-256 of the session folder path: the prompt-cache and provider session identity, so filesystem details never reach providers.
+`token-usage.json`: per-session aggregate per model (requests; prompt, completion, total, cached, cache_write, reasoning, uncached tokens; cache hits/misses/unknown; last_updated); temp + rename write; a parse error is an error, not a reset; for personal inspection only, never used for runtime decisions. `CacheKeyForSession` hashes the folder path with SHA-256 after removing the auto-naming slug from a random main-session folder name. The prompt-cache and provider session identity stays stable across auto-naming and resume without exposing filesystem details. Other folder names are hashed unchanged.
 Sources: `internal/session/usage.go`

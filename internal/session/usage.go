@@ -126,9 +126,14 @@ type UsageData struct {
 
 // CacheKeyForSession returns a stable, non-sensitive cache key for a session folder.
 //
-// WHAT: Produces the prompt-cache identity used for all model requests in this session.
-// HOW:  Hashes the folder path so the provider never receives local filesystem details.
+// WHAT: Produces a prompt-cache identity stable across main-session folder renames and resume.
+// HOW:  Hashes the path with a random main-session name reduced to its prefix, hiding filesystem details.
 func CacheKeyForSession(folder string) string {
+	dir, base := filepath.Split(folder)
+	prefix := sessionBaseRe.FindString(base)
+	if prefix != "" && (len(base) == len(prefix) || base[len(prefix)] == '-') {
+		folder = dir + prefix
+	}
 	sum := sha256.Sum256([]byte(folder))
 	return hex.EncodeToString(sum[:])
 }
