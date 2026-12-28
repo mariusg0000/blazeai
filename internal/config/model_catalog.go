@@ -52,13 +52,14 @@ type RemoteModelCatalog struct {
 //
 //	placeholder), and SessionHeader are published metadata for other consumers.
 //
-// HOW:   Endpoints and SessionHeader are composed into ModelDefinition;
+// HOW:   Endpoints, SessionHeader, and ClientVersion are composed into ModelDefinition;
 //
 //	Title remains display metadata only.
 type CatalogProvider struct {
 	Title           string                   `json:"title,omitempty"`
 	Endpoints       map[string]string        `json:"endpoints,omitempty"`
 	SessionHeader   string                   `json:"session_header,omitempty"`
+	ClientVersion   string                   `json:"client_version,omitempty"`
 	AuthType        string                   `json:"auth_type"`
 	DefaultProtocol string                   `json:"default_protocol"`
 	OpenAIChat      *CatalogChatOptions      `json:"openai_chat,omitempty"`
@@ -307,6 +308,7 @@ func catalogModelDefinition(providerName string, provider CatalogProvider, model
 	}
 	definition.Endpoint = endpoint
 	definition.SessionHeader = provider.SessionHeader
+	definition.ClientVersion = provider.ClientVersion
 	if err := validateModelAdapterDefinition(pattern, definition, &synthetic); err != nil {
 		return ModelDefinition{}, err
 	}

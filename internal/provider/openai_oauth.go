@@ -26,16 +26,15 @@ import (
 
 const (
 	// ChatGPTOAuthProviderName is the persisted provider id for ChatGPT OAuth.
-	ChatGPTOAuthProviderName  = "openai-chatgpt-oauth"
-	ChatGPTModelPrefix        = "openai-gpt"
-	chatGPTOAuthIssuer        = "https://auth.openai.com"
-	chatGPTCodexBaseEndpoint  = "https://chatgpt.com/backend-api/codex"
-	chatGPTCodexEndpoint      = chatGPTCodexBaseEndpoint + "/responses"
-	chatGPTCodexClientVersion = "0.144.0"
-	chatGPTCodexLiteHeader    = "x-openai-internal-codex-responses-lite"
-	chatGPTOAuthClientID      = "app_EMoamEEZ73f0CkXaXp7hrann"
-	chatGPTOAuthPort          = 1455
-	chatGPTOAuthTimeout       = 5 * time.Minute
+	ChatGPTOAuthProviderName = "openai-chatgpt-oauth"
+	ChatGPTModelPrefix       = "openai-gpt"
+	chatGPTOAuthIssuer       = "https://auth.openai.com"
+	chatGPTCodexBaseEndpoint = "https://chatgpt.com/backend-api/codex"
+	chatGPTCodexEndpoint     = chatGPTCodexBaseEndpoint + "/responses"
+	chatGPTCodexLiteHeader   = "x-openai-internal-codex-responses-lite"
+	chatGPTOAuthClientID     = "app_EMoamEEZ73f0CkXaXp7hrann"
+	chatGPTOAuthPort         = 1455
+	chatGPTOAuthTimeout      = 5 * time.Minute
 	// oauthTokenBodyLimit bounds token-endpoint responses decoded by oauthPost.
 	oauthTokenBodyLimit = 1 << 20
 )
@@ -50,8 +49,8 @@ func chatGPTCodexBaseURL(endpoint string) string {
 	return strings.TrimSuffix(base, "/responses")
 }
 
-func chatGPTCodexUserAgent() string {
-	return fmt.Sprintf("codex_cli_rs/%s", chatGPTCodexClientVersion)
+func chatGPTCodexUserAgent(clientVersion string) string {
+	return "codex_cli_rs/" + clientVersion
 }
 
 // ChatGPTProvider returns the config entry used by the console OAuth flow.

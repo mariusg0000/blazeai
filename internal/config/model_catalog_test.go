@@ -90,6 +90,9 @@ func TestPublishedModelCatalog(t *testing.T) {
 			if definition.SessionHeader != catalogProvider.SessionHeader {
 				t.Errorf("%s/%s session_header = %q, want %q", providerName, modelID, definition.SessionHeader, catalogProvider.SessionHeader)
 			}
+			if definition.ClientVersion != catalogProvider.ClientVersion || (catalogProvider.AuthType == "oauth") != (definition.ClientVersion != "") {
+				t.Errorf("%s/%s client_version = %q, catalog %q", providerName, modelID, definition.ClientVersion, catalogProvider.ClientVersion)
+			}
 			if definition.Capabilities.Tools != *catalogModel.Tools || definition.Capabilities.Reasoning != *catalogModel.Reasoning {
 				t.Errorf("%s/%s capabilities = %+v, want tools=%v reasoning=%v", providerName, modelID, definition.Capabilities, *catalogModel.Tools, *catalogModel.Reasoning)
 			}

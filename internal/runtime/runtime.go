@@ -1238,20 +1238,23 @@ func (a *Agent) SetWorkDir(dir string) error {
 	return nil
 }
 
-// ListProviderModels fetches the model IDs of a configured provider for a selection menu.
+// ListProviderModels returns the model IDs of a configured provider for a selection menu.
 //
-// WHAT:  Ordered by provider.SortModelIDs for every provider, ChatGPT accounts included.
+// WHAT:  Catalog providers list their catalog models without a request; local and custom
+//
+//	providers list the endpoint's models. Ordered by provider.SortModelIDs.
 func (a *Agent) ListProviderModels(providerName string) ([]string, error) {
+	if p := a.Config.ProviderByName(providerName); p != nil {
+		if models, ok := a.Config.CatalogModelNames(*p); ok {
+			provider.SortModelIDs(models)
+			return models, nil
+		}
+	}
 	client, err := provider.NewClientForProvider(a.Config, providerName)
 	if err != nil {
 		return nil, err
 	}
-	models, err := client.ListModels(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	provider.SortModelIDs(models)
-	return models, nil
+	return client.ListModels(context.Background())
 }
 
 // NextFavoriteModel cycles to the next model in FavoriteModels and applies it.

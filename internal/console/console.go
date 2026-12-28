@@ -3389,9 +3389,8 @@ func (c *Console) connectModel() error {
 
 // interactiveSelectModel runs the interactive provider→model selection flow.
 //
-// WHAT:  Prompts user to select a provider, fetches its models, then selects one.
-// WHY:   /model without args on TTY should let the user pick from live provider data.
-// HOW:   Two Pick steps: providers → models from endpoint, then SetModel and persist the new default model.
+// WHAT:  Prompts user to select a provider, lists its models, then selects one.
+// HOW:   Two Pick steps: providers → models, then SetModel and persist the new default model.
 // RETURNS: error if any step fails or persisting the new default model fails; nil when the user cancels.
 func (c *Console) interactiveSelectModel() error {
 	providers := c.Agent.Config.Providers
@@ -3416,9 +3415,9 @@ func (c *Console) interactiveSelectModel() error {
 		return err
 	}
 	selectedProvider := providers[idx]
-	// Step 2: fetch models from the provider endpoint.
+	// Step 2: list the provider's models (catalog, or the endpoint of a local or custom provider).
 	fmt.Fprintln(c.Out)
-	fmt.Fprintln(c.Out, c.color(colorDim, "Fetching models from "+selectedProvider.Name+"…"))
+	fmt.Fprintln(c.Out, c.color(colorDim, "Loading models of "+selectedProvider.Name+"…"))
 	models, err := c.Agent.ListProviderModels(selectedProvider.Name)
 	if err != nil {
 		return fmt.Errorf("cannot list models: %w", err)

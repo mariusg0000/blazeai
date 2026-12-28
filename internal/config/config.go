@@ -86,14 +86,16 @@ const NoAuthType = "none"
 
 // ModelDefinition declares the protocol, capabilities, and protocol variant for one model.
 type ModelDefinition struct {
-	Protocol        string             `json:"protocol"`
-	Capabilities    ModelCapabilities  `json:"capabilities"`
-	ReasoningLevels []string           `json:"reasoning_levels,omitempty"`
-	Endpoint        string             `json:"endpoint,omitempty"`
-	SessionHeader   string             `json:"session_header,omitempty"`
-	OpenAIChat      *OpenAIChatVariant `json:"openai_chat,omitempty"`
-	Responses       *ResponsesVariant  `json:"responses,omitempty"`
-	Anthropic       *AnthropicVariant  `json:"anthropic,omitempty"`
+	Protocol        string            `json:"protocol"`
+	Capabilities    ModelCapabilities `json:"capabilities"`
+	ReasoningLevels []string          `json:"reasoning_levels,omitempty"`
+	Endpoint        string            `json:"endpoint,omitempty"`
+	SessionHeader   string            `json:"session_header,omitempty"`
+	// ClientVersion is the Codex client version sent to the ChatGPT backend; required by requests with OAuth.
+	ClientVersion string             `json:"client_version,omitempty"`
+	OpenAIChat    *OpenAIChatVariant `json:"openai_chat,omitempty"`
+	Responses     *ResponsesVariant  `json:"responses,omitempty"`
+	Anthropic     *AnthropicVariant  `json:"anthropic,omitempty"`
 	// IdleTimeoutSeconds is the per-model replacement for the provider response-header
 	// wait and stream idle limit.
 	// WHAT: Positive seconds; omitted (0) keeps the built-in provider timeouts.
@@ -965,6 +967,11 @@ func validateModelDefinitionEndpoint(pattern string, definition ModelDefinition)
 			return fmt.Errorf("model adapter %q: invalid session_header %q", pattern, definition.SessionHeader)
 		}
 	}
+	if strings.ContainsFunc(definition.ClientVersion, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return fmt.Errorf("model adapter %q: invalid client_version %q", pattern, definition.ClientVersion)
+	}
 	return nil
 }
 
@@ -1321,6 +1328,35 @@ func matchModelAdapter(adapters map[string]ModelDefinition, modelID string) (Mod
 		}
 	}
 	return resolved, longestPrefix >= 0
+}
+
+// CatalogModelNames lists the bare model names of a provider known to the remote catalog.
+//
+// WHAT:  Catalog models plus exact user adapters of the same upstream, unsorted.
+// RETURNS: false when no catalog is loaded or it has no entry for the provider's upstream.
+func (c *Config) CatalogModelNames(p Provider) ([]string, bool) {
+	if c.RemoteCatalog == nil {
+		return nil, false
+	}
+	upstream := p.EffectiveUpstream()
+	entry, ok := c.RemoteCatalog.Providers[upstream]
+	if !ok {
+		return nil, false
+	}
+	names := make([]string, 0, len(entry.Models))
+	for name := range entry.Models {
+		names = append(names, name)
+	}
+	for pattern := range c.AdapterCatalog.Adapters {
+		name, ok := strings.CutPrefix(pattern, upstream+"/")
+		if !ok || strings.Contains(name, "*") {
+			continue
+		}
+		if _, listed := entry.Models[name]; !listed {
+			names = append(names, name)
+		}
+	}
+	return names, true
 }
 
 // SplitModelID separates a provider/model_name identifier into its parts.

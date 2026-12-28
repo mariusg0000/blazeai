@@ -116,6 +116,10 @@ type chatGPTResponseError struct {
 // Responses variant; onContent/onReasoning/onPhase — streaming callbacks.
 // RETURNS: *Response — accumulated output; error on transport, auth, or parsing failure.
 func (c *Client) streamChatGPT(ctx context.Context, requestBody chatGPTResponsesRequest, lite bool, onContent func(string), onReasoning func(string), onPhase func(StreamPhase)) (*Response, error) {
+	clientVersion := c.modelRef.Definition.ClientVersion
+	if clientVersion == "" {
+		return nil, fmt.Errorf("model %s has no client_version in its model adapter; run blazeai -sync-models to update the model catalog", c.modelRef.ID)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -149,11 +153,11 @@ func (c *Client) streamChatGPT(ctx context.Context, requestBody chatGPTResponses
 	request.Header.Set("Accept", "text/event-stream")
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Originator", "codex_cli_rs")
-	request.Header.Set("User-Agent", chatGPTCodexUserAgent())
+	request.Header.Set("User-Agent", chatGPTCodexUserAgent(clientVersion))
 	request.Header.Set("OpenAI-Beta", "responses=experimental")
 	if lite {
 		request.Header.Set(chatGPTCodexLiteHeader, "true")
-		request.Header.Set("version", chatGPTCodexClientVersion)
+		request.Header.Set("version", clientVersion)
 	}
 	if c.OAuth != nil && c.OAuth.AccountID != "" {
 		request.Header.Set("ChatGPT-Account-Id", c.OAuth.AccountID)

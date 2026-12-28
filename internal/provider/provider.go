@@ -369,19 +369,6 @@ func NewClientRaw(endpoint, apiKey string) *Client {
 	}
 }
 
-// NewOAuthClientRaw creates a ChatGPT OAuth client before a config exists.
-// Used during first-run setup to discover the account's live Codex models.
-func NewOAuthClientRaw(endpoint string, credential config.OAuthCredential) *Client {
-	return &Client{
-		Endpoint:      endpoint,
-		AuthType:      config.OAuthAuthType,
-		OAuth:         &credential,
-		HTTP:          newHTTPClient(providerResponseHeaderTimeout),
-		idleTimeout:   providerStreamIdleTimeout,
-		headerTimeout: providerResponseHeaderTimeout,
-	}
-}
-
 // newHTTPClient builds the provider HTTP client with startup timeouts that are
 // safe for long-running SSE streams.
 //
@@ -434,11 +421,11 @@ type modelsResponse struct {
 // WHAT:  Fetches the model list from the provider's /models endpoint.
 // WHY:   First-run setup presents available models to the user for selection.
 // HOW:   GET {endpoint}/models with Authorization header, parse JSON response.
-// RETURNS: []string — model IDs ordered by SortModelIDs, except for ChatGPT accounts,
-// which keep the service order because connect takes the first usable model; error if the request or parse fails.
+// RETURNS: []string — model IDs ordered by SortModelIDs; error if the request or parse fails,
+// or for ChatGPT accounts, whose models come only from the model catalog.
 func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 	if c.AuthType == config.OAuthAuthType {
-		return c.listChatGPTModels(ctx)
+		return nil, fmt.Errorf("models of provider %s come from the model catalog, which is not loaded or has no entry for it", c.providerName)
 	}
 	url := strings.TrimRight(c.Endpoint, "/") + "/models"
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
@@ -483,64 +470,6 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 func SortModelIDs(ids []string) {
 	key := func(id string) string { return strings.ToLower(strings.ReplaceAll(id, "/", "\x00")) }
 	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(key(a), key(b)) })
-}
-
-type chatGPTModelEntry struct {
-	Slug string `json:"slug"`
-}
-
-type chatGPTModelsResponse struct {
-	Models []chatGPTModelEntry `json:"models"`
-}
-
-// listChatGPTModels retrieves the account-scoped Codex model catalog.
-//
-// WHAT: Fetches model slugs from the ChatGPT Codex /models endpoint.
-// WHY: The account's entitlement, not a local catalog, determines which model IDs work.
-// HOW: Sends the OAuth bearer token and account ID, then parses models[].slug.
-func (c *Client) listChatGPTModels(ctx context.Context) ([]string, error) {
-	token, err := c.oauthAccessToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	endpoint := chatGPTCodexBaseURL(c.Endpoint) + "/models?client_version=" + chatGPTCodexClientVersion
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, fmt.Errorf("cannot create ChatGPT models request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Originator", "codex_cli_rs")
-	req.Header.Set("User-Agent", chatGPTCodexUserAgent())
-	if c.OAuth != nil && c.OAuth.AccountID != "" {
-		req.Header.Set("ChatGPT-Account-ID", c.OAuth.AccountID)
-	}
-
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("ChatGPT models request failed: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, err := readErrorExcerpt(resp.Body)
-		if err != nil {
-			return nil, fmt.Errorf("ChatGPT models returned status %d: cannot read error response body: %w", resp.StatusCode, err)
-		}
-		return nil, &RequestRejectedError{StatusCode: resp.StatusCode, Body: body, displayPrefix: "ChatGPT models"}
-	}
-
-	var result chatGPTModelsResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, providerModelsBodyLimit)).Decode(&result); err != nil {
-		return nil, fmt.Errorf("cannot parse ChatGPT models response: %w", err)
-	}
-	models := make([]string, 0, len(result.Models))
-	for _, model := range result.Models {
-		if model.Slug != "" {
-			models = append(models, model.Slug)
-		}
-	}
-	return models, nil
 }
 
 // streamOptions controls what additional data is included in the streaming response.

@@ -30,7 +30,7 @@ POST `{endpoint}/responses` with bearer auth, JSON content type, `Accept: text/e
 Sources: `internal/provider/openai_responses_api.go`
 
 ### [X] ChatGPT Responses (OAuth, Codex)
-Endpoint `https://chatgpt.com/backend-api/codex` (+`/responses`); headers Originator/User-Agent `codex_cli_rs 0.144.0`, `OpenAI-Beta: responses=experimental`, `ChatGPT-Account-Id`. Normal request: `tool_choice` auto, `parallel_tool_calls` true, `store` false, include `reasoning.encrypted_content`, text verbosity low, system messages as instructions. The lite variant (`responses.lite` from the catalog) adds the lite header and version, `parallel_tool_calls` false, reasoning context `all_turns`, and tools/instructions as developer input items. Access token refresh is mutex-serialized, reused until 30 s before expiry, preserves id/refresh/account ids, and persists through `OAuthStore`.
+Endpoint `https://chatgpt.com/backend-api/codex` (+`/responses`); headers Originator/User-Agent `codex_cli_rs/<client_version>` (catalog `client_version`; missing is an error before any request), `OpenAI-Beta: responses=experimental`, `ChatGPT-Account-Id`. Normal request: `tool_choice` auto, `parallel_tool_calls` true, `store` false, include `reasoning.encrypted_content`, text verbosity low, system messages as instructions. The lite variant (`responses.lite` from the catalog) adds the lite header and version, `parallel_tool_calls` false, reasoning context `all_turns`, and tools/instructions as developer input items. Access token refresh is mutex-serialized, reused until 30 s before expiry, preserves id/refresh/account ids, and persists through `OAuthStore`.
 Sources: `internal/provider/openai_responses.go`
 
 ### [X] Responses reasoning replay

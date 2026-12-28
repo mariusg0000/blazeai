@@ -385,7 +385,8 @@ func keyServer(t *testing.T, key string) *httptest.Server {
 }
 
 func catalogTestProvider(endpoint string) config.CatalogProvider {
-	return config.CatalogProvider{Endpoints: map[string]string{"openai-chat": endpoint}, DefaultProtocol: "openai-chat", AuthType: "api_key"}
+	return config.CatalogProvider{Endpoints: map[string]string{"openai-chat": endpoint}, DefaultProtocol: "openai-chat", AuthType: "api_key",
+		Models: map[string]config.CatalogModel{"cat-b": {}, "cat-a": {}}}
 }
 
 func catalogConfig(endpoint string) *config.Config {
@@ -410,13 +411,13 @@ func TestCatalogAPIKeyNewAndReplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "acme/alpha" {
+	if id != "acme/cat-a" { // catalog models, not the ones the endpoint lists
 		t.Fatalf("id = %q", id)
 	}
 	if p := cfg.ProviderByName("acme"); p == nil || p.APIKey != "k1" {
 		t.Fatalf("provider = %+v", p)
 	}
-	if len(cfg.FavoriteModels) != 1 || cfg.FavoriteModels[0] != "acme/alpha" {
+	if len(cfg.FavoriteModels) != 1 || cfg.FavoriteModels[0] != "acme/cat-a" {
 		t.Fatalf("favorites = %v", cfg.FavoriteModels)
 	}
 
@@ -434,6 +435,10 @@ func TestCatalogAPIKeyNewAndReplace(t *testing.T) {
 	}
 	if cfg.ProviderByName("acme").APIKey != "k2" || len(cfg.Providers) != 1 {
 		t.Fatalf("providers = %+v", cfg.Providers)
+	}
+	// A key the endpoint rejects is not saved.
+	if _, _, err = run(t, cfg, "1", "1", "y", "wrong"); err == nil || !strings.Contains(err.Error(), "cannot check API key") || cfg.ProviderByName("acme").APIKey != "k2" {
+		t.Fatalf("err=%v providers=%+v", err, cfg.Providers)
 	}
 }
 

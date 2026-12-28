@@ -1,6 +1,6 @@
 // catalog.go — catalog and custom endpoint paths of the connect flow.
 // Purpose: connect a catalog provider (API key or ChatGPT OAuth) or a custom endpoint.
-// Integration: internal/provider (listing, OAuth), internal/config (catalog, save).
+// Integration: internal/provider (key check, custom listing, OAuth), internal/config (catalog models, save).
 package connect
 
 import (
@@ -114,10 +114,15 @@ func runCatalog(ctx context.Context, cfg *config.Config, p Prompter) (string, er
 	if err != nil {
 		return "", err
 	}
-	models, err := listModelsWithKey(p, selected.Endpoint, key)
-	if err != nil {
-		return "", err
+	p.Print("Checking API key…")
+	if _, err := provider.NewClientRaw(selected.Endpoint, key).ListModels(ctx); err != nil {
+		return "", fmt.Errorf("cannot check API key: %w", err)
 	}
+	models, ok := cfg.CatalogModelNames(selected)
+	if !ok {
+		return "", fmt.Errorf("the model catalog has no entry for provider %q", selected.Name)
+	}
+	provider.SortModelIDs(models)
 	mi, err := choose(p, "Model", models)
 	if err != nil {
 		return "", err
@@ -181,7 +186,8 @@ func runCustom(cfg *config.Config, p Prompter) (string, error) {
 	return finish(cfg, name+"/"+models[mi])
 }
 
-// runChatGPT authenticates a ChatGPT OAuth account and favorites all its models.
+// runChatGPT authenticates a ChatGPT OAuth account, favorites all its catalog models,
+// and returns the one the user picks.
 func runChatGPT(ctx context.Context, cfg *config.Config, p Prompter) (string, error) {
 	accountName, err := selectChatGPTAccount(cfg, p)
 	if err != nil {
@@ -199,42 +205,25 @@ func runChatGPT(ctx context.Context, cfg *config.Config, p Prompter) (string, er
 		return "", fmt.Errorf("ChatGPT provider %q was not installed", accountName)
 	}
 	prefix := installed.ModelPrefix()
-	client, err := provider.NewClientForProvider(cfg, accountName)
+	models, ok := cfg.CatalogModelNames(*installed)
+	if !ok {
+		return "", fmt.Errorf("the model catalog has no entry for provider %q", accountName)
+	}
+	provider.SortModelIDs(models)
+	mi, err := choose(p, "Model", models)
 	if err != nil {
 		return "", err
 	}
-	models, err := client.ListModels(ctx)
-	if err != nil {
-		return "", fmt.Errorf("cannot retrieve ChatGPT models: %w", err)
-	}
-	if len(models) == 0 {
-		return "", errors.New("ChatGPT provider returned no models")
-	}
-	var skipped []string
-	firstResolvable := ""
 	for _, model := range models {
 		modelID := prefix + "/" + model
-		if _, err := cfg.ResolveModelAdapter(modelID); err != nil {
-			skipped = append(skipped, model)
-			continue
-		}
 		if err := cfg.AddFavorite(modelID); err != nil {
 			return "", fmt.Errorf("cannot save ChatGPT model %q: %w", modelID, err)
 		}
-		if firstResolvable == "" {
-			firstResolvable = modelID
-		}
-	}
-	if firstResolvable == "" {
-		return "", fmt.Errorf("no ChatGPT models could be resolved: %s", strings.Join(skipped, ", "))
-	}
-	if len(skipped) > 0 {
-		p.Print(fmt.Sprintf("Skipped %d ChatGPT model(s) with no adapter: %s", len(skipped), strings.Join(skipped, ", ")))
 	}
 	if err := cfg.Save(); err != nil {
 		return "", fmt.Errorf("cannot save ChatGPT provider: %w", err)
 	}
-	return firstResolvable, nil
+	return prefix + "/" + models[mi], nil
 }
 
 // selectChatGPTAccount resolves which ChatGPT OAuth account receives the credential.

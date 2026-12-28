@@ -71,9 +71,10 @@ func TestStreamChatGPTParsesTextToolCallAndUsage(t *testing.T) {
 		idleTimeout: providerStreamIdleTimeout,
 		Model:       "gpt-5.4",
 		modelRef: ModelReference{ID: "chatgpt/gpt-5.4", Name: "gpt-5.4", Definition: config.ModelDefinition{
-			Protocol:     config.ProtocolOpenAIResponses,
-			Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false},
-			Responses:    &config.ResponsesVariant{Lite: false},
+			Protocol:      config.ProtocolOpenAIResponses,
+			ClientVersion: "1.2.3",
+			Capabilities:  config.ModelCapabilities{Tools: true, Reasoning: false},
+			Responses:     &config.ResponsesVariant{Lite: false},
 		}},
 		protocol:       openAIResponsesProtocol{},
 		PromptCacheKey: "blazeai-session-key",
@@ -147,8 +148,8 @@ func TestStreamChatGPTParsesTextToolCallAndUsage(t *testing.T) {
 	if requested.Header.Get("Authorization") != "Bearer access-token" {
 		t.Errorf("Authorization = %q", requested.Header.Get("Authorization"))
 	}
-	if requested.Header.Get("User-Agent") != chatGPTCodexUserAgent() {
-		t.Errorf("User-Agent = %q, want %q", requested.Header.Get("User-Agent"), chatGPTCodexUserAgent())
+	if requested.Header.Get("User-Agent") != "codex_cli_rs/1.2.3" {
+		t.Errorf("User-Agent = %q, want %q", requested.Header.Get("User-Agent"), "codex_cli_rs/1.2.3")
 	}
 	if requested.Header.Get("ChatGPT-Account-Id") != "acct_1" {
 		t.Errorf("ChatGPT-Account-Id = %q", requested.Header.Get("ChatGPT-Account-Id"))
@@ -179,9 +180,10 @@ func TestStreamChatGPTAddsResponsesLiteHeaderForGPT56(t *testing.T) {
 		idleTimeout: providerStreamIdleTimeout,
 		Model:       "gpt-5.6-luna",
 		modelRef: ModelReference{ID: "chatgpt/gpt-5.6-luna", Name: "gpt-5.6-luna", Definition: config.ModelDefinition{
-			Protocol:     config.ProtocolOpenAIResponses,
-			Capabilities: config.ModelCapabilities{Tools: true, Reasoning: false},
-			Responses:    &config.ResponsesVariant{Lite: true},
+			Protocol:      config.ProtocolOpenAIResponses,
+			ClientVersion: "1.2.3",
+			Capabilities:  config.ModelCapabilities{Tools: true, Reasoning: false},
+			Responses:     &config.ResponsesVariant{Lite: true},
 		}},
 		protocol: openAIResponsesProtocol{},
 		AuthType: config.OAuthAuthType,
@@ -228,8 +230,8 @@ func TestStreamChatGPTAddsResponsesLiteHeaderForGPT56(t *testing.T) {
 	if requested.Header.Get(chatGPTCodexLiteHeader) != "true" {
 		t.Errorf("%s = %q, want true", chatGPTCodexLiteHeader, requested.Header.Get(chatGPTCodexLiteHeader))
 	}
-	if requested.Header.Get("version") != chatGPTCodexClientVersion {
-		t.Errorf("version = %q, want %q", requested.Header.Get("version"), chatGPTCodexClientVersion)
+	if requested.Header.Get("version") != "1.2.3" {
+		t.Errorf("version = %q, want %q", requested.Header.Get("version"), "1.2.3")
 	}
 }
 
@@ -245,8 +247,9 @@ func TestStreamChatGPTRejectedErrorStatuses(t *testing.T) {
 			client := &Client{
 				idleTimeout: providerStreamIdleTimeout,
 				modelRef: ModelReference{ID: "chatgpt/gpt-5.4", Name: "gpt-5.4", Definition: config.ModelDefinition{
-					Protocol:  config.ProtocolOpenAIResponses,
-					Responses: &config.ResponsesVariant{Lite: false},
+					Protocol:      config.ProtocolOpenAIResponses,
+					ClientVersion: "1.2.3",
+					Responses:     &config.ResponsesVariant{Lite: false},
 				}},
 				protocol: openAIResponsesProtocol{},
 				AuthType: config.OAuthAuthType,
@@ -602,5 +605,20 @@ func TestResponsesAssistantTextBeforeFunctionCallAllPaths(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestStreamChatGPTRequiresClientVersion verifies a missing client_version stops before any request.
+func TestStreamChatGPTRequiresClientVersion(t *testing.T) {
+	client := &Client{
+		modelRef: ModelReference{ID: "openai-gpt/m"},
+		HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			t.Errorf("unexpected request %s", r.URL)
+			return nil, errors.New("unexpected request")
+		})},
+	}
+	_, err := client.streamChatGPT(context.Background(), chatGPTResponsesRequest{}, false, nil, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "model openai-gpt/m has no client_version") {
+		t.Fatalf("streamChatGPT() error = %v, want missing client_version", err)
 	}
 }

@@ -1315,6 +1315,24 @@ func TestListProviderModels(t *testing.T) {
 	}
 }
 
+// TestListProviderModelsFromCatalog verifies catalog providers list catalog models and exact
+// user adapters of their upstream, sorted, without contacting the endpoint.
+func TestListProviderModelsFromCatalog(t *testing.T) {
+	cfg := config.Default()
+	cfg.Providers = []config.Provider{{Name: "work", Upstream: "acme", Endpoint: "http://127.0.0.1:1", AuthType: config.OAuthAuthType}}
+	cfg.RemoteCatalog = &config.RemoteModelCatalog{Providers: map[string]config.CatalogProvider{
+		"acme": {Models: map[string]config.CatalogModel{"c": {}, "a": {}}},
+	}}
+	cfg.AdapterCatalog.Adapters = map[string]config.ModelDefinition{"acme/b": {}, "acme/a": {}, "acme/*": {}, "other/x": {}}
+	models, err := (&Agent{Config: cfg}).ListProviderModels("work")
+	if err != nil {
+		t.Fatalf("ListProviderModels() error: %v", err)
+	}
+	if got := strings.Join(models, " "); got != "a b c" {
+		t.Errorf("ListProviderModels() = %q, want \"a b c\"", got)
+	}
+}
+
 // TestListProviderModelsNotFound verifies error for unknown provider.
 func TestListProviderModelsNotFound(t *testing.T) {
 	agent, _, _ := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {})

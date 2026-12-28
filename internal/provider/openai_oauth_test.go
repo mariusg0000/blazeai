@@ -3,6 +3,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,52 +70,18 @@ func TestChatGPTProviderSetsCanonicalIdentity(t *testing.T) {
 	}
 }
 
-func TestListChatGPTModelsUsesLiveAccountCatalog(t *testing.T) {
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("Listen() error = %v", err)
-	}
-	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/backend-api/codex/models" {
-			t.Errorf("request = %s %s, want GET /backend-api/codex/models", r.Method, r.URL.Path)
-		}
-		if r.URL.Query().Get("client_version") != chatGPTCodexClientVersion {
-			t.Errorf("client_version = %q, want %q", r.URL.Query().Get("client_version"), chatGPTCodexClientVersion)
-		}
-		if r.Header.Get("Authorization") != "Bearer access-token" {
-			t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
-		}
-		if r.Header.Get("User-Agent") != chatGPTCodexUserAgent() {
-			t.Errorf("User-Agent = %q, want %q", r.Header.Get("User-Agent"), chatGPTCodexUserAgent())
-		}
-		if r.Header.Get("ChatGPT-Account-ID") != "acct_1" {
-			t.Errorf("ChatGPT-Account-ID = %q", r.Header.Get("ChatGPT-Account-ID"))
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-live-b"},{"slug":""},{"slug":"gpt-live-a"}]}`))
-	})}}
-	server.Start()
-	defer server.Close()
-
+// TestListModelsRejectsChatGPTAccounts verifies ChatGPT models are never requested from the service.
+func TestListModelsRejectsChatGPTAccounts(t *testing.T) {
 	client := &Client{
-		Endpoint: server.URL + "/backend-api/codex/responses",
-		AuthType: config.OAuthAuthType,
-		OAuth: &config.OAuthCredential{
-			AccessToken:  "access-token",
-			RefreshToken: "refresh-token",
-			ExpiresAt:    time.Now().Add(time.Hour).UnixMilli(),
-			AccountID:    "acct_1",
-		},
-		HTTP: server.Client(),
+		AuthType:     config.OAuthAuthType,
+		providerName: "work",
+		HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			t.Errorf("unexpected request %s", r.URL)
+			return nil, errors.New("unexpected request")
+		})},
 	}
-
-	models, err := client.ListModels(context.Background())
-	if err != nil {
-		t.Fatalf("ListModels() error: %v", err)
-	}
-	want := []string{"gpt-live-b", "gpt-live-a"} // service order
-	if !reflect.DeepEqual(models, want) {
-		t.Errorf("ListModels() = %v, want %v", models, want)
+	if _, err := client.ListModels(context.Background()); err == nil || !strings.Contains(err.Error(), "models of provider work come from the model catalog") {
+		t.Fatalf("ListModels() error = %v, want model catalog error", err)
 	}
 }
 

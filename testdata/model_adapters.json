@@ -6,6 +6,7 @@
       "auth_type": "oauth",
       "default_protocol": "openai-responses",
       "title": "Codex (ChatGPT)",
+      "client_version": "0.180.0",
       "endpoints": {
         "openai-responses": "https://chatgpt.com/backend-api/codex"
       },
