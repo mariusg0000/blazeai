@@ -542,17 +542,22 @@ func statusRows(lines []string, height, n int) string {
 
 // statusPinSequence builds the DECSTBM sequence pinning lines to the bottom rows.
 //
-// WHAT:  Saves the cursor, restricts scrolling to the rows above the block, clears
-// the old and new block rows, paints lines there without a newline, restores the cursor.
+// WHAT:  Saves the cursor, resets the scroll region, clears the old and new
+// block rows and paints lines there without a newline, restricts scrolling to
+// the rows above the block, restores the cursor.
+// WHY:   Painting with the region reset (full screen) lets CUP reach the true
+// last rows; VTE clamps CUP to the region bottom, so an active region would
+// be painted over the output line instead.
 // PARAMS: lines — block rows top to bottom (bar then job rows); prevRows — rows of the previous block.
 func statusPinSequence(lines []string, height, prevRows int) string {
-	return "\x1b7" + fmt.Sprintf("\x1b[1;%dr", height-len(lines)) +
-		statusRows(lines, height, max(len(lines), prevRows)) + "\x1b8"
+	return "\x1b7\x1b[r" + statusRows(lines, height, max(len(lines), prevRows)) +
+		fmt.Sprintf("\x1b[1;%dr", height-len(lines)) + "\x1b8"
 }
 
 // statusRefreshSequence builds the repaint of an already pinned block.
 func statusRefreshSequence(lines []string, height int) string {
-	return "\x1b7" + statusRows(lines, height, len(lines)) + "\x1b8"
+	return "\x1b7\x1b[r" + statusRows(lines, height, len(lines)) +
+		fmt.Sprintf("\x1b[1;%dr", height-len(lines)) + "\x1b8"
 }
 
 // statusUnpinSequence builds the teardown: reset the scroll region and clear

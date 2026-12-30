@@ -237,8 +237,8 @@ func TestPinReservesBlockRows(t *testing.T) {
 	if c.barRows != 3 {
 		t.Fatalf("barRows = %d, want 3", c.barRows)
 	}
-	if !strings.HasPrefix(out.String(), "\x1bD\x1bD\x1bD\x1b[3A\x1b7\x1b[1;21r") {
-		t.Fatalf("pin output lacks reservation before region: %q", out.String())
+	if !strings.HasPrefix(out.String(), "\x1bD\x1bD\x1bD\x1b[3A\x1b7\x1b[r") || !strings.HasSuffix(out.String(), "\x1b[1;21r\x1b8") {
+		t.Fatalf("pin output lacks reservation, region reset, or region after paint: %q", out.String())
 	}
 	if strings.HasSuffix(out.String(), "\x1b[1A\n") {
 		t.Fatalf("pin output kept the old up-and-newline workaround: %q", out.String())
@@ -264,8 +264,8 @@ func TestRefreshGrowthReservesRows(t *testing.T) {
 	if c.barRows != 3 {
 		t.Fatalf("grown barRows = %d, want 3", c.barRows)
 	}
-	if !strings.HasPrefix(out.String(), "\x1bD\x1bD\x1b[2A\x1b7\x1b[1;21r") {
-		t.Fatalf("growth output lacks reservation for two rows before region: %q", out.String())
+	if !strings.HasPrefix(out.String(), "\x1bD\x1bD\x1b[2A\x1b7\x1b[r") || !strings.HasSuffix(out.String(), "\x1b[1;21r\x1b8") {
+		t.Fatalf("growth output lacks reservation for two rows, region reset, or region after paint: %q", out.String())
 	}
 
 	out.Reset()
