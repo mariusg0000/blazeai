@@ -27,3 +27,7 @@ Sources: `internal/session/session.go`, `internal/runtime/runtime.go` (`nameSess
 ### [X] Usage report and cache identity
 `token-usage.json`: per-session aggregate per model (requests; prompt, completion, total, cached, cache_write, reasoning, uncached tokens; cache hits/misses/unknown; last_updated); temp + rename write; a parse error is an error, not a reset; for personal inspection only, never used for runtime decisions. `CacheKeyForSession` hashes the folder path with SHA-256 after removing the auto-naming slug from a random main-session folder name. The prompt-cache and provider session identity stays stable across auto-naming and resume without exposing filesystem details. Other folder names are hashed unchanged.
 Sources: `internal/session/usage.go`
+
+### [ ] Opinion mark on messages
+Description: `Message` gains an optional `opinion` object `{model, final, followup}` marking an advisor second opinion stored as a user message ([second opinion](../runtime/second-opinion.md)). The text stays raw; markers are a prompt-build concern, never stored. Absent on every other message; sessions written before the field load with the mark absent and need no migration.
+Acceptance: a session round-trip preserves the mark exactly; messages without it serialize without the field.

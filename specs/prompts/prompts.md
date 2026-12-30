@@ -40,3 +40,7 @@ Sources: `prompts/sysprompt.md`, `prompts/worker.md`, `prompts/compaction.main.m
 ### [X] Debug artifact
 `config.debugPrompt` writes `prompt.json` into the session folder before each LLM call (post-build, pre-directive-injection, pre-lowering); deleted by `ResetConversation`.
 Sources: `internal/runtime/runtime.go`
+
+### [ ] Advisor prompt and opinion markers
+Description: Embedded `prompts/advisor-system.md`, `prompts/second-opinion-first.md`, `prompts/second-opinion-final.md`, `prompts/opinion-marker-first.md`, and `prompts/opinion-marker-final.md`. The advisor system part is `advisor-system.md` plus the main tool names, the runtime context, project directives, user rules, and the response language; it carries no skills or workers sections and no main tool policies. At build time a stored opinion ([storage](../sessions/storage.md)) reaches the main model behind `opinion-marker-first.md` while its followup is pending, else behind `opinion-marker-final.md`; the stored text stays raw. The advisor request is closed by `second-opinion-first.md` or `second-opinion-final.md` per step ([second opinion](../runtime/second-opinion.md)).
+Acceptance: the advisor system part contains no skills/workers sections; the next main prompt shows the marker matching the stored mark state; pre-opinion messages are unchanged.
