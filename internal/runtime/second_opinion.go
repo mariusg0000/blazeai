@@ -346,9 +346,7 @@ func (a *Agent) askAdvisor(ctx context.Context, final bool, request string) (str
 		return "", false, fmt.Errorf("cannot read %s: %w", closingName, err)
 	}
 	msgs := []session.Message{{Role: "system", Content: advisorSystem}}
-	for _, projected := range advisorRequestMessages(a.Session.Messages, strings.TrimSpace(string(closingData)), request) {
-		msgs = append(msgs, projected)
-	}
+	msgs = append(msgs, advisorRequestMessages(a.Session.Messages, strings.TrimSpace(string(closingData)), request)...)
 	var onPhase func(provider.StreamPhase)
 	if phaseHandler, ok := a.Handler.(StreamPhaseHandler); ok {
 		onPhase = func(phase provider.StreamPhase) {
