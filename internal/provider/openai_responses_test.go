@@ -50,13 +50,13 @@ func TestBuildChatGPTRequestConvertsHistoryAndTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildChatGPTRequest() error: %v", err)
 	}
-	if request.Instructions != "system prompt" {
-		t.Errorf("Instructions = %q, want system prompt", request.Instructions)
+	if len(request.Input) != 4 {
+		t.Fatalf("Input length = %d, want 4", len(request.Input))
 	}
-	if len(request.Input) != 3 {
-		t.Fatalf("Input length = %d, want 3", len(request.Input))
+	if !strings.Contains(string(request.Input[0]), `"role":"developer"`) || !strings.Contains(string(request.Input[0]), `"type":"input_text"`) || !strings.Contains(string(request.Input[0]), "system prompt") {
+		t.Errorf("Input[0] = %s, want developer item containing system prompt", request.Input[0])
 	}
-	encoded := string(request.Input[1]) + string(request.Input[2])
+	encoded := string(request.Input[2]) + string(request.Input[3])
 	if !strings.Contains(encoded, `"type":"function_call"`) || !strings.Contains(encoded, `"call_id":"call_1"`) {
 		t.Errorf("tool call input = %s", encoded)
 	}
@@ -348,7 +348,7 @@ func TestBuildChatGPTInputPreservesUserImageParts(t *testing.T) {
 			map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": "data:image/png;base64,abc", "detail": "high"}},
 		},
 	}}
-	input, _, err := buildChatGPTInput(messages, "gpt-5.4")
+	input, err := buildChatGPTInput(messages, "gpt-5.4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +506,7 @@ func TestResponsesToolImagePartsFunctionOutput(t *testing.T) {
 		t.Fatalf("buildChatGPTRequest() error: %v", err)
 	}
 	// API-key builder (buildOpenAIResponsesAPIInput) already parts-aware.
-	apiInput, _, err := buildOpenAIResponsesAPIInput(messages, "")
+	apiInput, err := buildOpenAIResponsesAPIInput(messages, "")
 	if err != nil {
 		t.Fatalf("buildOpenAIResponsesAPIInput() error: %v", err)
 	}

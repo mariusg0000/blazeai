@@ -24,7 +24,6 @@ import (
 type chatGPTResponsesRequest struct {
 	Model             string                 `json:"model"`
 	Input             []json.RawMessage      `json:"input"`
-	Instructions      string                 `json:"instructions,omitempty"`
 	Tools             []chatGPTResponsesTool `json:"tools,omitempty"`
 	ToolChoice        string                 `json:"tool_choice,omitempty"`
 	ParallelToolCalls *bool                  `json:"parallel_tool_calls,omitempty"`
@@ -209,14 +208,13 @@ func buildChatGPTRequest(req Request) (chatGPTResponsesRequest, error) {
 	if err != nil {
 		return chatGPTResponsesRequest{}, err
 	}
-	input, instructions, err := buildChatGPTInput(req.Messages, req.Model.ID)
+	input, err := buildChatGPTInput(req.Messages, req.Model.ID)
 	if err != nil {
 		return chatGPTResponsesRequest{}, err
 	}
 	native := chatGPTResponsesRequest{
 		Model:             req.Model.Name,
 		Input:             input,
-		Instructions:      instructions,
 		Tools:             responseTools,
 		ToolChoice:        "auto",
 		ParallelToolCalls: ptr(true),
@@ -272,17 +270,18 @@ func responsesReplayItems(message session.Message, modelID string) ([]json.RawMe
 // buildResponsesInput is the single Responses input builder for the ChatGPT
 // (lite and non-lite) and API-key Responses paths. User content uses
 // input_text and assistant content uses output_text, both via
-// buildChatGPTMessageContent. When lite is set, system instructions and
-// tool definitions are emitted as developer prefix items and the returned
-// instructions string is empty; otherwise instructions are returned joined.
-func buildResponsesInput(messages []session.Message, modelID string, lite bool, toolDefs []tools.OpenAITool) ([]json.RawMessage, string, error) {
+// buildChatGPTMessageContent. System messages are always emitted as a
+// developer prefix item (joined by "\n\n") for lite and non-lite; the lite
+// distinction is only tools emission, as an additional_tools prefix item
+// before the developer item in lite requests.
+func buildResponsesInput(messages []session.Message, modelID string, lite bool, toolDefs []tools.OpenAITool) ([]json.RawMessage, error) {
 	input := make([]json.RawMessage, 0, len(messages)+2)
-	instructions := make([]string, 0, 1)
+	systemTexts := make([]string, 0, 1)
 	for _, message := range messages {
 		switch message.Role {
 		case "system":
 			if text := messageContentText(message.Content); text != "" {
-				instructions = append(instructions, text)
+				systemTexts = append(systemTexts, text)
 			}
 		case "user":
 			input = append(input, mustJSON(map[string]interface{}{
@@ -292,7 +291,7 @@ func buildResponsesInput(messages []session.Message, modelID string, lite bool, 
 		case "assistant":
 			replayItems, replay, err := responsesReplayItems(message, modelID)
 			if err != nil {
-				return nil, "", err
+				return nil, err
 			}
 			if replay {
 				input = append(input, replayItems...)
@@ -311,7 +310,7 @@ func buildResponsesInput(messages []session.Message, modelID string, lite bool, 
 			}
 			calls, err := decodeOpenAIToolCalls(message.ToolCalls)
 			if err != nil {
-				return nil, "", err
+				return nil, err
 			}
 			for _, call := range calls {
 				input = append(input, mustJSON(map[string]interface{}{
@@ -329,14 +328,11 @@ func buildResponsesInput(messages []session.Message, modelID string, lite bool, 
 			}))
 		}
 	}
-	if !lite {
-		return input, strings.Join(instructions, "\n\n"), nil
-	}
 	prefix := make([]json.RawMessage, 0, 2)
-	if len(toolDefs) > 0 {
+	if lite && len(toolDefs) > 0 {
 		responseTools, err := buildResponseTools(toolDefs)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		prefix = append(prefix, mustJSON(map[string]interface{}{
 			"role":  "developer",
@@ -344,20 +340,20 @@ func buildResponsesInput(messages []session.Message, modelID string, lite bool, 
 			"tools": responseTools,
 		}))
 	}
-	if len(instructions) > 0 {
+	if len(systemTexts) > 0 {
 		prefix = append(prefix, mustJSON(map[string]interface{}{
 			"role": "developer",
 			"content": []interface{}{map[string]string{
 				"type": "input_text",
-				"text": strings.Join(instructions, "\n\n"),
+				"text": strings.Join(systemTexts, "\n\n"),
 			}},
 		}))
 	}
-	return append(prefix, input...), "", nil
+	return append(prefix, input...), nil
 }
 
 func buildChatGPTLiteInput(messages []session.Message, toolDefs []tools.OpenAITool, modelID string) ([]json.RawMessage, error) {
-	input, _, err := buildResponsesInput(messages, modelID, true, toolDefs)
+	input, err := buildResponsesInput(messages, modelID, true, toolDefs)
 	return input, err
 }
 
@@ -380,7 +376,7 @@ func buildResponseTools(toolDefs []tools.OpenAITool) ([]chatGPTResponsesTool, er
 	return responseTools, nil
 }
 
-func buildChatGPTInput(messages []session.Message, modelID string) ([]json.RawMessage, string, error) {
+func buildChatGPTInput(messages []session.Message, modelID string) ([]json.RawMessage, error) {
 	return buildResponsesInput(messages, modelID, false, nil)
 }
 

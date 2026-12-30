@@ -104,8 +104,11 @@ func TestOpenAIResponsesAPILower(t *testing.T) {
 	if !request.Stream {
 		t.Errorf("Stream = false, want true")
 	}
-	if request.Instructions != "first system\n\nsecond system" {
-		t.Errorf("Instructions = %q, want systems joined by two newlines", request.Instructions)
+	if len(request.Input) == 0 {
+		t.Fatal("Input = empty, want developer system item first")
+	}
+	if !strings.Contains(string(request.Input[0]), `"role":"developer"`) || !strings.Contains(string(request.Input[0]), "first system\\n\\nsecond system") {
+		t.Errorf("Input[0] = %s, want developer item with systems joined by two newlines", request.Input[0])
 	}
 	if !slices.Equal(request.Include, []string{"reasoning.encrypted_content"}) {
 		t.Errorf("Include = %v, want [reasoning.encrypted_content]", request.Include)
@@ -383,8 +386,15 @@ func TestOpenAIResponsesAPIStream(t *testing.T) {
 	if string(body["model"]) != `"grok-4.6"` {
 		t.Errorf("body model = %s, want grok-4.6", body["model"])
 	}
-	if string(body["instructions"]) != `"be helpful"` {
-		t.Errorf("body instructions = %s, want be helpful", body["instructions"])
+	if _, ok := body["instructions"]; ok {
+		t.Errorf("request body has instructions key: %s", body["instructions"])
+	}
+	var wireInput []json.RawMessage
+	if err := json.Unmarshal(body["input"], &wireInput); err != nil {
+		t.Fatalf("decode request body input: %v", err)
+	}
+	if len(wireInput) == 0 || !strings.Contains(string(wireInput[0]), `"role":"developer"`) || !strings.Contains(string(wireInput[0]), `"text":"be helpful"`) {
+		t.Errorf("first input item = %v, want developer item with text be helpful", wireInput)
 	}
 
 	if resp.Content != "done" {

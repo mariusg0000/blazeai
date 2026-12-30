@@ -46,7 +46,7 @@ func (p openAIResponsesAPIProtocol) Lower(req Request) (any, error) {
 	if req.Model.Name == "" {
 		return nil, fmt.Errorf("model name is required")
 	}
-	input, instructions, err := buildOpenAIResponsesAPIInput(req.Messages, req.Model.ID)
+	input, err := buildOpenAIResponsesAPIInput(req.Messages, req.Model.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -55,12 +55,11 @@ func (p openAIResponsesAPIProtocol) Lower(req Request) (any, error) {
 		return nil, err
 	}
 	native := openAIResponsesAPIRequest{
-		Model:        req.Model.Name,
-		Input:        input,
-		Instructions: instructions,
-		Tools:        responseTools,
-		Store:        false,
-		Stream:       req.Stream,
+		Model:  req.Model.Name,
+		Input:  input,
+		Tools:  responseTools,
+		Store:  false,
+		Stream: req.Stream,
 	}
 	if req.Model.Definition.Capabilities.Reasoning {
 		native.Include = []string{"reasoning.encrypted_content"}
@@ -72,14 +71,13 @@ func (p openAIResponsesAPIProtocol) Lower(req Request) (any, error) {
 }
 
 type openAIResponsesAPIRequest struct {
-	Model        string                       `json:"model"`
-	Input        []json.RawMessage            `json:"input"`
-	Instructions string                       `json:"instructions,omitempty"`
-	Tools        []chatGPTResponsesTool       `json:"tools,omitempty"`
-	Store        bool                         `json:"store"`
-	Stream       bool                         `json:"stream"`
-	Include      []string                     `json:"include,omitempty"`
-	Reasoning    *openAIResponsesAPIReasoning `json:"reasoning,omitempty"`
+	Model     string                       `json:"model"`
+	Input     []json.RawMessage            `json:"input"`
+	Tools     []chatGPTResponsesTool       `json:"tools,omitempty"`
+	Store     bool                         `json:"store"`
+	Stream    bool                         `json:"stream"`
+	Include   []string                     `json:"include,omitempty"`
+	Reasoning *openAIResponsesAPIReasoning `json:"reasoning,omitempty"`
 }
 
 // openAIResponsesAPIReasoning carries the standard Responses API reasoning effort.
@@ -87,7 +85,7 @@ type openAIResponsesAPIReasoning struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-func buildOpenAIResponsesAPIInput(messages []session.Message, modelID string) ([]json.RawMessage, string, error) {
+func buildOpenAIResponsesAPIInput(messages []session.Message, modelID string) ([]json.RawMessage, error) {
 	return buildResponsesInput(messages, modelID, false, nil)
 }
 
