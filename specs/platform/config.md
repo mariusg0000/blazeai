@@ -44,6 +44,6 @@ Sources: `firstrun.go`, `main.go`
 Config `terminal_width` (default 100, min 40) caps the console wrap width; effective width is min(terminal columns - 1, `terminal_width`) ([console](../console/console.md#x-prose-width-and-wrapped-tool-lines)). An absent key loads the default; below 40 fails validation with `terminal_width must be at least 40`. Documented in the `blazeai-help-config` skill.
 Sources: `internal/config/config.go` (`Config.TerminalWidth`, `Default`, `Validate`), `skills/blazeai-help-config.md`
 
-### [ ] Advisor model configuration
-Description: Optional `advisor_model` and `advisor_reasoning`, validated like `worker_model`/`worker_reasoning`: reasoning without a model is an error; the model must be a valid `provider/model` reference resolving through a user adapter or the validated catalog; a set reasoning level must be declared by that model. Empty reasoning means the model's default level. Both fields unset means the advisor is not configured, and `/so` then errors without storing anything ([second opinion](../runtime/second-opinion.md)).
-Acceptance: valid pair loads; reasoning-only, unresolvable model, and undeclared reasoning level are rejected at load; the help-config skill documents both fields.
+### [X] Advisor model configuration
+Optional `advisor_model` and `advisor_reasoning`: `advisor_reasoning` without `advisor_model` is an error; the model must be a valid `provider/model` reference resolving through a user adapter or the validated catalog; a set reasoning level must be declared by that model. Empty reasoning means the model's default level. Both fields unset means the advisor is not configured, and `/so` then errors without storing anything ([second opinion](../runtime/second-opinion.md)).
+Sources: `internal/config/config.go` (`validateModelReferences`), `skills/blazeai-help-config.md`

@@ -120,6 +120,13 @@ func writePromptFixtures(t *testing.T, promptsDir string) {
 	os.WriteFile(filepath.Join(promptsDir, "sysprompt.md"), []byte(content), 0644)
 	os.WriteFile(filepath.Join(promptsDir, "transport.console.md"), []byte("console transport"), 0644)
 	os.WriteFile(filepath.Join(promptsDir, "transport.telegram.md"), []byte("telegram transport"), 0644)
+	for _, name := range []string{"advisor-system.md", "opinion-marker-final.md", "opinion-marker-first.md", "second-opinion-final.md", "second-opinion-first.md"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(promptsDir, name), data, 0644)
+	}
 	copyToolDescriptions(t, promptsDir)
 }
 
@@ -2368,4 +2375,129 @@ func TestSearchCommandEmptyKeyErrors(t *testing.T) {
 	if _, _, err := c.handleCommand("/search"); err == nil {
 		t.Fatal("empty key without saved key should error")
 	}
+}
+
+// seedSecondOpinionMessages stores one user question and its assistant answer, the state /so requires.
+func seedSecondOpinionMessages(t *testing.T, agent *runtime.Agent) {
+	t.Helper()
+	for _, msg := range []session.Message{
+		{Role: "user", Content: "hello"},
+		{Role: "assistant", Content: "the answer"},
+	} {
+		if err := agent.Session.Append(msg); err != nil {
+			t.Fatalf("cannot seed message: %v", err)
+		}
+	}
+}
+
+func TestSecondOpinionCommandUsage(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		writeJobTestText(w, "advisor verdict")
+	}))
+	defer server.Close()
+	agent := mockAgentAt(t, server.URL)
+	agent.Config.AdvisorModel = "test/test-model"
+	seedSecondOpinionMessages(t, agent)
+	c, out := newConsole(agent)
+	handled, exit, err := c.handleCommand("/so please")
+	if !handled || exit {
+		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
+	}
+	if err == nil || err.Error() != "usage: /so" {
+		t.Fatalf("err = %v, want usage: /so", err)
+	}
+	mu.Lock()
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls != 0 {
+		t.Errorf("provider calls = %d, want 0", gotCalls)
+	}
+	if strings.Contains(out.String(), "Second opinion:") {
+		t.Errorf("output = %q, must not print an opinion", out.String())
+	}
+}
+
+func TestSecondOpinionCommandSuccess(t *testing.T) {
+	withTTYStdin(t)
+	agent := jobTestAgent(t, func(w http.ResponseWriter) { writeJobTestText(w, "advisor verdict") })
+	agent.Config.AdvisorModel = "test/test-model"
+	seedSecondOpinionMessages(t, agent)
+	c, out := newConsole(agent)
+	agent.Handler = c
+	handled, exit, err := c.handleCommand("/so")
+	if err != nil {
+		t.Fatalf("/so error: %v", err)
+	}
+	if !handled || exit {
+		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
+	}
+	if !strings.Contains(stripANSICodes(out.String()), "Second opinion: advisor verdict") {
+		t.Fatalf("output = %q, want Second opinion: advisor verdict", out.String())
+	}
+}
+
+func TestSecondOpinionCommandAbortPrintsNoOpinion(t *testing.T) {
+	withTTYStdin(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	agent := jobTestAgent(t, func(w http.ResponseWriter) {
+		once.Do(func() { close(entered) })
+		<-release
+		writeJobTestText(w, "late verdict")
+	})
+	t.Cleanup(func() { close(release) })
+	agent.Config.AdvisorModel = "test/test-model"
+	seedSecondOpinionMessages(t, agent)
+	c, out := newConsole(agent)
+	agent.Handler = c
+	type result struct {
+		handled, exit bool
+		err           error
+	}
+	resultCh := make(chan result, 1)
+	go func() {
+		handled, exit, err := c.handleCommand("/so")
+		resultCh <- result{handled, exit, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("advisor call never entered")
+	}
+	proc, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatalf("FindProcess() error: %v", err)
+	}
+	if err := proc.Signal(os.Interrupt); err != nil {
+		t.Fatalf("Signal(Interrupt) error: %v", err)
+	}
+	select {
+	case res := <-resultCh:
+		if !res.handled || res.exit {
+			t.Fatalf("handled=%v exit=%v, want true/false", res.handled, res.exit)
+		}
+		if !errors.Is(res.err, runtime.ErrTurnAborted) {
+			t.Fatalf("err = %v, want ErrTurnAborted", res.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("/so did not return after Ctrl+C")
+	}
+	if strings.Contains(stripANSICodes(out.String()), "Second opinion:") {
+		t.Fatalf("output = %q, must not print an opinion", out.String())
+	}
+}
+
+func TestSlashCommandsIncludeSecondOpinion(t *testing.T) {
+	for _, sc := range slashCommands {
+		if sc.cmd == "/so" {
+			return
+		}
+	}
+	t.Fatal("slashCommands missing /so")
 }

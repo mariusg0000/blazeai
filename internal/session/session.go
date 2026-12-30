@@ -54,7 +54,7 @@ const sessionJSONName = "session.json"
 //	ReasoningEncrypted — provider-owned encrypted reasoning continuation data;
 //	ToolCalls — optional tool call array; ToolCallID — optional tool result reference ID;
 //	Name — optional tool name for results; Anthropic — native model-scoped replay;
-//	Google — native model-scoped parts replay.
+//	Google — native model-scoped parts replay; Opinion — stored advisor opinion mark.
 type Message struct {
 	Role               string                `json:"-"`
 	Content            interface{}           `json:"-"`
@@ -68,6 +68,7 @@ type Message struct {
 	Anthropic          *AnthropicReplay      `json:"-"`
 	Google             *GoogleReplay         `json:"-"`
 	ResponsesReplay    *ResponsesReplay      `json:"responses_replay,omitempty"`
+	Opinion            *OpinionMark          `json:"-"`
 }
 
 // ChatReasoningDetails preserves OpenAI Chat reasoning_details items for same-model replay.
@@ -109,6 +110,16 @@ type GoogleReplay struct {
 	Parts   []json.RawMessage `json:"parts"`
 }
 
+// OpinionMark records the advisor model that produced a stored opinion.
+//
+// WHAT: Keeps the producing model and whether the opinion is final or a followup request.
+// HOW:  Consumers treat the mark as provenance only; stored content remains raw.
+type OpinionMark struct {
+	Model    string `json:"model"`
+	Final    bool   `json:"final"`
+	Followup bool   `json:"followup"`
+}
+
 // MarshalJSON writes the current message using reasoning_content while preserving
 // empty reasoning blocks as an explicit empty string.
 //
@@ -135,6 +146,7 @@ func (m Message) MarshalJSON() ([]byte, error) {
 		Anthropic          *AnthropicReplay      `json:"anthropic,omitempty"`
 		Google             *GoogleReplay         `json:"google,omitempty"`
 		ResponsesReplay    *ResponsesReplay      `json:"responses_replay,omitempty"`
+		Opinion            *OpinionMark          `json:"opinion,omitempty"`
 	}
 
 	payload := jsonMessage{
@@ -148,6 +160,7 @@ func (m Message) MarshalJSON() ([]byte, error) {
 		Anthropic:          m.Anthropic,
 		Google:             m.Google,
 		ResponsesReplay:    m.ResponsesReplay,
+		Opinion:            m.Opinion,
 	}
 	if m.ReasoningPresent || m.Reasoning != "" {
 		reasoning := m.Reasoning
@@ -177,6 +190,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		Anthropic          *AnthropicReplay      `json:"anthropic,omitempty"`
 		Google             *GoogleReplay         `json:"google,omitempty"`
 		ResponsesReplay    *ResponsesReplay      `json:"responses_replay,omitempty"`
+		Opinion            *OpinionMark          `json:"opinion,omitempty"`
 	}
 
 	var payload jsonMessage
@@ -195,6 +209,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		Anthropic:          payload.Anthropic,
 		Google:             payload.Google,
 		ResponsesReplay:    payload.ResponsesReplay,
+		Opinion:            payload.Opinion,
 	}
 	switch {
 	case payload.ReasoningContent != nil:

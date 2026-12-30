@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -149,6 +150,9 @@ type Agent struct {
 	// skillSuggestDisabled gates suggestions off for worker-child agents.
 	skillSuggestDisabled bool
 
+	// turnRunning reports whether RunTurn, RunWake, or the second-opinion exchange is active.
+	// It is the only atomic state on Agent; all other session use stays single-goroutine.
+	turnRunning atomic.Bool
 	// jobs holds background shell jobs; see jobs.go.
 	jobs jobRegistry
 }
@@ -320,6 +324,8 @@ func newAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 // PARAMS: ctx — turn cancellation context; userInput — the user's text input.
 // RETURNS: error if the LLM call or tool execution fails fatally.
 func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
+	a.turnRunning.Store(true)
+	defer a.turnRunning.Store(false)
 	if a.Handler == nil {
 		return fmt.Errorf("runtime handler is nil")
 	}

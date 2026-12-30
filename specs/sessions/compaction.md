@@ -42,6 +42,6 @@ Compaction deletes `load_skill` results, so skill text silently leaves context. 
 Rationale: an exact runtime list beats a summarizer-written section (no omissions or invented names, no extra heading); "reload those needed" instead of "reload all" avoids paying for skills of finished tasks.
 Sources: `internal/compaction/compaction.go` (`loadedSkillsLine`, `syntheticSkillsLine`, `RebuildForResume`), `prompts/compaction.main.md`
 
-### [ ] Second opinion survives compaction
-Description: `prompts/compaction.main.md` instructs the summarizer to keep an advisor second opinion as a binding constraint in Constraints, prevailing over conflicting earlier assistant answers; later user messages still override it ([second opinion](../runtime/second-opinion.md)).
-Acceptance: a summary produced after a final opinion keeps the opinion binding in Constraints; an opinion superseded by a later user message is not kept as binding.
+### [X] Second opinion survives compaction
+`prompts/compaction.main.md` instructs the summarizer to keep an advisor second opinion as a binding constraint in Constraints, prevailing over conflicting earlier assistant answers; later user messages still override it ([second opinion](../runtime/second-opinion.md)).
+Sources: `prompts/compaction.main.md`

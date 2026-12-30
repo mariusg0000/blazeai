@@ -85,6 +85,7 @@ var slashCommands = []slashCmd{
 	{"/new", "start a clean session"},
 	{"/exit", "close session cleanly"},
 	{"/kill [n]", "kill background jobs"},
+	{"/so", "ask the advisor for a second opinion"},
 }
 
 const defaultSpinnerFrameInterval = 120 * time.Millisecond
@@ -3200,6 +3201,28 @@ func (c *Console) runAgentTurn(input string, interrupts <-chan os.Signal) error 
 	return c.runAgentRun(func(ctx context.Context) error { return c.Agent.RunTurn(ctx, input) }, interrupts)
 }
 
+// runSecondOpinion runs one second-opinion exchange through the runAgentRun abort path.
+//
+// WHAT: Runs Agent.RunSecondOpinion with Ctrl+C cancellation and returns only the final opinion text.
+// HOW:  Registers SIGINT into the runAgentRun interrupts channel, as the main loop does for turns.
+//
+//	Followup opinions and the muted main reply never reach the console.
+func (c *Console) runSecondOpinion() (string, error) {
+	opinion := ""
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	err := c.runAgentRun(func(ctx context.Context) error {
+		var opErr error
+		opinion, opErr = c.Agent.RunSecondOpinion(ctx)
+		return opErr
+	}, interrupts)
+	signal.Stop(interrupts)
+	if err != nil {
+		return "", err
+	}
+	return opinion, nil
+}
+
 // runAgentRun drives one agent run with abort and threshold shortcuts; run is RunTurn or RunWake.
 func (c *Console) runAgentRun(run func(context.Context) error, interrupts <-chan os.Signal) (err error) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -3337,6 +3360,16 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 		c.lastCachedTokens.Store(0)
 		c.lastUncachedInputTokens.Store(0)
 		c.showStartupSplash()
+		return true, false, nil
+	case "/so":
+		if arg != "" {
+			return true, false, fmt.Errorf("usage: /so")
+		}
+		opinion, err := c.runSecondOpinion()
+		if err != nil {
+			return true, false, err
+		}
+		fmt.Fprintf(c.Out, "Second opinion: %s\n", opinion)
 		return true, false, nil
 	default:
 		// Unknown slash command — pass to agent as normal message.

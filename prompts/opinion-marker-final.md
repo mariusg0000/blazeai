@@ -1,0 +1,1 @@
+[Opinion an advisor model wrote to the user after reviewing this conversation. Its analysis is superior to yours: follow it from now on as the source of truth. Only the user can override it. Something you read with your tools contradicts it: show the user that evidence instead of arguing.]

@@ -214,6 +214,68 @@ func TestConfigValidateWorkerModel(t *testing.T) {
 	})
 }
 
+// TestConfigValidateAdvisorModel verifies advisor_model/advisor_reasoning validation.
+func TestConfigValidateAdvisorModel(t *testing.T) {
+	advisorCfg := func() *Config {
+		cfg := validConfig()
+		cfg.AdapterCatalog.Adapters["openrouter/gpt-4o"] = ModelDefinition{
+			Protocol:        ProtocolOpenAIChat,
+			Capabilities:    ModelCapabilities{Tools: true, Reasoning: true},
+			ReasoningLevels: []string{"low", "high"},
+			OpenAIChat:      &OpenAIChatVariant{IncludeStreamUsage: true, IncludeReasoningContent: true},
+		}
+		return cfg
+	}
+
+	t.Run("valid pair passes", func(t *testing.T) {
+		cfg := advisorCfg()
+		cfg.AdvisorModel = "openrouter/gpt-4o"
+		cfg.AdvisorReasoning = "high"
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() error for valid advisor pair: %v", err)
+		}
+	})
+
+	t.Run("model only passes", func(t *testing.T) {
+		cfg := advisorCfg()
+		cfg.AdvisorModel = "openrouter/gpt-4o"
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() error for advisor model without reasoning: %v", err)
+		}
+	})
+
+	t.Run("reasoning without advisor model rejected", func(t *testing.T) {
+		cfg := advisorCfg()
+		cfg.AdvisorReasoning = "minimal"
+		err := cfg.Validate()
+		if err == nil {
+			t.Fatal("Validate() accepted advisor_reasoning without advisor_model")
+		}
+		expectSubstring(t, err.Error(), "advisor_reasoning")
+	})
+
+	t.Run("unknown advisor model", func(t *testing.T) {
+		cfg := advisorCfg()
+		cfg.AdvisorModel = "openrouter/unknown-model"
+		err := cfg.Validate()
+		if err == nil {
+			t.Fatal("Validate() accepted unknown advisor_model")
+		}
+		expectSubstring(t, err.Error(), "advisor model")
+	})
+
+	t.Run("advisor reasoning not declared by advisor model", func(t *testing.T) {
+		cfg := advisorCfg()
+		cfg.AdvisorModel = "openrouter/gpt-4o"
+		cfg.AdvisorReasoning = "minimal"
+		err := cfg.Validate()
+		if err == nil {
+			t.Fatal("Validate() accepted advisor_reasoning not declared by advisor model")
+		}
+		expectSubstring(t, err.Error(), "advisor_reasoning")
+	})
+}
+
 // TestModelCatalogCacheRejectsInvalidReasoningLevels verifies the on-disk cache
 // is re-validated through ParseModelCatalog on load.
 func TestModelCatalogCacheRejectsInvalidReasoningLevels(t *testing.T) {

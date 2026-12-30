@@ -154,6 +154,62 @@ func TestToolMessageNameRoundTrip(t *testing.T) {
 	}
 }
 
+// TestMessageOpinionRoundTrip verifies the persisted advisor opinion mark.
+func TestMessageOpinionRoundTrip(t *testing.T) {
+	t.Run("final opinion round-trips", func(t *testing.T) {
+		want := Message{Role: "user", Content: "opinion text", Opinion: &OpinionMark{Model: "openrouter/gpt-4o", Final: true}}
+		data, err := json.Marshal(want)
+		if err != nil {
+			t.Fatalf("json.Marshal() failed: %v", err)
+		}
+		if !strings.Contains(string(data), `"opinion":{"model":"openrouter/gpt-4o","final":true,"followup":false}`) {
+			t.Fatalf("marshaled message missing opinion mark: %s", data)
+		}
+		var got Message
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatalf("json.Unmarshal() failed: %v", err)
+		}
+		if !reflect.DeepEqual(got.Opinion, want.Opinion) {
+			t.Fatalf("round-tripped Opinion = %#v, want %#v", got.Opinion, want.Opinion)
+		}
+	})
+
+	t.Run("followup opinion round-trips", func(t *testing.T) {
+		want := Message{Role: "user", Content: "opinion text", Opinion: &OpinionMark{Model: "openrouter/gpt-4o", Followup: true}}
+		data, err := json.Marshal(want)
+		if err != nil {
+			t.Fatalf("json.Marshal() failed: %v", err)
+		}
+		var got Message
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatalf("json.Unmarshal() failed: %v", err)
+		}
+		if !reflect.DeepEqual(got.Opinion, want.Opinion) {
+			t.Fatalf("round-tripped Opinion = %#v, want %#v", got.Opinion, want.Opinion)
+		}
+	})
+
+	t.Run("nil Opinion omitted", func(t *testing.T) {
+		data, err := json.Marshal(Message{Role: "user", Content: "hi"})
+		if err != nil {
+			t.Fatalf("json.Marshal() failed: %v", err)
+		}
+		if strings.Contains(string(data), "opinion") {
+			t.Fatalf("marshaled message with nil Opinion contains opinion: %s", data)
+		}
+	})
+
+	t.Run("legacy JSON without opinion", func(t *testing.T) {
+		var got Message
+		if err := json.Unmarshal([]byte(`{"role":"user","content":"hi"}`), &got); err != nil {
+			t.Fatalf("json.Unmarshal() failed: %v", err)
+		}
+		if got.Opinion != nil {
+			t.Fatalf("legacy Opinion = %#v, want nil", got.Opinion)
+		}
+	})
+}
+
 // TestLoadLegacyReasoningField verifies old sessions with reasoning still load.
 func TestLoadLegacyReasoningField(t *testing.T) {
 	dir := t.TempDir()

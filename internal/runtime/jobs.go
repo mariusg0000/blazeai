@@ -432,6 +432,8 @@ func (a *Agent) WakePending() bool {
 // WHAT:  Used by transports when WakePending reports a finished job while the agent is idle.
 // HOW:   Same abort semantics as RunTurn.
 func (a *Agent) RunWake(ctx context.Context) error {
+	a.turnRunning.Store(true)
+	defer a.turnRunning.Store(false)
 	if a.Handler == nil {
 		return fmt.Errorf("runtime handler is nil")
 	}

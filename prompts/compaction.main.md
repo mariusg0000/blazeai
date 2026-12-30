@@ -6,6 +6,7 @@ Sources:
 - A system message headed "=== SESSION SUMMARY ===" is the previous summary, up to its end marker: the base for this one. Keep its facts and plan unless later messages complete, change, or contradict them. Lines after its end marker are added by the runtime: never copy them.
 - Later messages are newer. User messages set requests and constraints; assistant text, tool calls (worker purpose and task included), and tool results show what was planned, done, and found. Reasoning may be partial or missing: never rely on it alone for a finished state.
 - load_skill results: never restate skill content; the runtime lists loaded skills after the end marker. Keep only session facts they produced (paths, decisions).
+- Advisor second opinion: keep it as a binding constraint in Constraints, prevailing over conflicting earlier assistant answers; later user messages still override it.
 
 The output fully replaces the previous summary; anything omitted is lost.
 

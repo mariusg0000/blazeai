@@ -1545,3 +1545,143 @@ func TestBuildRuntimePartUserInfoSymlink(t *testing.T) {
 		t.Fatalf("BuildRuntimePart(symlinked user-info) err = %v, want not a regular file", err)
 	}
 }
+
+// advisorPromptFileNames are the real second-opinion templates copied into test prompt fixtures.
+var advisorPromptFileNames = []string{"advisor-system.md", "opinion-marker-final.md", "opinion-marker-first.md", "second-opinion-final.md", "second-opinion-first.md"}
+
+func copyRealAdvisorPrompts(t *testing.T, promptsDir string) {
+	t.Helper()
+	for _, name := range advisorPromptFileNames {
+		data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(promptsDir, name), string(data))
+	}
+}
+
+func realPromptText(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func newAdvisorBuilder(t *testing.T) (*Builder, string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	promptsDir := filepath.Join(root, "prompts")
+	workDir := filepath.Join(root, "work")
+	for _, dir := range []string{promptsDir, workDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatalf("cannot create dir %s: %v", dir, err)
+		}
+	}
+	writePromptFixtures(t, promptsDir)
+	copyRealAdvisorPrompts(t, promptsDir)
+	writeFile(t, filepath.Join(workDir, "AGENTS.md"), "# Directives body\nHome is {APP_HOME}.\n")
+	writeUserInfoSource(t, "[USER INFO]\ninfo body\n[USER RULES]\nrules body\n")
+	b := &Builder{PromptsFS: os.DirFS(promptsDir), BuiltinSkillsFS: fstest.MapFS{}, WorkDir: workDir, OS: platform.Linux, OSInfo: "Test OS 1", TransportName: "console"}
+	return b, workDir
+}
+
+func TestBuildAdvisorSystem(t *testing.T) {
+	b, workDir := newAdvisorBuilder(t)
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.BuildAdvisorSystem("shell, read_file")
+	if err != nil {
+		t.Fatalf("BuildAdvisorSystem() error: %v", err)
+	}
+	head := strings.SplitN(realPromptText(t, "advisor-system.md"), "\n", 2)[0]
+	for _, want := range []string{
+		head,
+		"MAIN ASSISTANT TOOLS: shell, read_file",
+		"[RUNTIME CONTEXT]\nos: `Test OS 1` (`" + string(platform.Linux) + "`)\nwork_dir: `" + workDir + "`\napp_home: `" + appHome + "`",
+		"[PROJECT DIRECTIVES]",
+		"Home is " + appHome,
+		"[USER RULES]",
+		"rules body",
+		"RESPONSE LANGUAGE:\nWrite the opinion in the language of the conversation, unless the user explicitly asked for another language.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("BuildAdvisorSystem() missing %q\n--- got ---\n%s", want, got)
+		}
+	}
+	order := []string{head, "MAIN ASSISTANT TOOLS:", "[RUNTIME CONTEXT]", "[PROJECT DIRECTIVES]", "[USER RULES]", "RESPONSE LANGUAGE:"}
+	prev := -1
+	for _, marker := range order {
+		idx := strings.Index(got, marker)
+		if idx < 0 {
+			t.Fatalf("BuildAdvisorSystem() missing section %q", marker)
+		}
+		if idx <= prev {
+			t.Errorf("BuildAdvisorSystem() section %q out of order", marker)
+		}
+		prev = idx
+	}
+	for _, unwanted := range []string{"[SKILLS \u2014", "{SKILLS_AVAILABLE}", "info body"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("BuildAdvisorSystem() contains unwanted %q", unwanted)
+		}
+	}
+}
+
+func TestBuildAdvisorSystemMissingAdvisorPrompt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	b := &Builder{PromptsFS: fstest.MapFS{}, WorkDir: t.TempDir(), OS: platform.Linux, OSInfo: "x"}
+	if _, err := b.BuildAdvisorSystem("shell"); err == nil {
+		t.Fatal("BuildAdvisorSystem() with missing advisor-system.md: want error, got nil")
+	}
+}
+
+func TestBuildOpinionMarkers(t *testing.T) {
+	b, _ := newAdvisorBuilder(t)
+	first := realPromptText(t, "opinion-marker-first.md")
+	finalMarker := realPromptText(t, "opinion-marker-final.md")
+
+	pending := &session.Session{Folder: t.TempDir(), Messages: []session.Message{
+		{Role: "user", Content: "hello"},
+		{Role: "assistant", Content: "hi there"},
+		{Role: "user", Content: "find X", Opinion: &session.OpinionMark{Model: "advisor/m", Followup: true}},
+	}}
+	messages, err := b.Build(pending)
+	if err != nil {
+		t.Fatalf("Build() error: %v", err)
+	}
+	if got, want := messages[3].Content, first+"\n\nfind X"; got != want {
+		t.Errorf("pending followup projected = %q, want %q", got, want)
+	}
+	if messages[1].Content != "hello" || messages[2].Content != "hi there" {
+		t.Errorf("pre-opinion messages changed: %q, %q", messages[1].Content, messages[2].Content)
+	}
+	if pending.Messages[2].Content != "find X" {
+		t.Errorf("stored opinion mutated by Build: %q", pending.Messages[2].Content)
+	}
+
+	completed := &session.Session{Folder: t.TempDir(), Messages: []session.Message{
+		{Role: "user", Content: "hello"},
+		{Role: "assistant", Content: "hi there"},
+		{Role: "user", Content: "find X", Opinion: &session.OpinionMark{Model: "advisor/m", Followup: true}},
+		{Role: "assistant", Content: "report"},
+		{Role: "user", Content: "verdict", Opinion: &session.OpinionMark{Model: "advisor/m", Final: true}},
+	}}
+	messages, err = b.Build(completed)
+	if err != nil {
+		t.Fatalf("Build() error: %v", err)
+	}
+	if got, want := messages[3].Content, finalMarker+"\n\nfind X"; got != want {
+		t.Errorf("followup before final projected = %q, want %q", got, want)
+	}
+	if got, want := messages[5].Content, finalMarker+"\n\nverdict"; got != want {
+		t.Errorf("final projected = %q, want %q", got, want)
+	}
+	if completed.Messages[2].Content != "find X" || completed.Messages[4].Content != "verdict" {
+		t.Errorf("stored opinions mutated by Build: %q, %q", completed.Messages[2].Content, completed.Messages[4].Content)
+	}
+}

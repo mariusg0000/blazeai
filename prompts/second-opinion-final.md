@@ -1,0 +1,2 @@
+SECOND OPINION REQUEST (written by the host, not by the user):
+Above are your request for information on the current topic and the main assistant's report of what it gathered. You have given the user no opinion on this request yet: write it now, by ADVISOR OPINION. Integrate the gathered information at the points it concerns, with its details and source; do not copy your request or the report as such. This is your final answer: request no further information, write no <followup> tag.

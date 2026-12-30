@@ -13,6 +13,6 @@ Default model configuration and the client each LLM call uses. Reasoning levels:
 Rationale: one model and one reasoning level for the agent and its compaction is simpler than a separate summarization model; a single configured worker model covers every child without per-task routing, and exec follows the same worker config unless a profile overrides it.
 Sources: `internal/config/config.go`, `internal/runtime/runtime.go`, `internal/compaction/compaction.go`, `internal/runtime/agent_orchestration.go`, `internal/headless/profile.go`
 
-### [ ] Advisor calls use their own client
-Description: The optional `advisor_model`/`advisor_reasoning` pair (validation: [config](../platform/config.md)) binds a separate provider client used only for advisor calls; main turns, compaction, and workers keep their existing models. Advisor usage is recorded under the advisor model. No other call inherits the advisor model, and no call falls back to it.
-Acceptance: `/so` calls run on the advisor model with its reasoning level while the surrounding main turn keeps the main model; usage records name the advisor model.
+### [X] Advisor calls use their own client
+The optional `advisor_model`/`advisor_reasoning` pair (validation: [config](../platform/config.md)) binds a separate provider client used only for advisor calls; main turns, compaction, and workers keep their existing models. Advisor usage is recorded under the advisor model. No other call inherits the advisor model, and no call falls back to it.
+Sources: `internal/runtime/second_opinion.go` (`askAdvisor`), `internal/config/config.go`

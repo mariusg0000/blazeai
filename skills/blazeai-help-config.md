@@ -56,6 +56,8 @@ config.json (atomic, 0600); every accepted key:
  "default_model": "display-prefix/model-name",
  "worker_model": "display-prefix/model-name",
  "worker_reasoning": "high",
+ "advisor_model": "display-prefix/model-name",
+ "advisor_reasoning": "high",
  "compaction": {"maxContextTokens": 55000},
  "worker_max_turns": 60, "max_image_long_size": 1200, "terminal_width": 100, "search": {"backend": "duckduckgo", "keys": {"brave": "", "serper": ""}}, "debugPrompt": false}
 ```
@@ -67,6 +69,8 @@ config.json (atomic, 0600); every accepted key:
 - `default_model`: required; interactive turns + compaction.
 - `worker_model`: optional; model for ALL worker children (interactive and exec base); unset = parent's current model at launch. Must resolve when set.
 - `worker_reasoning`: optional; reasoning level for ALL worker children; unset = parent's current level at launch (exec: empty/model default). With `worker_model`: must be one of its declared levels; without: normalized at spawn against the inherited model.
+- `advisor_model`: optional; model for the console `/so` second-opinion advisor; unset = advisor not configured, `/so` errors. Must resolve when set; never falls back to the main or worker model.
+- `advisor_reasoning`: optional; reasoning level for advisor calls; unset = the advisor model's default level. Without `advisor_model`: config error. With it: must be one of its declared levels.
 - `compaction.maxContextTokens`: console threshold (Telegram `bridge.json`, daemon frontmatter: own; workers inherit parent). `/ctx`, `Ctrl+Up/Down`: change live, save. Must not exceed model server real context.
 - `search.backend`: `duckduckgo` (default, no key, may get blocked), `brave`, `serper`; keyed backend requires `keys.<backend>`. Set via `/search`.
 - `worker_max_turns` (default 60, min 1). `max_image_long_size` (default 1200, min 1). `debugPrompt` (default false): `prompt.json` per call session folder.

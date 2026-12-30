@@ -61,6 +61,6 @@ Sudo approval renders as a block between red rules (top rule labelled `sudo`): t
 Rationale: root execution and secrets must stand out in the scrollback; typing feedback confirms input is received; validating before caching keeps a wrong password from failing every later sudo command.
 Sources: `internal/console/console.go` (`RequestSudoApproval`, `RequestSecret`, `splitShellCommand`, `renderBlockCommand`, `sudoAutoLine`), `internal/console/reader.go` (`readLineCore`, `ReadApprovalLine`), `internal/console/reader_input_unix.go` (`ttyByteSource`)
 
-### [ ] Second opinion command (/so)
-Description: `/so` (no argument; any argument is `usage: /so`) runs the advisor second opinion as a turn with the usual Ctrl+C abort path, listed in the splash commands. The final opinion prints with the label `Second opinion`; the followup part and the main followup reply never print. Flow, admission, and resume: [second opinion](../runtime/second-opinion.md).
-Acceptance: `/so` with an argument prints usage and starts nothing; aborting `/so` leaves no partial opinion; the splash lists `/so`.
+### [X] Second opinion command (/so)
+`/so` takes no argument; any argument is `usage: /so` and starts nothing. Without an argument it runs the advisor second opinion as a turn with the usual Ctrl+C abort path, and `/so` is listed in the splash commands. The final opinion prints with the label `Second opinion`; the followup part and the main followup reply never print. Flow, admission, and resume: [second opinion](../runtime/second-opinion.md).
+Sources: `internal/console/console.go` (`handleCommand`, `runSecondOpinion`, `slashCommands`)

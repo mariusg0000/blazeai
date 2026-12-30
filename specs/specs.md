@@ -9,7 +9,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## console
 
-- [~] [console/console.md](console/console.md) — Console transport: raw-mode line editor, slash commands, shortcuts, pinned status bar, rendering, session resume, sudo and secret prompts.
+- [X] [console/console.md](console/console.md) — Console transport: raw-mode line editor, slash commands, shortcuts, pinned status bar, rendering, session resume, sudo and secret prompts.
   Keywords: console, terminal, lineeditor, statusbar, shortcuts, slash, rendering, sudo, resume, width
 
 ## daemons
@@ -23,14 +23,14 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: architecture, startup, packages, dependencies, dataflow, transports, flags, build, versioning, release
 - [X] [platform/atomic-writes.md](platform/atomic-writes.md) — Atomic temp-file write helper and the state files that use it.
   Keywords: atomic, write, rename, fsync, persistence, tempfile, permissions, durability, state, crash
-- [~] [platform/config.md](platform/config.md) — App home bootstrap, config files, validation, first-run setup, OAuth authorization command.
+- [X] [platform/config.md](platform/config.md) — App home bootstrap, config files, validation, first-run setup, OAuth authorization command.
   Keywords: config, bootstrap, apphome, validation, firstrun, providers, adapters, default_model, oauth, project
 - [X] [platform/linux-only.md](platform/linux-only.md) — Linux-only runtime, shell chain, build and release targets.
   Keywords: linux, platform, shell, detection, release, targets, bash, osinfo, unsupported, archives
 
 ## prompts
 
-- [~] [prompts/prompts.md](prompts/prompts.md) — Per-call prompt assembly from embedded templates, raw injection, variables, helpers, behavioral rules.
+- [X] [prompts/prompts.md](prompts/prompts.md) — Per-call prompt assembly from embedded templates, raw injection, variables, helpers, behavioral rules.
   Keywords: prompts, templates, assembly, variables, injection, helpers, sysprompt, worker, directives, debug
 - [X] [prompts/skills.md](prompts/skills.md) — Plain-text skills: format, scopes, discovery, load_skill, deterministic skill suggestion, worker skills, skill-based specialized sub-agents, builtin skills, MCP skills, connector skills.
   Keywords: skills, loadskill, builtin, discovery, scopes, naming, connector, mcp, project, suggestion
@@ -45,7 +45,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: anthropic, messages, replay, thinking, signatures, tooluse, streaming, usage, cache, maxtokens
 - [X] [providers/connect.md](providers/connect.md) — `/connect` flow for catalog, custom, and local model servers, with probing and verification.
   Keywords: connect, local, server, ollama, llamacpp, onboarding, firstrun, capabilities, context, verification
-- [~] [providers/model-roles.md](providers/model-roles.md) — Single default_model for main+compaction; optional worker_model/worker_reasoning for all workers (unset inherits parent); exec profile override.
+- [X] [providers/model-roles.md](providers/model-roles.md) — Single default_model for main+compaction; optional worker_model/worker_reasoning for all workers (unset inherits parent); exec profile override.
   Keywords: default_model, worker_model, worker_reasoning, models, default, worker, compaction, client, inheritance, reasoning, config, simplification
 - [X] [providers/reasoning-levels.md](providers/reasoning-levels.md) — Declared per-model reasoning levels, in-memory selection, wire mapping, console cycling.
   Keywords: reasoning, levels, effort, cycling, models, declaration, console, wire, dialects, reset
@@ -64,20 +64,20 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: runtime, turn, agent, loop, sudo, secrets, dispatch, handler, abort, models
 - [X] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: worker definitions, skills, resume, stdout result block, progress, exit codes.
   Keywords: exec, cli, headless, profiles, rules, worker, resume, stdout, progress, orchestrator
-- [ ] [runtime/second-opinion.md](runtime/second-opinion.md) — Console `/so` second opinion: advisor model reviews the last exchange, may request a read-only followup from the main assistant, and stores a binding final opinion in the session.
+- [X] [runtime/second-opinion.md](runtime/second-opinion.md) — Console `/so` second opinion: advisor model reviews the last exchange, may request a read-only followup from the main assistant, and stores a binding final opinion in the session.
   Keywords: advisor, second-opinion, opinion, slash, followup, marker, review, binding, console, exchange
 - [X] [runtime/worker.md](runtime/worker.md) — Worker delegation tool, skill-based specialized sub-agents, sub-sessions, turn budget, completion protocol, memory files.
   Keywords: worker, delegation, specialization, skills, subsession, resume, budget, memory, report, followup
 
 ## sessions
 
-- [~] [sessions/compaction.md](sessions/compaction.md) — Rolling summary compaction: trigger, flow, output contract, size handling, storage, resume, loaded skills.
+- [X] [sessions/compaction.md](sessions/compaction.md) — Rolling summary compaction: trigger, flow, output contract, size handling, storage, resume, loaded skills.
   Keywords: compaction, summary, trigger, threshold, plan, oversize, resume, skills, headings, prompts
 - [X] [sessions/context-limits.md](sessions/context-limits.md) — Context estimate, context marker, output bounds and spill files.
   Keywords: context, estimate, marker, limits, spill, output, threshold, tokens, readfile, bounds
 - [X] [sessions/notes.md](sessions/notes.md) — Worker session notes file and its index in the summary block.
   Keywords: notes, appendnote, worker, index, summary, findings, linerange, titles, append, compaction
-- [~] [sessions/storage.md](sessions/storage.md) — Session folder, message format, replay blocks, sanitization, resume, auto-naming, usage report.
+- [X] [sessions/storage.md](sessions/storage.md) — Session folder, message format, replay blocks, sanitization, resume, auto-naming, usage report.
   Keywords: session, storage, messages, replay, sanitization, resume, naming, usage, folder, persistence
 
 ## telegram

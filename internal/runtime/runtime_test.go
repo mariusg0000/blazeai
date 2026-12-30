@@ -182,6 +182,13 @@ func writePromptFixtures(t *testing.T, promptsDir string) {
 		}
 		os.WriteFile(filepath.Join(promptsDir, name), data, 0644)
 	}
+	for _, name := range advisorPromptNames {
+		data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(promptsDir, name), data, 0644)
+	}
 	copyToolDescriptions(t, promptsDir)
 }
 
@@ -208,6 +215,9 @@ func copyToolDescriptions(t *testing.T, promptsDir string) {
 
 // compactionPromptNames are the real compaction templates tests copy from the repository prompts directory.
 var compactionPromptNames = []string{"compaction.main.md", "compaction.worker.md", "compaction.oversized.md"}
+
+// advisorPromptNames are the real second-opinion templates tests copy from the repository prompts directory.
+var advisorPromptNames = []string{"advisor-system.md", "opinion-marker-final.md", "opinion-marker-first.md", "second-opinion-final.md", "second-opinion-first.md"}
 
 // TestRunTurnTextResponse verifies a turn with a text-only LLM response.
 func TestRunTurnTextResponse(t *testing.T) {

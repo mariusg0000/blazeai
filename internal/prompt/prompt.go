@@ -563,6 +563,55 @@ func (b *Builder) BuildRuntimePart() (string, error) {
 	return rendered, nil
 }
 
+// BuildAdvisorSystem assembles the advisor system prompt from the embedded advisor template.
+//
+// WHAT: Joins advisor-system.md, the main assistant tool names, the runtime context,
+// optional project directives and user rules, and the response language lines.
+// HOW: Directives go through readProjectDirectives + injectVariables and user rules through
+// splitUserInfoSections, as in BuildRuntimePart steps 5-6. No skills, workers, transport
+// prompt, or main/worker system prompt is included.
+func (b *Builder) BuildAdvisorSystem(toolNames string) (string, error) {
+	if b == nil {
+		return "", fmt.Errorf("prompt builder is nil")
+	}
+	advisor, err := readFileRequiredFS(b.PromptsFS, "advisor-system.md", fmt.Errorf("advisor system prompt missing"))
+	if err != nil {
+		return "", err
+	}
+	sections := []string{
+		strings.TrimSpace(advisor),
+		"MAIN ASSISTANT TOOLS: " + toolNames,
+	}
+	appHome, err := platform.AppHome()
+	if err != nil {
+		return "", err
+	}
+	sections = append(sections, "[RUNTIME CONTEXT]\nos: `"+b.OSInfo+"` (`"+string(b.OS)+"`)\nwork_dir: `"+b.WorkDir+"`\napp_home: `"+appHome+"`")
+	agents, err := readProjectDirectives(b.WorkDir)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(agents) != "" {
+		agents, err = b.injectVariables(agents)
+		if err != nil {
+			return "", err
+		}
+		if trimmed := strings.TrimSpace(agents); trimmed != "" {
+			sections = append(sections, "[PROJECT DIRECTIVES]\n"+trimmed)
+		}
+	}
+	userInfoContent, err := readFileOptional(filepath.Join(appHome, "user", "user-info.md"))
+	if err != nil {
+		return "", err
+	}
+	_, rulesPart := splitUserInfoSections(userInfoContent)
+	if rules := strings.TrimSpace(rulesPart); rules != "" {
+		sections = append(sections, "[USER RULES]\n"+rules)
+	}
+	sections = append(sections, "RESPONSE LANGUAGE:\nWrite the opinion in the language of the conversation, unless the user explicitly asked for another language.")
+	return strings.Join(sections, "\n\n"), nil
+}
+
 // Build assembles the full prompt: runtime part + conversation part from the session.
 // A nil builder or nil session is an explicit error, never a panic.
 func (b *Builder) Build(sess *session.Session) ([]session.Message, error) {
@@ -587,7 +636,60 @@ func (b *Builder) Build(sess *session.Session) ([]session.Message, error) {
 		Role:    "system",
 		Content: runtimePart,
 	})
-	messages = append(messages, sess.Messages...)
+	projected, err := c.projectOpinions(sess.Messages)
+	if err != nil {
+		return nil, err
+	}
+	messages = append(messages, projected...)
 
 	return messages, nil
+}
+
+// projectOpinions copies session messages and prefixes each stored opinion with its marker.
+//
+// WHAT: A followup opinion with no later final opinion gets opinion-marker-first.md;
+// every other opinion gets opinion-marker-final.md. Stored messages stay raw.
+// HOW: Markers are read required from PromptsFS only when a string opinion exists;
+// non-string content and nil marks pass through unchanged.
+func (b *Builder) projectOpinions(msgs []session.Message) ([]session.Message, error) {
+	projected := make([]session.Message, len(msgs))
+	copy(projected, msgs)
+	lastFinal := -1
+	for i, m := range projected {
+		if m.Opinion != nil && m.Opinion.Final {
+			lastFinal = i
+		}
+	}
+	markers := map[string]string{}
+	marker := func(name string) (string, error) {
+		if text, ok := markers[name]; ok {
+			return text, nil
+		}
+		text, err := readFileRequiredFS(b.PromptsFS, name, fmt.Errorf("opinion marker prompt missing: %s", name))
+		if err != nil {
+			return "", err
+		}
+		markers[name] = text
+		return text, nil
+	}
+	for i := range projected {
+		opinion := projected[i].Opinion
+		if opinion == nil {
+			continue
+		}
+		text, ok := projected[i].Content.(string)
+		if !ok {
+			continue
+		}
+		name := "opinion-marker-final.md"
+		if opinion.Followup && lastFinal <= i {
+			name = "opinion-marker-first.md"
+		}
+		markerText, err := marker(name)
+		if err != nil {
+			return nil, err
+		}
+		projected[i].Content = strings.TrimSpace(markerText) + "\n\n" + text
+	}
+	return projected, nil
 }

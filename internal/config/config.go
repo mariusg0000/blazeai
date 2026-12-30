@@ -241,6 +241,7 @@ const DefaultSkillCatalogURL = "https://raw.githubusercontent.com/mariusg0000/bl
 // PARAMS: Providers — endpoint definitions; FavoriteModels — model list; DefaultModel — required start model;
 //
 //	WorkerModel/WorkerReasoning — optional worker child model and reasoning level, unset inherits parent state;
+//	AdvisorModel/AdvisorReasoning — optional advisor model and reasoning level, empty reasoning = model default;
 //	Compaction — thresholds.
 type Config struct {
 	Providers        []Provider          `json:"providers"`
@@ -253,6 +254,8 @@ type Config struct {
 	DefaultModel     string              `json:"default_model"`
 	WorkerModel      string              `json:"worker_model,omitempty"`
 	WorkerReasoning  string              `json:"worker_reasoning,omitempty"`
+	AdvisorModel     string              `json:"advisor_model,omitempty"`
+	AdvisorReasoning string              `json:"advisor_reasoning,omitempty"`
 	Compaction       Compaction          `json:"compaction"`
 	DebugPrompt      bool                `json:"debugPrompt,omitempty"`
 	WorkerMaxTurns   int                 `json:"worker_max_turns"`
@@ -664,7 +667,9 @@ func (c *Config) Validate() error {
 //
 // WHAT:  Validates the default model (when set), the worker model (when set,
 //
-//	along with its reasoning level), and every favorite model.
+//	along with its reasoning level), the advisor model (when set, along with
+//	its reasoning level; reasoning without a model is rejected), and every
+//	favorite model.
 //
 // WHY:   shared by Validate and SaveTo so an unresolvable model can never be
 //
@@ -695,6 +700,30 @@ func (c *Config) validateModelReferences() error {
 			}
 			if !valid {
 				return fmt.Errorf("worker_reasoning %q is not declared by worker model %q", c.WorkerReasoning, c.WorkerModel)
+			}
+		}
+	}
+	if c.AdvisorReasoning != "" && c.AdvisorModel == "" {
+		return fmt.Errorf("advisor_reasoning %q is set without advisor_model", c.AdvisorReasoning)
+	}
+	if c.AdvisorModel != "" {
+		if err := validateModelReference(c.AdvisorModel, "advisor model", providerNames, c); err != nil {
+			return err
+		}
+		if c.AdvisorReasoning != "" {
+			definition, err := c.ResolveModelAdapter(c.AdvisorModel)
+			if err != nil {
+				return fmt.Errorf("advisor model %q: %w", c.AdvisorModel, err)
+			}
+			valid := false
+			for _, level := range definition.ReasoningLevels {
+				if level == c.AdvisorReasoning {
+					valid = true
+					break
+				}
+			}
+			if !valid {
+				return fmt.Errorf("advisor_reasoning %q is not declared by advisor model %q", c.AdvisorReasoning, c.AdvisorModel)
 			}
 		}
 	}
