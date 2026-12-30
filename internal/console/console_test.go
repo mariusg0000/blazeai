@@ -120,7 +120,7 @@ func writePromptFixtures(t *testing.T, promptsDir string) {
 	os.WriteFile(filepath.Join(promptsDir, "sysprompt.md"), []byte(content), 0644)
 	os.WriteFile(filepath.Join(promptsDir, "transport.console.md"), []byte("console transport"), 0644)
 	os.WriteFile(filepath.Join(promptsDir, "transport.telegram.md"), []byte("telegram transport"), 0644)
-	for _, name := range []string{"advisor-system.md", "opinion-marker-final.md", "opinion-marker-first.md", "second-opinion-final.md", "second-opinion-first.md"} {
+	for _, name := range []string{"advisor-system.md", "opinion-marker-act.md", "opinion-marker-final.md", "opinion-marker-first.md", "second-opinion-final.md", "second-opinion-first.md"} {
 		data, err := os.ReadFile(filepath.Join("..", "..", "prompts", name))
 		if err != nil {
 			t.Fatal(err)
@@ -2390,41 +2390,41 @@ func seedSecondOpinionMessages(t *testing.T, agent *runtime.Agent) {
 	}
 }
 
-func TestSecondOpinionCommandUsage(t *testing.T) {
-	var mu sync.Mutex
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		calls++
-		mu.Unlock()
-		writeJobTestText(w, "advisor verdict")
-	}))
-	defer server.Close()
-	agent := mockAgentAt(t, server.URL)
-	agent.Config.AdvisorModel = "test/test-model"
-	seedSecondOpinionMessages(t, agent)
-	c, out := newConsole(agent)
-	handled, exit, err := c.handleCommand("/so please")
-	if !handled || exit {
-		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
-	}
-	if err == nil || err.Error() != "usage: /so" {
-		t.Fatalf("err = %v, want usage: /so", err)
-	}
-	mu.Lock()
-	gotCalls := calls
-	mu.Unlock()
-	if gotCalls != 0 {
-		t.Errorf("provider calls = %d, want 0", gotCalls)
-	}
-	if strings.Contains(out.String(), "Second opinion:") {
-		t.Errorf("output = %q, must not print an opinion", out.String())
+func TestSecondOpinionCommandWithArg(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"argument", "/so check the timeouts"},
+		{"whitespace only", "/so   "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTTYStdin(t)
+			agent := jobTestAgent(t, func(w http.ResponseWriter) { writeJobTestText(w, "advisor verdict") })
+			agent.Config.AdvisorModel = "test/test-model"
+			seedSecondOpinionMessages(t, agent)
+			c, out := newConsole(agent)
+			agent.Handler = c
+			handled, exit, err := c.handleCommand(tc.input)
+			if err != nil {
+				t.Fatalf("%s error: %v", tc.input, err)
+			}
+			if !handled || exit {
+				t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
+			}
+			if !strings.Contains(stripANSICodes(out.String()), "Second opinion: advisor verdict") {
+				t.Fatalf("output = %q, want Second opinion: advisor verdict", out.String())
+			}
+		})
 	}
 }
 
 func TestSecondOpinionCommandSuccess(t *testing.T) {
 	withTTYStdin(t)
-	agent := jobTestAgent(t, func(w http.ResponseWriter) { writeJobTestText(w, "advisor verdict") })
+	agent := jobTestAgent(t,
+		func(w http.ResponseWriter) { writeJobTestText(w, "advisor verdict") },
+		func(w http.ResponseWriter) { writeJobTestText(w, "acting reply follows") },
+	)
 	agent.Config.AdvisorModel = "test/test-model"
 	seedSecondOpinionMessages(t, agent)
 	c, out := newConsole(agent)
@@ -2436,8 +2436,88 @@ func TestSecondOpinionCommandSuccess(t *testing.T) {
 	if !handled || exit {
 		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
 	}
-	if !strings.Contains(stripANSICodes(out.String()), "Second opinion: advisor verdict") {
+	plain := stripANSICodes(out.String())
+	opinionIdx := strings.Index(plain, "Second opinion: advisor verdict")
+	actIdx := strings.Index(plain, "acting reply")
+	if opinionIdx < 0 {
 		t.Fatalf("output = %q, want Second opinion: advisor verdict", out.String())
+	}
+	if actIdx < 0 {
+		t.Fatalf("output = %q, want acting reply after the opinion", out.String())
+	}
+	if opinionIdx > actIdx {
+		t.Fatalf("acting reply prints before Second opinion: %q", out.String())
+	}
+	last := agent.Session.Messages[len(agent.Session.Messages)-1]
+	if last.Role != "assistant" || last.Content != "acting reply follows" || last.Opinion != nil {
+		t.Errorf("stored acting reply = %+v, want normal assistant %q without opinion mark", last, "acting reply follows")
+	}
+}
+
+func TestSecondOpinionCommandWrapsAtProseWidth(t *testing.T) {
+	withTTYStdin(t)
+	var words []string
+	for i := 0; i < 70; i++ {
+		words = append(words, fmt.Sprintf("word%02d", i))
+	}
+	opinion := strings.Join(words, " ")
+	agent := jobTestAgent(t,
+		func(w http.ResponseWriter) { writeJobTestText(w, opinion) },
+		func(w http.ResponseWriter) { writeJobTestText(w, "acting reply follows") },
+	)
+	agent.Config.AdvisorModel = "test/test-model"
+	agent.Config.TerminalWidth = 40
+	seedSecondOpinionMessages(t, agent)
+	c, out := newConsole(agent)
+	c.terminalWidthFn = func() int { return 200 }
+	agent.Handler = c
+	handled, exit, err := c.handleCommand("/so")
+	if err != nil {
+		t.Fatalf("/so error: %v", err)
+	}
+	if !handled || exit {
+		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
+	}
+	width := c.proseWidth()
+	if width != 40 {
+		t.Fatalf("proseWidth = %d, want 40", width)
+	}
+	plain := strings.ReplaceAll(stripANSICodes(out.String()), "\r", "\n")
+	rows := strings.Split(plain, "\n")
+	start := -1
+	for i, row := range rows {
+		if strings.Contains(row, "Second opinion:") {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("output = %q, want Second opinion:", out.String())
+	}
+	opinionRows := rows[start:]
+	actRow := -1
+	for i, row := range opinionRows {
+		if strings.Contains(row, "acting reply") {
+			actRow = i
+			break
+		}
+	}
+	if actRow < 0 {
+		t.Fatalf("output = %q, want acting reply after the opinion", out.String())
+	}
+	opinionRows = strings.Split(strings.TrimRight(strings.Join(opinionRows[:actRow], "\n"), "\n"), "\n")
+	for _, row := range opinionRows {
+		if n := visibleWidth([]rune(row)); n > width {
+			t.Errorf("line is %d columns, want <= %d: %q", n, width, row)
+		}
+	}
+	if len(opinionRows) < 2 {
+		t.Fatalf("opinion rows = %q, want wrapped across multiple lines", opinionRows)
+	}
+	got := strings.Fields(strings.Join(opinionRows, " "))
+	want := append([]string{"Second", "opinion:"}, words...)
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("opinion words = %q, want %q", got, want)
 	}
 }
 
@@ -2490,6 +2570,171 @@ func TestSecondOpinionCommandAbortPrintsNoOpinion(t *testing.T) {
 	}
 	if strings.Contains(stripANSICodes(out.String()), "Second opinion:") {
 		t.Fatalf("output = %q, must not print an opinion", out.String())
+	}
+}
+
+func TestSecondOpinionCommandAbortDuringActKeepsOpinion(t *testing.T) {
+	withTTYStdin(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	agent := jobTestAgent(t,
+		func(w http.ResponseWriter) { writeJobTestText(w, "advisor verdict") },
+		func(w http.ResponseWriter) {
+			once.Do(func() { close(entered) })
+			<-release
+			writeJobTestText(w, "late acting reply")
+		},
+	)
+	t.Cleanup(func() { close(release) })
+	agent.Config.AdvisorModel = "test/test-model"
+	seedSecondOpinionMessages(t, agent)
+	c, out := newConsole(agent)
+	agent.Handler = c
+	findFinalOpinion := func() (session.Message, bool) {
+		for _, msg := range agent.Session.Messages {
+			if msg.Opinion != nil && msg.Opinion.Final {
+				return msg, true
+			}
+		}
+		return session.Message{}, false
+	}
+	type result struct {
+		handled, exit bool
+		err           error
+	}
+	resultCh := make(chan result, 1)
+	go func() {
+		handled, exit, err := c.handleCommand("/so")
+		resultCh <- result{handled, exit, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("acting call never entered")
+	}
+	proc, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatalf("FindProcess() error: %v", err)
+	}
+	if err := proc.Signal(os.Interrupt); err != nil {
+		t.Fatalf("Signal(Interrupt) error: %v", err)
+	}
+	select {
+	case res := <-resultCh:
+		if !res.handled || res.exit {
+			t.Fatalf("handled=%v exit=%v, want true/false", res.handled, res.exit)
+		}
+		if !errors.Is(res.err, runtime.ErrTurnAborted) {
+			t.Fatalf("err = %v, want ErrTurnAborted", res.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("/so did not return after Ctrl+C during the acting turn")
+	}
+	if !strings.Contains(stripANSICodes(out.String()), "Second opinion: advisor verdict") {
+		t.Fatalf("output = %q, want Second opinion: printed before the aborted acting turn", out.String())
+	}
+	// The acting turn's pre-call context marker may suffix the stored opinion;
+	// its text prefix and mark must survive the abort unchanged.
+	after, ok := findFinalOpinion()
+	if !ok {
+		t.Fatal("stored final opinion gone after the aborted acting turn")
+	}
+	content, _ := after.Content.(string)
+	if after.Role != "user" || !strings.HasPrefix(content, "advisor verdict") || after.Opinion == nil || !after.Opinion.Final || after.Opinion.Followup || after.Opinion.Model != "test/test-model" {
+		t.Errorf("stored final opinion changed on abort: %+v", after)
+	}
+	finals := 0
+	for _, msg := range agent.Session.Messages {
+		if msg.Opinion != nil && msg.Opinion.Final {
+			finals++
+		}
+	}
+	if finals != 1 {
+		t.Errorf("stored final opinions after abort = %d, want 1", finals)
+	}
+}
+
+func TestOnSystemAdvisorFollowupWrapsAtProseWidth(t *testing.T) {
+	agent := mockAgent(t)
+	agent.Config.TerminalWidth = 40
+	c, out := newConsole(agent)
+	c.terminalWidthFn = func() int { return 200 }
+	var firstWords, secondWords []string
+	for i := 0; i < 12; i++ {
+		firstWords = append(firstWords, fmt.Sprintf("alpha%02d", i))
+		secondWords = append(secondWords, fmt.Sprintf("beta%02d", i))
+	}
+	text := strings.Join(firstWords, " ") + "\n" + strings.Join(secondWords, " ") + "\n"
+	c.OnSystem("advisor followup: " + text)
+	width := c.proseWidth()
+	if width != 40 {
+		t.Fatalf("proseWidth = %d, want 40", width)
+	}
+	plain := strings.ReplaceAll(stripANSICodes(out.String()), "\r", "\n")
+	rows := strings.Split(strings.TrimRight(plain, "\n"), "\n")
+	if len(rows) == 0 || !strings.Contains(rows[0], "Advisor followup:") {
+		t.Fatalf("first row = %q, want Advisor followup: label", rows)
+	}
+	for _, row := range rows {
+		if n := visibleWidth([]rune(row)); n > width {
+			t.Errorf("line is %d columns, want <= %d: %q", n, width, row)
+		}
+		if strings.HasPrefix(strings.TrimSpace(row), "! ") {
+			t.Errorf("row has system prefix: %q", row)
+		}
+	}
+	got := strings.Fields(strings.Join(rows, " "))
+	want := append([]string{"Advisor", "followup:"}, firstWords...)
+	want = append(want, secondWords...)
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("followup words = %q, want %q", got, want)
+	}
+}
+
+func TestSecondOpinionFollowupPrintsBeforeOpinion(t *testing.T) {
+	withTTYStdin(t)
+	agent := jobTestAgent(t,
+		func(w http.ResponseWriter) { writeJobTestText(w, "outside text <followup>find X</followup> trailing") },
+		func(w http.ResponseWriter) { writeJobTestText(w, "gathered report") },
+		func(w http.ResponseWriter) { writeJobTestText(w, "final verdict") },
+		func(w http.ResponseWriter) { writeJobTestText(w, "acting reply follows") },
+	)
+	agent.Config.AdvisorModel = "test/test-model"
+	seedSecondOpinionMessages(t, agent)
+	c, out := newConsole(agent)
+	agent.Handler = c
+	handled, exit, err := c.handleCommand("/so")
+	if err != nil {
+		t.Fatalf("/so error: %v", err)
+	}
+	if !handled || exit {
+		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
+	}
+	plain := stripANSICodes(out.String())
+	followupIdx := strings.Index(plain, "Advisor followup:")
+	opinionIdx := strings.Index(plain, "Second opinion:")
+	if followupIdx < 0 {
+		t.Fatalf("output = %q, want Advisor followup: label", out.String())
+	}
+	if opinionIdx < 0 {
+		t.Fatalf("output = %q, want Second opinion:", out.String())
+	}
+	if followupIdx > opinionIdx {
+		t.Fatalf("Advisor followup prints after Second opinion: %q", out.String())
+	}
+	if !strings.Contains(plain, "find X") {
+		t.Fatalf("output = %q, want followup text", out.String())
+	}
+	if !strings.Contains(plain, "Second opinion: final verdict") {
+		t.Fatalf("output = %q, want Second opinion: final verdict", out.String())
+	}
+	actIdx := strings.Index(plain, "acting reply")
+	if actIdx < 0 {
+		t.Fatalf("output = %q, want acting reply after the opinion", out.String())
+	}
+	if opinionIdx > actIdx {
+		t.Fatalf("acting reply prints before Second opinion: %q", out.String())
 	}
 }
 

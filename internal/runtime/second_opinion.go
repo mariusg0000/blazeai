@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/mariusg0000/blazeai/internal/provider"
 	"github.com/mariusg0000/blazeai/internal/session"
@@ -114,8 +115,9 @@ func lastRealUserIndex(msgs []session.Message) int {
 
 // deriveSecondOpinionStep decides the next exchange step from the messages after the
 // last real user message: no opinion -> first; a non-followup or final last opinion ->
-// done; a followup opinion -> main until an assistant text reply follows it (an abort
-// marker after that reply makes it unanswered again), then final.
+// done; a followup opinion -> main until an assistant reply follows it (tool calls or a
+// text reply without tool calls; an abort marker after that reply makes it unanswered
+// again), then final.
 func deriveSecondOpinionStep(msgs []session.Message) secondOpinionStep {
 	user := lastRealUserIndex(msgs)
 	op := -1
@@ -132,14 +134,15 @@ func deriveSecondOpinionStep(msgs []session.Message) secondOpinionStep {
 	if !mark.Followup || mark.Final {
 		return stepDone
 	}
-	// Scan from the end: the first decisive message decides — an assistant text reply
-	// without tool calls answers the followup; an abort marker after it undoes that.
+	// Scan from the end: the first decisive message decides — an assistant reply with
+	// tool calls or a text reply without tool calls answers the followup; an abort
+	// marker after it undoes that.
 	for i := len(msgs) - 1; i > op; i-- {
 		msg := msgs[i]
 		if msg.Role == "user" && messageText(msg) == UserAbortMessage {
 			return stepMain
 		}
-		if msg.Role == "assistant" && len(advisorToolCalls(msg)) == 0 && strings.TrimSpace(messageText(msg)) != "" {
+		if msg.Role == "assistant" && (len(advisorToolCalls(msg)) > 0 || strings.TrimSpace(messageText(msg)) != "") {
 			return stepFinal
 		}
 	}
@@ -160,13 +163,15 @@ func hasAssistantAnswerAfter(msgs []session.Message, user int) bool {
 // text stored by this run.
 //
 // WHAT: Admits the exchange, then repeats the derived step: advisor first/final calls,
-// the muted main followup via RunWake, until the stored marks say done.
+// the muted main followup via RunWake, until the stored marks say done. A non-empty
+// request is projected into the last real user message of every advisor call only.
 // HOW: Admission stores nothing on refusal. A failed or aborted step stores nothing
 // partial, so a later call resumes at the step derivation names. The muted main reply
-// is stored in the session but never shown to the handler.
+// is stored in the session but never shown to the handler; a stored followup opinion
+// emits one OnSystem notice to the handler, while a final opinion emits none.
 //
 // RETURNS: the stored final opinion text; error on refusal, provider failure, or abort.
-func (a *Agent) RunSecondOpinion(ctx context.Context) (string, error) {
+func (a *Agent) RunSecondOpinion(ctx context.Context, request string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -202,14 +207,18 @@ func (a *Agent) RunSecondOpinion(ctx context.Context) (string, error) {
 		case stepDone:
 			return stored, nil
 		case stepFirst, stepFinal:
-			text, _, err := a.askAdvisor(ctx, step == stepFinal)
+			text, _, err := a.askAdvisor(ctx, step == stepFinal, request)
 			if err != nil {
 				return "", err
 			}
 			stored = text
 		case stepMain:
 			prevHandler := a.Handler
-			a.Handler = mutedHandler{}
+			var phases StreamPhaseHandler
+			if phaseHandler, ok := prevHandler.(StreamPhaseHandler); ok {
+				phases = phaseHandler
+			}
+			a.Handler = mutedHandler{phases: phases}
 			err := a.RunWake(ctx)
 			a.Handler = prevHandler
 			// RunWake cleared the flag; the whole exchange holds it.
@@ -222,6 +231,52 @@ func (a *Agent) RunSecondOpinion(ctx context.Context) (string, error) {
 			}
 		}
 	}
+}
+
+// RunOpinionAct runs one visible main turn acting on the stored final opinion.
+//
+// WHAT: Admits only when the derived step is done and a final opinion follows the
+// last real user message, then runs exactly one visible turn behind the act marker.
+// HOW: Admission stores nothing and leaves Builder untouched on refusal. Execution
+// holds turnRunning and Builder.ActOnOpinion for the turn only, calls runTurnLoop
+// with wake=true and the real handler, and returns its error unchanged.
+//
+// RETURNS: error on refusal or from the turn; nil on success.
+func (a *Agent) RunOpinionAct(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if a.Handler == nil {
+		return fmt.Errorf("runtime handler is nil")
+	}
+	if a.Session == nil {
+		return fmt.Errorf("runtime session is nil")
+	}
+	if a.Builder == nil {
+		return fmt.Errorf("runtime prompt builder is nil")
+	}
+	if a.turnRunning.Load() {
+		return fmt.Errorf("a turn is already running")
+	}
+	user := lastRealUserIndex(a.Session.Messages)
+	if user < 0 {
+		return fmt.Errorf("no user message in session")
+	}
+	hasFinal := false
+	for i := user + 1; i < len(a.Session.Messages); i++ {
+		if a.Session.Messages[i].Opinion != nil && a.Session.Messages[i].Opinion.Final {
+			hasFinal = true
+			break
+		}
+	}
+	if deriveSecondOpinionStep(a.Session.Messages) != stepDone || !hasFinal {
+		return fmt.Errorf("no final second opinion is available to act on")
+	}
+	a.turnRunning.Store(true)
+	defer a.turnRunning.Store(false)
+	a.Builder.ActOnOpinion = true
+	defer func() { a.Builder.ActOnOpinion = false }()
+	return a.runTurnLoop(ctx, "", true)
 }
 
 // followupTag matches the tags with which the advisor asks for more information.
@@ -255,7 +310,7 @@ func convertFollowup(text string) (string, bool) {
 // BlazeAI adapters declare no vision capability, so images never enter the request.
 //
 // RETURNS: the stored opinion text and whether it is a followup request.
-func (a *Agent) askAdvisor(ctx context.Context, final bool) (string, bool, error) {
+func (a *Agent) askAdvisor(ctx context.Context, final bool, request string) (string, bool, error) {
 	advisorModel := a.Config.AdvisorModel
 	estimate, hasEstimate := a.contextEstimate()
 	if hasEstimate && (a.compactionRequested || estimate >= a.Compactor.MaxContextTokens()) {
@@ -291,10 +346,16 @@ func (a *Agent) askAdvisor(ctx context.Context, final bool) (string, bool, error
 		return "", false, fmt.Errorf("cannot read %s: %w", closingName, err)
 	}
 	msgs := []session.Message{{Role: "system", Content: advisorSystem}}
-	for _, projected := range advisorRequestMessages(a.Session.Messages, strings.TrimSpace(string(closingData))) {
+	for _, projected := range advisorRequestMessages(a.Session.Messages, strings.TrimSpace(string(closingData)), request) {
 		msgs = append(msgs, projected)
 	}
-	resp, err := client.StreamWithPhase(ctx, msgs, nil, func(string) {}, nil, nil)
+	var onPhase func(provider.StreamPhase)
+	if phaseHandler, ok := a.Handler.(StreamPhaseHandler); ok {
+		onPhase = func(phase provider.StreamPhase) {
+			phaseHandler.OnStreamPhase(phase, client.StreamPhaseTimeout(phase))
+		}
+	}
+	resp, err := client.StreamWithPhase(ctx, msgs, nil, func(string) {}, nil, onPhase)
 	if ctx.Err() != nil || errors.Is(err, provider.ErrAborted) {
 		return "", false, ErrTurnAborted
 	}
@@ -334,14 +395,25 @@ func (a *Agent) askAdvisor(ctx context.Context, final bool) (string, bool, error
 	if err := a.Session.Append(session.Message{Role: "user", Content: text, Opinion: opinion}); err != nil {
 		return "", false, fmt.Errorf("cannot persist opinion: %w", err)
 	}
+	if opinion.Followup && a.Handler != nil {
+		a.Handler.OnSystem("advisor followup: " + text)
+	}
 	return text, opinion.Followup, nil
 }
 
 // advisorRequestMessages projects stored messages for the advisor: system/user text stays,
 // assistant text stays, tool calls and results become text records in user messages, and
-// consecutive same-role segments always merge. The closing request goes through the same
-// append, so it merges into a trailing user record message when one is present.
-func advisorRequestMessages(msgs []session.Message, closing string) []session.Message {
+// consecutive same-role segments always merge. Inside a followup cluster (from a followup
+// opinion until a final or unmarked user message) assistant text is dropped once the cluster
+// has seen tool activity; tool records always stay. The closing request goes through the same
+// append, so it merges into a trailing user record message when one is present. A non-empty
+// request is appended to the last real user message's projected text only; stored messages
+// are never modified.
+func advisorRequestMessages(msgs []session.Message, closing string, request string) []session.Message {
+	lastReal := -1
+	if request != "" {
+		lastReal = lastRealUserIndex(msgs)
+	}
 	type segment struct {
 		role   string
 		text   string
@@ -364,18 +436,37 @@ func advisorRequestMessages(msgs []session.Message, closing string) []session.Me
 		segments = append(segments, segment{role: role, text: text, record: record})
 	}
 	names := map[string]string{}
-	for _, msg := range msgs {
+	inFollowupCluster := false
+	clusterToolActivity := false
+	for i, msg := range msgs {
+		if msg.Role == "user" {
+			if msg.Opinion != nil && msg.Opinion.Followup && !msg.Opinion.Final {
+				inFollowupCluster = true
+				clusterToolActivity = false
+			} else if inFollowupCluster && (msg.Opinion == nil || msg.Opinion.Final) {
+				inFollowupCluster = false
+				clusterToolActivity = false
+			}
+		}
 		switch msg.Role {
 		case "system", "user":
-			if text := messageText(msg); text != "" {
+			text := messageText(msg)
+			if i == lastReal {
+				text += "\n\n<user-request>\n" + request + "\n</user-request>"
+			}
+			if text != "" {
 				add(msg.Role, text, false)
 			}
 		case "assistant":
-			if text := messageText(msg); strings.TrimSpace(text) != "" {
+			calls := advisorToolCalls(msg)
+			if inFollowupCluster && len(calls) > 0 {
+				clusterToolActivity = true
+			}
+			if text := messageText(msg); strings.TrimSpace(text) != "" && !(inFollowupCluster && clusterToolActivity) {
 				add("assistant", text, false)
 			}
 			var lines []string
-			for _, call := range advisorToolCalls(msg) {
+			for _, call := range calls {
 				names[call.id] = call.name
 				lines = append(lines, "[Tool call] "+call.name+" "+call.arguments)
 			}
@@ -383,6 +474,9 @@ func advisorRequestMessages(msgs []session.Message, closing string) []session.Me
 				add("user", strings.Join(lines, "\n"), true)
 			}
 		case "tool":
+			if inFollowupCluster {
+				clusterToolActivity = true
+			}
 			name := msg.Name
 			if name == "" {
 				name = names[msg.ToolCallID]
@@ -398,9 +492,11 @@ func advisorRequestMessages(msgs []session.Message, closing string) []session.Me
 	return out
 }
 
-// mutedHandler discards every callback of the main followup step: its reply is stored in
-// the session but never shown to the user.
-type mutedHandler struct{}
+// mutedHandler discards every callback of the main followup step except stream phases:
+// its reply is stored in the session but never shown to the user.
+type mutedHandler struct {
+	phases StreamPhaseHandler
+}
 
 func (mutedHandler) OnContent(string)                   {}
 func (mutedHandler) OnToolCall(string, string)          {}
@@ -409,6 +505,11 @@ func (mutedHandler) OnUsage(int, int, int)              {}
 func (mutedHandler) OnSystem(string)                    {}
 func (mutedHandler) OnMaintenanceCall(string, string)   {}
 func (mutedHandler) OnMaintenanceResult(string, string) {}
+func (h mutedHandler) OnStreamPhase(phase provider.StreamPhase, timeout time.Duration) {
+	if h.phases != nil {
+		h.phases.OnStreamPhase(phase, timeout)
+	}
+}
 func (mutedHandler) RequestSudoApproval(context.Context, string) (bool, string, error) {
 	return false, "", nil
 }

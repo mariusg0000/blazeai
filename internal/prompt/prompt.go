@@ -66,7 +66,8 @@ var variablePattern = regexp.MustCompile(`\{([A-Z_][A-Z0-9_]*)\}`)
 //	WorkerSkills — stored resolved skill ids for worker children, rendered in [SKILLS] in stored order (empty renders empty under the template heading);
 //	HelperLookup — binary lookup function for helper detection (injectable for tests);
 //	Session — current session for {SESSION_DIR}; Folder is snapshotted once at Build/BuildRuntimePart entry (see sessionFolder) so one build never mixes pre/post-AutoName values; nil or empty Folder renders NULL;
-//	SkillCatalogURL — configured skill catalog URL injected as {SKILL_CATALOG_URL}; empty renders NULL.
+//	SkillCatalogURL — configured skill catalog URL injected as {SKILL_CATALOG_URL}; empty renders NULL;
+//	ActOnOpinion — when true, the last final opinion gets opinion-marker-act.md instead of opinion-marker-final.md.
 //
 // Dynamic template values are raw content only; templates own headings and delimiters.
 type Builder struct {
@@ -83,6 +84,9 @@ type Builder struct {
 	HelperLookup    helpers.LookupFunc
 	Session         *session.Session
 	SkillCatalogURL string
+	// ActOnOpinion is set by the caller for one turn/call only; Builder has
+	// no locking, so callers serialize use, like Session.
+	ActOnOpinion bool
 
 	// sessionFolder/sessionFolderSet hold the per-build Folder snapshot taken
 	// once at Build/BuildRuntimePart entry. session.Session has no mutex, so
@@ -648,7 +652,9 @@ func (b *Builder) Build(sess *session.Session) ([]session.Message, error) {
 // projectOpinions copies session messages and prefixes each stored opinion with its marker.
 //
 // WHAT: A followup opinion with no later final opinion gets opinion-marker-first.md;
-// every other opinion gets opinion-marker-final.md. Stored messages stay raw.
+// otherwise, when ActOnOpinion is set, the last final opinion gets
+// opinion-marker-act.md; every other opinion gets opinion-marker-final.md.
+// Stored messages stay raw.
 // HOW: Markers are read required from PromptsFS only when a string opinion exists;
 // non-string content and nil marks pass through unchanged.
 func (b *Builder) projectOpinions(msgs []session.Message) ([]session.Message, error) {
@@ -684,6 +690,8 @@ func (b *Builder) projectOpinions(msgs []session.Message) ([]session.Message, er
 		name := "opinion-marker-final.md"
 		if opinion.Followup && lastFinal <= i {
 			name = "opinion-marker-first.md"
+		} else if b.ActOnOpinion && opinion.Final && i == lastFinal {
+			name = "opinion-marker-act.md"
 		}
 		markerText, err := marker(name)
 		if err != nil {

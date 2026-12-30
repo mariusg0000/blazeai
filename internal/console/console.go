@@ -1301,6 +1301,21 @@ func (c *Console) OnSystem(message string) {
 	defer c.unlockOutput()
 	c.ensureLineBreakBeforeBlock()
 	write := func() {
+		if rest, ok := strings.CutPrefix(message, "advisor followup: "); ok {
+			c.ensureLineBreakBeforeBlock()
+			lines := strings.Split(rest, "\n")
+			if lines[len(lines)-1] == "" {
+				lines = lines[:len(lines)-1]
+			}
+			if len(lines) == 0 {
+				lines = []string{""}
+			}
+			lines[0] = "Advisor followup: " + lines[0]
+			for _, line := range lines {
+				c.writeProse(line, true)
+			}
+			return
+		}
 		if !c.writeJobNotice(message) {
 			fmt.Fprintln(c.Out, "  "+c.color(colorFgYellow, "! "+message))
 		}
@@ -3211,14 +3226,14 @@ func (c *Console) runAgentTurn(input string, interrupts <-chan os.Signal) error 
 // WHAT: Runs Agent.RunSecondOpinion with Ctrl+C cancellation and returns only the final opinion text.
 // HOW:  Registers SIGINT into the runAgentRun interrupts channel, as the main loop does for turns.
 //
-//	Followup opinions and the muted main reply never reach the console.
-func (c *Console) runSecondOpinion() (string, error) {
+//	Stored followup opinions print live via OnSystem's advisor-followup rendering; only the muted main reply never reaches the console.
+func (c *Console) runSecondOpinion(request string) (string, error) {
 	opinion := ""
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	err := c.runAgentRun(func(ctx context.Context) error {
 		var opErr error
-		opinion, opErr = c.Agent.RunSecondOpinion(ctx)
+		opinion, opErr = c.Agent.RunSecondOpinion(ctx, request)
 		return opErr
 	}, interrupts)
 	signal.Stop(interrupts)
@@ -3226,6 +3241,20 @@ func (c *Console) runSecondOpinion() (string, error) {
 		return "", err
 	}
 	return opinion, nil
+}
+
+// runOpinionAct runs one visible acting turn through the runAgentRun abort path.
+//
+// WHAT: Runs Agent.RunOpinionAct with Ctrl+C cancellation.
+// HOW:  Registers SIGINT into the runAgentRun interrupts channel, as runSecondOpinion does.
+func (c *Console) runOpinionAct() error {
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	err := c.runAgentRun(func(ctx context.Context) error {
+		return c.Agent.RunOpinionAct(ctx)
+	}, interrupts)
+	signal.Stop(interrupts)
+	return err
 }
 
 // runAgentRun drives one agent run with abort and threshold shortcuts; run is RunTurn or RunWake.
@@ -3367,14 +3396,24 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 		c.showStartupSplash()
 		return true, false, nil
 	case "/so":
-		if arg != "" {
-			return true, false, fmt.Errorf("usage: /so")
-		}
-		opinion, err := c.runSecondOpinion()
+		request := strings.TrimSpace(arg)
+		opinion, err := c.runSecondOpinion(request)
 		if err != nil {
 			return true, false, err
 		}
-		fmt.Fprintf(c.Out, "Second opinion: %s\n", opinion)
+		c.lockOutput()
+		lines := strings.Split(opinion, "\n")
+		if lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		lines[0] = "Second opinion: " + lines[0]
+		for _, line := range lines {
+			c.writeProse(line, true)
+		}
+		c.unlockOutput()
+		if err := c.runOpinionAct(); err != nil {
+			return true, false, err
+		}
 		return true, false, nil
 	default:
 		// Unknown slash command — pass to agent as normal message.

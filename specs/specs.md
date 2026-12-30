@@ -64,7 +64,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: runtime, turn, agent, loop, sudo, secrets, dispatch, handler, abort, models
 - [X] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: worker definitions, skills, resume, stdout result block, progress, exit codes.
   Keywords: exec, cli, headless, profiles, rules, worker, resume, stdout, progress, orchestrator
-- [X] [runtime/second-opinion.md](runtime/second-opinion.md) — Console `/so` second opinion: advisor model reviews the last exchange, may request a read-only followup from the main assistant, and stores a binding final opinion in the session.
+- [X] [runtime/second-opinion.md](runtime/second-opinion.md) — Console `/so` second opinion: advisor model reviews the last exchange, may request a read-only followup from the main assistant, stores a binding final opinion in the session, and the main assistant then visibly acts on it.
   Keywords: advisor, second-opinion, opinion, slash, followup, marker, review, binding, console, exchange
 - [X] [runtime/worker.md](runtime/worker.md) — Worker delegation tool, skill-based specialized sub-agents, sub-sessions, turn budget, completion protocol, memory files.
   Keywords: worker, delegation, specialization, skills, subsession, resume, budget, memory, report, followup

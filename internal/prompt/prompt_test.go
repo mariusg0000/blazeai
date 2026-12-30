@@ -1547,7 +1547,7 @@ func TestBuildRuntimePartUserInfoSymlink(t *testing.T) {
 }
 
 // advisorPromptFileNames are the real second-opinion templates copied into test prompt fixtures.
-var advisorPromptFileNames = []string{"advisor-system.md", "opinion-marker-final.md", "opinion-marker-first.md", "second-opinion-final.md", "second-opinion-first.md"}
+var advisorPromptFileNames = []string{"advisor-system.md", "opinion-marker-final.md", "opinion-marker-first.md", "opinion-marker-act.md", "second-opinion-final.md", "second-opinion-first.md"}
 
 func copyRealAdvisorPrompts(t *testing.T, promptsDir string) {
 	t.Helper()
@@ -1683,5 +1683,44 @@ func TestBuildOpinionMarkers(t *testing.T) {
 	}
 	if completed.Messages[2].Content != "find X" || completed.Messages[4].Content != "verdict" {
 		t.Errorf("stored opinions mutated by Build: %q, %q", completed.Messages[2].Content, completed.Messages[4].Content)
+	}
+}
+
+func TestBuildOpinionMarkersActOnOpinion(t *testing.T) {
+	b, _ := newAdvisorBuilder(t)
+	b.ActOnOpinion = true
+	first := realPromptText(t, "opinion-marker-first.md")
+	finalMarker := realPromptText(t, "opinion-marker-final.md")
+	actMarker := realPromptText(t, "opinion-marker-act.md")
+
+	sess := &session.Session{Folder: t.TempDir(), Messages: []session.Message{
+		{Role: "user", Content: "hello"},
+		{Role: "assistant", Content: "hi there"},
+		{Role: "user", Content: "find X", Opinion: &session.OpinionMark{Model: "advisor/m", Followup: true}},
+		{Role: "assistant", Content: "report"},
+		{Role: "user", Content: "earlier verdict", Opinion: &session.OpinionMark{Model: "advisor/m", Final: true}},
+		{Role: "assistant", Content: "working"},
+		{Role: "user", Content: "later verdict", Opinion: &session.OpinionMark{Model: "advisor/m", Final: true}},
+		{Role: "assistant", Content: "done"},
+		{Role: "user", Content: "next question", Opinion: &session.OpinionMark{Model: "advisor/m", Followup: true}},
+	}}
+	messages, err := b.Build(sess)
+	if err != nil {
+		t.Fatalf("Build() error: %v", err)
+	}
+	if got, want := messages[3].Content, finalMarker+"\n\nfind X"; got != want {
+		t.Errorf("followup before final projected = %q, want %q", got, want)
+	}
+	if got, want := messages[5].Content, finalMarker+"\n\nearlier verdict"; got != want {
+		t.Errorf("earlier final projected = %q, want %q", got, want)
+	}
+	if got, want := messages[7].Content, actMarker+"\n\nlater verdict"; got != want {
+		t.Errorf("last final projected = %q, want %q", got, want)
+	}
+	if got, want := messages[9].Content, first+"\n\nnext question"; got != want {
+		t.Errorf("followup after final projected = %q, want %q", got, want)
+	}
+	if sess.Messages[4].Content != "earlier verdict" || sess.Messages[6].Content != "later verdict" {
+		t.Errorf("stored opinions mutated by Build: %q, %q", sess.Messages[4].Content, sess.Messages[6].Content)
 	}
 }
