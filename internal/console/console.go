@@ -1314,17 +1314,7 @@ func (c *Console) OnSystem(message string) {
 	write := func() {
 		if rest, ok := strings.CutPrefix(message, "advisor followup: "); ok {
 			c.ensureLineBreakBeforeBlock()
-			lines := strings.Split(rest, "\n")
-			if lines[len(lines)-1] == "" {
-				lines = lines[:len(lines)-1]
-			}
-			if len(lines) == 0 {
-				lines = []string{""}
-			}
-			lines[0] = "Advisor followup: " + lines[0]
-			for _, line := range lines {
-				c.writeProse(line, true)
-			}
+			c.writeAdvisorBlock("Advisor followup:", rest)
 			fmt.Fprintln(c.Out, c.userRule())
 			return
 		}
@@ -2447,6 +2437,23 @@ func formatTurnError(err error) string {
 	}
 }
 
+// writeAdvisorBlock renders a standalone prose label and a complete Markdown body.
+// WHAT:  Renders on a fresh output row with the caller holding the output lock.
+// HOW:   Keeps the assistant's fence, hanging indent, and pending bullet outside the block.
+func (c *Console) writeAdvisorBlock(label, body string) {
+	inVerbatimBlock, proseHang, bulletPending := c.inVerbatimBlock, c.proseHang, c.bulletPending
+	c.inVerbatimBlock, c.proseHang, c.bulletPending = false, c.hangFor(""), false
+	c.writeProse(label, true)
+	lines := strings.Split(body, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	for _, line := range lines {
+		c.renderLine(line, true)
+	}
+	c.inVerbatimBlock, c.proseHang, c.bulletPending = inVerbatimBlock, proseHang, bulletPending
+}
+
 // renderLine renders one Markdown line using a minimal terminal-friendly subset.
 //
 // WHAT:  Supports headings, bullets, numbered lists, code fences, and simple inline markers.
@@ -3313,8 +3320,8 @@ func (c *Console) runOpinionAct() error {
 
 // runSecondOpinionCommand runs the second-opinion exchange for request.
 //
-// WHAT:  Runs the advisor exchange, prints the opinion with the
-// `Second opinion: ` prefix and prose wrapping, then runs the acting turn.
+// WHAT:  Runs the advisor exchange, prints the Markdown opinion under the
+// `Second opinion:` label, then runs the acting turn.
 // HOW:   Frames the whole command like a normal turn: resetTurnState and
 // pinStatusBar on entry, finishStatusBar deferred so the bar ends on every
 // return path. Each sub-run flushes its pending streamed content on return
@@ -3329,16 +3336,9 @@ func (c *Console) runSecondOpinionCommand(request string) error {
 		return err
 	}
 	c.lockOutput()
-	lines := strings.Split(opinion, "\n")
-	if lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	lines[0] = "Second opinion: " + lines[0]
 	c.ensureLineBreakBeforeBlock()
 	fmt.Fprintln(c.Out, c.userRule())
-	for _, line := range lines {
-		c.writeProse(line, true)
-	}
+	c.writeAdvisorBlock("Second opinion:", opinion)
 	c.unlockOutput()
 	if err := c.runOpinionAct(); err != nil {
 		return err

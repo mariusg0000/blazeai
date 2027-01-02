@@ -2553,8 +2553,8 @@ func TestSecondOpinionCommandWithArg(t *testing.T) {
 			if !handled || exit {
 				t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
 			}
-			if !strings.Contains(stripANSICodes(out.String()), "Second opinion: advisor verdict") {
-				t.Fatalf("output = %q, want Second opinion: advisor verdict", out.String())
+			if !strings.Contains(stripANSICodes(out.String()), "  Second opinion:\n  advisor verdict\n") {
+				t.Fatalf("output = %q, want advisor verdict under a standalone Second opinion: label", out.String())
 			}
 		})
 	}
@@ -2562,9 +2562,11 @@ func TestSecondOpinionCommandWithArg(t *testing.T) {
 
 func TestSecondOpinionCommandSuccess(t *testing.T) {
 	withTTYStdin(t)
+	const verdict = "### Verdict\n- Check **timeouts**\n```text\n  **verbatim**\n\tindented"
+	const acting = "### Acting reply\nChanges **applied**."
 	agent := jobTestAgent(t,
-		func(w http.ResponseWriter) { writeJobTestText(w, "advisor verdict") },
-		func(w http.ResponseWriter) { writeJobTestText(w, "acting reply follows") },
+		func(w http.ResponseWriter) { writeJobTestText(w, verdict) },
+		func(w http.ResponseWriter) { writeJobTestText(w, acting) },
 	)
 	agent.Config.AdvisorModel = "test/test-model"
 	seedSecondOpinionMessages(t, agent)
@@ -2577,21 +2579,26 @@ func TestSecondOpinionCommandSuccess(t *testing.T) {
 	if !handled || exit {
 		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
 	}
-	plain := stripANSICodes(out.String())
-	opinionIdx := strings.Index(plain, "Second opinion: advisor verdict")
-	actIdx := strings.Index(plain, "acting reply")
+	raw := out.String()
+	wantOpinion := "  Second opinion:\n  " + colorBlue + colorBold + "Verdict" + colorReset + colorReset + "\n" +
+		"  • Check " + colorBold + "timeouts" + colorReset + "\n" +
+		colorDim + "```text" + colorReset + "\n  **verbatim**\n\tindented\n"
+	opinionIdx := strings.Index(raw, wantOpinion)
 	if opinionIdx < 0 {
-		t.Fatalf("output = %q, want Second opinion: advisor verdict", out.String())
+		t.Fatalf("output = %q, want rendered verdict with verbatim fence %q", raw, wantOpinion)
 	}
+	wantAct := colorBlue + colorBold + "Acting reply" + colorReset + colorReset + "\n" +
+		"  Changes " + colorBold + "applied" + colorReset + ".\n"
+	actIdx := strings.Index(raw, wantAct)
 	if actIdx < 0 {
-		t.Fatalf("output = %q, want acting reply after the opinion", out.String())
+		t.Fatalf("output = %q, want acting reply rendered as Markdown after the unclosed advisor fence", raw)
 	}
 	if opinionIdx > actIdx {
-		t.Fatalf("acting reply prints before Second opinion: %q", out.String())
+		t.Fatalf("acting reply prints before Second opinion: %q", raw)
 	}
 	last := agent.Session.Messages[len(agent.Session.Messages)-1]
-	if last.Role != "assistant" || last.Content != "acting reply follows" || last.Opinion != nil {
-		t.Errorf("stored acting reply = %+v, want normal assistant %q without opinion mark", last, "acting reply follows")
+	if last.Role != "assistant" || last.Content != acting || last.Opinion != nil {
+		t.Errorf("stored acting reply = %+v, want normal assistant %q without opinion mark", last, acting)
 	}
 }
 
@@ -2627,7 +2634,7 @@ func TestSecondOpinionCommandWrapsAtProseWidth(t *testing.T) {
 	rows := strings.Split(plain, "\n")
 	start := -1
 	for i, row := range rows {
-		if strings.Contains(row, "Second opinion:") {
+		if strings.TrimSpace(row) == "Second opinion:" {
 			start = i
 			break
 		}
@@ -2652,13 +2659,12 @@ func TestSecondOpinionCommandWrapsAtProseWidth(t *testing.T) {
 			t.Errorf("line is %d columns, want <= %d: %q", n, width, row)
 		}
 	}
-	if len(opinionRows) < 2 {
-		t.Fatalf("opinion rows = %q, want wrapped across multiple lines", opinionRows)
+	if len(opinionRows) < 3 {
+		t.Fatalf("opinion rows = %q, want body wrapped across multiple lines after the label", opinionRows)
 	}
-	got := strings.Fields(strings.Join(opinionRows, " "))
-	want := append([]string{"Second", "opinion:"}, words...)
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("opinion words = %q, want %q", got, want)
+	got := strings.Fields(strings.Join(opinionRows[1:], " "))
+	if strings.Join(got, " ") != opinion {
+		t.Fatalf("opinion words = %q, want %q", got, words)
 	}
 }
 
@@ -2772,8 +2778,8 @@ func TestSecondOpinionCommandAbortDuringActKeepsOpinion(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("/so did not return after Ctrl+C during the acting turn")
 	}
-	if !strings.Contains(stripANSICodes(out.String()), "Second opinion: advisor verdict") {
-		t.Fatalf("output = %q, want Second opinion: printed before the aborted acting turn", out.String())
+	if !strings.Contains(stripANSICodes(out.String()), "  Second opinion:\n  advisor verdict\n") {
+		t.Fatalf("output = %q, want Second opinion: and its body printed before the aborted acting turn", out.String())
 	}
 	// The acting turn's pre-call context marker may suffix the stored opinion;
 	// its text prefix and mark must survive the abort unchanged.
@@ -2828,7 +2834,7 @@ func TestOnSystemAdvisorFollowupWrapsAtProseWidth(t *testing.T) {
 	}
 	plain := strings.ReplaceAll(stripANSICodes(out.String()), "\r", "\n")
 	rows := strings.Split(strings.TrimRight(plain, "\n"), "\n")
-	if len(rows) == 0 || !strings.Contains(rows[0], "Advisor followup:") {
+	if strings.TrimSpace(rows[0]) != "Advisor followup:" {
 		t.Fatalf("first row = %q, want Advisor followup: label", rows)
 	}
 	for _, row := range rows {
@@ -2842,12 +2848,24 @@ func TestOnSystemAdvisorFollowupWrapsAtProseWidth(t *testing.T) {
 	if len(rows) == 0 || !isUserRuleRow(rows[len(rows)-1]) {
 		t.Fatalf("last row = %q, want rule row of U+2500 after the last followup row", rows)
 	}
-	rows = rows[:len(rows)-1]
+	rows = rows[1 : len(rows)-1]
 	got := strings.Fields(strings.Join(rows, " "))
-	want := append([]string{"Advisor", "followup:"}, firstWords...)
-	want = append(want, secondWords...)
+	want := append(firstWords, secondWords...)
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("followup words = %q, want %q", got, want)
+	}
+}
+
+func TestOnSystemAdvisorFollowupMarkdownInsideAssistantFence(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.OnContent("```copyable\n  **before**")
+	c.OnSystem("advisor followup: ### Followup\n\n- Find **X**\n")
+	c.OnContent("\t**after**\n```\n")
+
+	want := "  **before**\n  Advisor followup:\n  " + colorBlue + colorBold + "Followup" + colorReset + colorReset + "\n\n" +
+		"  • Find " + colorBold + "X" + colorReset + "\n" + c.userRule() + "\n\t**after**\n"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want rendered followup between verbatim assistant lines: %q", out.String(), want)
 	}
 }
 
@@ -2882,11 +2900,11 @@ func TestSecondOpinionFollowupPrintsBeforeOpinion(t *testing.T) {
 	if followupIdx > opinionIdx {
 		t.Fatalf("Advisor followup prints after Second opinion: %q", out.String())
 	}
-	if !strings.Contains(plain, "find X") {
-		t.Fatalf("output = %q, want followup text", out.String())
+	if !strings.Contains(plain, "  Advisor followup:\n  find X\n") {
+		t.Fatalf("output = %q, want followup body under a standalone Advisor followup: label", out.String())
 	}
-	if !strings.Contains(plain, "Second opinion: final verdict") {
-		t.Fatalf("output = %q, want Second opinion: final verdict", out.String())
+	if !strings.Contains(plain, "  Second opinion:\n  final verdict\n") {
+		t.Fatalf("output = %q, want final verdict under a standalone Second opinion: label", out.String())
 	}
 	if gatheredIdx := strings.Index(plain, "gathered report"); gatheredIdx < 0 || gatheredIdx > opinionIdx {
 		t.Fatalf("output = %q, want visible main followup reply before Second opinion:", out.String())
@@ -2901,8 +2919,8 @@ func TestSecondOpinionFollowupPrintsBeforeOpinion(t *testing.T) {
 			opinionRow = i
 		}
 	}
-	if followupRow < 0 || followupRow+1 >= len(rows) || !isUserRuleRow(rows[followupRow+1]) {
-		t.Fatalf("row after Advisor followup row is not a U+2500 rule row: %q", rows)
+	if followupRow < 0 || followupRow+2 >= len(rows) || !isUserRuleRow(rows[followupRow+2]) {
+		t.Fatalf("row after Advisor followup body is not a U+2500 rule row: %q", rows)
 	}
 	if opinionRow <= 0 || !isUserRuleRow(rows[opinionRow-1]) {
 		t.Fatalf("row before Second opinion row is not a U+2500 rule row: %q", rows)
@@ -2941,10 +2959,10 @@ func TestSecondOpinionCommandFlushesPartialLastLineAndPinsPlainBar(t *testing.T)
 	}
 	plain := stripANSICodes(out.String())
 	gatheredIdx := strings.Index(plain, "gathered report")
-	opinionIdx := strings.Index(plain, "Second opinion: final verdict")
+	opinionIdx := strings.Index(plain, "  Second opinion:\n  final verdict\n")
 	actIdx := strings.Index(plain, "acting reply follows")
 	if gatheredIdx < 0 || opinionIdx < 0 || actIdx < 0 {
-		t.Fatalf("output = %q, want complete gathered report, Second opinion: final verdict, and acting reply follows", out.String())
+		t.Fatalf("output = %q, want complete gathered report, Second opinion: and body, and acting reply follows", out.String())
 	}
 	if !(gatheredIdx < opinionIdx && opinionIdx < actIdx) {
 		t.Fatalf("output = %q, want gathered report before Second opinion before acting reply", out.String())
