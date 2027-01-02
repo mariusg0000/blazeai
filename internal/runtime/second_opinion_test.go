@@ -154,9 +154,12 @@ func TestSecondOpinionFollowupBranch(t *testing.T) {
 		t.Errorf("final opinion = %+v, want stored final verdict", msgs[4])
 	}
 	joined := strings.Join(h.content, "")
-	for _, leaked := range []string{"gathered report", "final verdict", "find X", "outside text"} {
+	if !strings.Contains(joined, "gathered report") {
+		t.Errorf("main followup reply did not reach handler like a normal turn: %q", joined)
+	}
+	for _, leaked := range []string{"final verdict", "find X", "outside text"} {
 		if strings.Contains(joined, leaked) {
-			t.Errorf("muted/advisor stream leaked %q to handler: %q", leaked, joined)
+			t.Errorf("advisor stream leaked %q to handler: %q", leaked, joined)
 		}
 	}
 	firstMarker := realPrompt(t, "opinion-marker-first.md")
@@ -169,6 +172,49 @@ func TestSecondOpinionFollowupBranch(t *testing.T) {
 	}
 	if !textContainsAny(finalUsers, realPrompt(t, "second-opinion-final.md")) {
 		t.Errorf("final advisor request lacks closing final text; user texts: %q", finalUsers)
+	}
+}
+
+// TestSecondOpinionMainFollowupShowsLikeNormalTurn asserts the main followup step reaches the
+// handler with its content and tool events, while advisor stream text never reaches it.
+func TestSecondOpinionMainFollowupShowsLikeNormalTurn(t *testing.T) {
+	agent, h, _ := newJobAgent(t, "console",
+		textStep("outside text <followup>find X</followup> trailing"),
+		shellStep("p", "echo hi", false),
+		textStep("gathered report"),
+		textStep("final verdict"))
+	agent.Config.AdvisorModel = "test/test-model"
+	seedMessages(t, agent,
+		session.Message{Role: "user", Content: "hello"},
+		session.Message{Role: "assistant", Content: "the answer"})
+	got, err := agent.RunSecondOpinion(context.Background(), "")
+	if err != nil {
+		t.Fatalf("RunSecondOpinion() error: %v", err)
+	}
+	if got != "final verdict" {
+		t.Errorf("RunSecondOpinion() = %q, want %q", got, "final verdict")
+	}
+	joined := strings.Join(h.content, "")
+	if !strings.Contains(joined, "gathered report") {
+		t.Errorf("main followup content did not reach handler: %q", joined)
+	}
+	for _, leaked := range []string{"final verdict", "outside text"} {
+		if strings.Contains(joined, leaked) {
+			t.Errorf("advisor stream leaked %q to handler: %q", leaked, joined)
+		}
+	}
+	foundCall := false
+	for _, name := range h.toolCalls {
+		if name == "shell" {
+			foundCall = true
+		}
+	}
+	if !foundCall {
+		t.Errorf("main followup tool call did not reach handler: %v", h.toolCalls)
+	}
+	toolResults := strings.Join(h.toolResults, "")
+	if !strings.Contains(toolResults, "shell:") || !strings.Contains(toolResults, "hi") {
+		t.Errorf("main followup tool result did not reach handler: %q", toolResults)
 	}
 }
 
@@ -333,8 +379,8 @@ func TestSecondOpinionResumeAtMain(t *testing.T) {
 	if len(msgs) != 5 || msgs[3].Role != "assistant" || msgs[3].Content != "gathered report" || msgs[4].Opinion == nil || !msgs[4].Opinion.Final {
 		t.Fatalf("stored sequence wrong: %+v", msgs)
 	}
-	if strings.Contains(strings.Join(h.content, ""), "gathered report") {
-		t.Error("muted main reply reached the handler")
+	if !strings.Contains(strings.Join(h.content, ""), "gathered report") {
+		t.Error("main followup reply did not reach the handler like a normal turn")
 	}
 	if !textContainsAny(requestTexts(t, rec, 2), "gathered report") {
 		t.Errorf("final advisor request lacks main reply; texts: %q", requestTexts(t, rec, 2))
@@ -633,19 +679,6 @@ func TestSecondOpinionFollowupEmission(t *testing.T) {
 	})
 }
 
-func TestMutedHandlerForwardsStreamPhases(t *testing.T) {
-	recording := &streamPhaseRecordingHandler{mockHandler: &mockHandler{}}
-	muted := mutedHandler{phases: recording}
-	muted.OnStreamPhase(provider.PhaseConnecting, 42*time.Second)
-	recording.mu.Lock()
-	events := append([]streamPhaseEvent(nil), recording.events...)
-	recording.mu.Unlock()
-	if len(events) != 1 || events[0].phase != provider.PhaseConnecting || events[0].timeout != 42*time.Second {
-		t.Errorf("forwarded phases = %+v, want one connecting phase with 42s timeout", events)
-	}
-	mutedHandler{}.OnStreamPhase(provider.PhaseStreaming, time.Second)
-}
-
 func TestSecondOpinionForwardsPhasesDuringGather(t *testing.T) {
 	agent, h, _ := newJobAgent(t, "console", textStep("gathered report"), textStep("final verdict"))
 	agent.Config.AdvisorModel = "test/test-model"
@@ -671,7 +704,7 @@ func TestSecondOpinionForwardsPhasesDuringGather(t *testing.T) {
 		}
 	}
 	if connecting != 2 {
-		t.Errorf("connecting phases = %d, want 2 (muted gather + final advisor); events: %+v", connecting, recording.events)
+		t.Errorf("connecting phases = %d, want 2 (visible main followup + final advisor); events: %+v", connecting, recording.events)
 	}
 }
 

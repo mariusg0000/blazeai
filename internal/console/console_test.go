@@ -2655,6 +2655,20 @@ func TestSecondOpinionCommandAbortDuringActKeepsOpinion(t *testing.T) {
 	}
 }
 
+// isUserRuleRow reports whether row is one row of U+2500 box-drawing characters.
+func isUserRuleRow(row string) bool {
+	row = strings.TrimSpace(row)
+	if row == "" {
+		return false
+	}
+	for _, r := range row {
+		if r != '─' {
+			return false
+		}
+	}
+	return true
+}
+
 func TestOnSystemAdvisorFollowupWrapsAtProseWidth(t *testing.T) {
 	agent := mockAgent(t)
 	agent.Config.TerminalWidth = 40
@@ -2684,6 +2698,10 @@ func TestOnSystemAdvisorFollowupWrapsAtProseWidth(t *testing.T) {
 			t.Errorf("row has system prefix: %q", row)
 		}
 	}
+	if len(rows) == 0 || !isUserRuleRow(rows[len(rows)-1]) {
+		t.Fatalf("last row = %q, want rule row of U+2500 after the last followup row", rows)
+	}
+	rows = rows[:len(rows)-1]
 	got := strings.Fields(strings.Join(rows, " "))
 	want := append([]string{"Advisor", "followup:"}, firstWords...)
 	want = append(want, secondWords...)
@@ -2729,12 +2747,103 @@ func TestSecondOpinionFollowupPrintsBeforeOpinion(t *testing.T) {
 	if !strings.Contains(plain, "Second opinion: final verdict") {
 		t.Fatalf("output = %q, want Second opinion: final verdict", out.String())
 	}
+	if gatheredIdx := strings.Index(plain, "gathered report"); gatheredIdx < 0 || gatheredIdx > opinionIdx {
+		t.Fatalf("output = %q, want visible main followup reply before Second opinion:", out.String())
+	}
+	rows := strings.Split(strings.ReplaceAll(plain, "\r", "\n"), "\n")
+	followupRow, opinionRow := -1, -1
+	for i, row := range rows {
+		if followupRow < 0 && strings.Contains(row, "Advisor followup:") {
+			followupRow = i
+		}
+		if opinionRow < 0 && strings.Contains(row, "Second opinion:") {
+			opinionRow = i
+		}
+	}
+	if followupRow < 0 || followupRow+1 >= len(rows) || !isUserRuleRow(rows[followupRow+1]) {
+		t.Fatalf("row after Advisor followup row is not a U+2500 rule row: %q", rows)
+	}
+	if opinionRow <= 0 || !isUserRuleRow(rows[opinionRow-1]) {
+		t.Fatalf("row before Second opinion row is not a U+2500 rule row: %q", rows)
+	}
 	actIdx := strings.Index(plain, "acting reply")
 	if actIdx < 0 {
 		t.Fatalf("output = %q, want acting reply after the opinion", out.String())
 	}
 	if opinionIdx > actIdx {
 		t.Fatalf("acting reply prints before Second opinion: %q", out.String())
+	}
+}
+
+// TestSecondOpinionCommandFlushesPartialLastLineAndPinsPlainBar verifies the command is
+// framed like a normal turn: streamed exchange and acting content whose final chunk has
+// no trailing newline (the writeJobTestText fixture) appears complete in the output, and
+// the non-TTY plain status bar prints exactly once with no bar left pinned or plain.
+func TestSecondOpinionCommandFlushesPartialLastLineAndPinsPlainBar(t *testing.T) {
+	withTTYStdin(t)
+	agent := jobTestAgent(t,
+		func(w http.ResponseWriter) { writeJobTestText(w, "outside text <followup>find X</followup> trailing") },
+		func(w http.ResponseWriter) { writeJobTestText(w, "gathered report") },
+		func(w http.ResponseWriter) { writeJobTestText(w, "final verdict") },
+		func(w http.ResponseWriter) { writeJobTestText(w, "acting reply follows") },
+	)
+	agent.Config.AdvisorModel = "test/test-model"
+	seedSecondOpinionMessages(t, agent)
+	c, out := newConsole(agent)
+	agent.Handler = c
+	handled, exit, err := c.handleCommand("/so")
+	if err != nil {
+		t.Fatalf("/so error: %v", err)
+	}
+	if !handled || exit {
+		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
+	}
+	plain := stripANSICodes(out.String())
+	gatheredIdx := strings.Index(plain, "gathered report")
+	opinionIdx := strings.Index(plain, "Second opinion: final verdict")
+	actIdx := strings.Index(plain, "acting reply follows")
+	if gatheredIdx < 0 || opinionIdx < 0 || actIdx < 0 {
+		t.Fatalf("output = %q, want complete gathered report, Second opinion: final verdict, and acting reply follows", out.String())
+	}
+	if !(gatheredIdx < opinionIdx && opinionIdx < actIdx) {
+		t.Fatalf("output = %q, want gathered report before Second opinion before acting reply", out.String())
+	}
+	bar := stripANSICodes(c.buildStatusBar())
+	if bar == "" || strings.Count(plain, bar) != 1 {
+		t.Fatalf("plain bar line count = %d, want 1 (bar %q); output = %q", strings.Count(plain, bar), bar, out.String())
+	}
+	if c.barPinned || c.plainBar {
+		t.Errorf("barPinned=%v plainBar=%v after command, want false/false", c.barPinned, c.plainBar)
+	}
+}
+
+// TestSecondOpinionCommandErrorFinishesPlainBar verifies the deferred finishStatusBar
+// ends the plain bar on the exchange-error path too: one plain bar line, no bar left
+// pinned or plain, and no opinion printed.
+func TestSecondOpinionCommandErrorFinishesPlainBar(t *testing.T) {
+	withTTYStdin(t)
+	agent := jobTestAgent(t)
+	// AdvisorModel left empty: the exchange refuses before any provider call.
+	seedSecondOpinionMessages(t, agent)
+	c, out := newConsole(agent)
+	agent.Handler = c
+	handled, exit, err := c.handleCommand("/so")
+	if err == nil || !strings.Contains(err.Error(), "no advisor model") {
+		t.Fatalf("/so err = %v, want no advisor model error", err)
+	}
+	if !handled || exit {
+		t.Fatalf("handled=%v exit=%v, want true/false", handled, exit)
+	}
+	plain := stripANSICodes(out.String())
+	if strings.Contains(plain, "Second opinion:") {
+		t.Fatalf("output = %q, must not print an opinion on exchange error", out.String())
+	}
+	bar := stripANSICodes(c.buildStatusBar())
+	if bar == "" || strings.Count(plain, bar) != 1 {
+		t.Fatalf("plain bar line count = %d, want 1 (bar %q); output = %q", strings.Count(plain, bar), bar, out.String())
+	}
+	if c.barPinned || c.plainBar {
+		t.Errorf("barPinned=%v plainBar=%v after error, want false/false", c.barPinned, c.plainBar)
 	}
 }
 

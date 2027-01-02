@@ -1,8 +1,8 @@
-// second_opinion.go — second-opinion exchange: advisor calls and the muted main followup.
+// second_opinion.go — second-opinion exchange: advisor calls and the visible main followup.
 //
 // WHAT: Runs RunSecondOpinion over the stored opinion marks: advisor first/final steps with a
 //
-//	projected, tool-free history, and the main followup step through RunWake with a muted handler.
+//	projected, tool-free history, and the main followup step through RunWake with the real handler, so its reply shows like a normal turn.
 //
 // HOW: The due step is re-derived from session messages after every stored step, so an aborted or
 //
@@ -19,7 +19,6 @@ import (
 	"io/fs"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/mariusg0000/blazeai/internal/provider"
 	"github.com/mariusg0000/blazeai/internal/session"
@@ -163,11 +162,11 @@ func hasAssistantAnswerAfter(msgs []session.Message, user int) bool {
 // text stored by this run.
 //
 // WHAT: Admits the exchange, then repeats the derived step: advisor first/final calls,
-// the muted main followup via RunWake, until the stored marks say done. A non-empty
+// the main followup via RunWake with the real handler, until the stored marks say done. A non-empty
 // request is projected into the last real user message of every advisor call only.
 // HOW: Admission stores nothing on refusal. A failed or aborted step stores nothing
-// partial, so a later call resumes at the step derivation names. The muted main reply
-// is stored in the session but never shown to the handler; a stored followup opinion
+// partial, so a later call resumes at the step derivation names. The main followup reply
+// is stored in the session and shown to the handler like a normal turn; a stored followup opinion
 // emits one OnSystem notice to the handler, while a final opinion emits none.
 //
 // RETURNS: the stored final opinion text; error on refusal, provider failure, or abort.
@@ -213,14 +212,7 @@ func (a *Agent) RunSecondOpinion(ctx context.Context, request string) (string, e
 			}
 			stored = text
 		case stepMain:
-			prevHandler := a.Handler
-			var phases StreamPhaseHandler
-			if phaseHandler, ok := prevHandler.(StreamPhaseHandler); ok {
-				phases = phaseHandler
-			}
-			a.Handler = mutedHandler{phases: phases}
 			err := a.RunWake(ctx)
-			a.Handler = prevHandler
 			// RunWake cleared the flag; the whole exchange holds it.
 			a.turnRunning.Store(true)
 			if err != nil {
@@ -488,29 +480,4 @@ func advisorRequestMessages(msgs []session.Message, closing string, request stri
 		out[i] = session.Message{Role: seg.role, Content: seg.text}
 	}
 	return out
-}
-
-// mutedHandler discards every callback of the main followup step except stream phases:
-// its reply is stored in the session but never shown to the user.
-type mutedHandler struct {
-	phases StreamPhaseHandler
-}
-
-func (mutedHandler) OnContent(string)                   {}
-func (mutedHandler) OnToolCall(string, string)          {}
-func (mutedHandler) OnToolResult(string, string)        {}
-func (mutedHandler) OnUsage(int, int, int)              {}
-func (mutedHandler) OnSystem(string)                    {}
-func (mutedHandler) OnMaintenanceCall(string, string)   {}
-func (mutedHandler) OnMaintenanceResult(string, string) {}
-func (h mutedHandler) OnStreamPhase(phase provider.StreamPhase, timeout time.Duration) {
-	if h.phases != nil {
-		h.phases.OnStreamPhase(phase, timeout)
-	}
-}
-func (mutedHandler) RequestSudoApproval(context.Context, string) (bool, string, error) {
-	return false, "", nil
-}
-func (mutedHandler) RequestSecret(context.Context, string) (string, error) {
-	return "", fmt.Errorf("secret input is not available during a second opinion followup")
 }

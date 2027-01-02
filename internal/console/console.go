@@ -932,6 +932,7 @@ func (c *Console) showStartupSplash() {
 		{"Ctrl+]", "cycle reasoning level"},
 		{"Ctrl+F", "add model to favorites"},
 		{"Ctrl+R", "remove model from favorites"},
+		{"Ctrl+O", "second opinion (input text = request)"},
 		{"Ctrl+Up/Down", "context threshold +/-1k"},
 		{"ESC", "cancel active turn"},
 		{"Ctrl+C", "cancel input or active turn"},
@@ -1314,6 +1315,7 @@ func (c *Console) OnSystem(message string) {
 			for _, line := range lines {
 				c.writeProse(line, true)
 			}
+			fmt.Fprintln(c.Out, c.userRule())
 			return
 		}
 		if !c.writeJobNotice(message) {
@@ -2868,6 +2870,7 @@ func (c *Console) runTTY() error {
 	c.editor.SetControlAction(0x1d, c.shortcutCycleReasoning)
 	c.editor.SetControlAction(0x06, c.shortcutAddFavorite)
 	c.editor.SetControlAction(0x12, c.shortcutRemoveFavorite)
+	c.editor.SetSubmitAction(0x0f, c.takeEditorBuffer)
 	c.editor.SetKeyAction(keyCtrlUp, func() { c.shortcutContextThreshold(contextThresholdStep) })
 	c.editor.SetKeyAction(keyCtrlDown, func() { c.shortcutContextThreshold(-contextThresholdStep) })
 
@@ -2880,6 +2883,13 @@ func (c *Console) runTTY() error {
 		c.editor.SetHeader(c.userRule())
 		line, err := c.editor.ReadLine(context.Background())
 		if errors.Is(err, ErrInterrupt) || errors.Is(err, ErrWake) {
+			continue
+		}
+		if errors.Is(err, ErrSubmitAction) {
+			if soErr := c.runSecondOpinionCommand(strings.TrimSpace(line)); soErr != nil {
+				fmt.Fprintln(c.Out, c.color(colorRed, soErr.Error()))
+				c.captureCommandRepairContext(line, soErr)
+			}
 			continue
 		}
 		if errors.Is(err, io.EOF) {
@@ -2964,6 +2974,22 @@ func (c *Console) finishTurn(turnErr error) {
 	c.lockOutput()
 	fmt.Fprintln(c.Out)
 	c.unlockOutput()
+}
+
+// takeEditorBuffer returns the current editor buffer text and clears it.
+//
+// WHAT:  Ctrl+O submit action: copies the buffer, then clears buf, pos,
+// histDraft, and histActive so the next prompt starts empty.
+func (c *Console) takeEditorBuffer() string {
+	e := c.editor
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	text := string(e.buf)
+	e.buf = nil
+	e.pos = 0
+	e.histDraft = ""
+	e.histActive = false
+	return text
 }
 
 // shortcutNextFavoriteModel cycles the favorite model and shows the updated status bar.
@@ -3225,8 +3251,10 @@ func (c *Console) runAgentTurn(input string, interrupts <-chan os.Signal) error 
 //
 // WHAT: Runs Agent.RunSecondOpinion with Ctrl+C cancellation and returns only the final opinion text.
 // HOW:  Registers SIGINT into the runAgentRun interrupts channel, as the main loop does for turns.
+// After runAgentRun returns (its defer stopped the spinner), flushes pending streamed
+// content with closeOutputLine so a final chunk without a trailing newline is not lost.
 //
-//	Stored followup opinions print live via OnSystem's advisor-followup rendering; only the muted main reply never reaches the console.
+//	Stored followup opinions print live via OnSystem's advisor-followup rendering; the main followup reply shows like a normal turn.
 func (c *Console) runSecondOpinion(request string) (string, error) {
 	opinion := ""
 	interrupts := make(chan os.Signal, 1)
@@ -3237,6 +3265,9 @@ func (c *Console) runSecondOpinion(request string) (string, error) {
 		return opErr
 	}, interrupts)
 	signal.Stop(interrupts)
+	c.lockOutput()
+	c.closeOutputLine()
+	c.unlockOutput()
 	if err != nil {
 		return "", err
 	}
@@ -3247,6 +3278,8 @@ func (c *Console) runSecondOpinion(request string) (string, error) {
 //
 // WHAT: Runs Agent.RunOpinionAct with Ctrl+C cancellation.
 // HOW:  Registers SIGINT into the runAgentRun interrupts channel, as runSecondOpinion does.
+// After runAgentRun returns (its defer stopped the spinner), flushes pending streamed
+// content with closeOutputLine so a final chunk without a trailing newline is not lost.
 func (c *Console) runOpinionAct() error {
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
@@ -3254,7 +3287,45 @@ func (c *Console) runOpinionAct() error {
 		return c.Agent.RunOpinionAct(ctx)
 	}, interrupts)
 	signal.Stop(interrupts)
+	c.lockOutput()
+	c.closeOutputLine()
+	c.unlockOutput()
 	return err
+}
+
+// runSecondOpinionCommand runs the second-opinion exchange for request.
+//
+// WHAT:  Runs the advisor exchange, prints the opinion with the
+// `Second opinion: ` prefix and prose wrapping, then runs the acting turn.
+// HOW:   Frames the whole command like a normal turn: resetTurnState and
+// pinStatusBar on entry, finishStatusBar deferred so the bar ends on every
+// return path. Each sub-run flushes its pending streamed content on return
+// (see runSecondOpinion and runOpinionAct).
+// RETURNS: the first error encountered, in that order.
+func (c *Console) runSecondOpinionCommand(request string) error {
+	c.resetTurnState()
+	c.pinStatusBar()
+	defer c.finishStatusBar()
+	opinion, err := c.runSecondOpinion(request)
+	if err != nil {
+		return err
+	}
+	c.lockOutput()
+	lines := strings.Split(opinion, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	lines[0] = "Second opinion: " + lines[0]
+	c.ensureLineBreakBeforeBlock()
+	fmt.Fprintln(c.Out, c.userRule())
+	for _, line := range lines {
+		c.writeProse(line, true)
+	}
+	c.unlockOutput()
+	if err := c.runOpinionAct(); err != nil {
+		return err
+	}
+	return nil
 }
 
 // runAgentRun drives one agent run with abort and threshold shortcuts; run is RunTurn or RunWake.
@@ -3396,25 +3467,7 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 		c.showStartupSplash()
 		return true, false, nil
 	case "/so":
-		request := strings.TrimSpace(arg)
-		opinion, err := c.runSecondOpinion(request)
-		if err != nil {
-			return true, false, err
-		}
-		c.lockOutput()
-		lines := strings.Split(opinion, "\n")
-		if lines[len(lines)-1] == "" {
-			lines = lines[:len(lines)-1]
-		}
-		lines[0] = "Second opinion: " + lines[0]
-		for _, line := range lines {
-			c.writeProse(line, true)
-		}
-		c.unlockOutput()
-		if err := c.runOpinionAct(); err != nil {
-			return true, false, err
-		}
-		return true, false, nil
+		return true, false, c.runSecondOpinionCommand(strings.TrimSpace(arg))
 	default:
 		// Unknown slash command — pass to agent as normal message.
 		return false, false, nil

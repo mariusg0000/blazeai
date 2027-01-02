@@ -79,8 +79,13 @@ func TestSplashResumeSection(t *testing.T) {
 		t.Fatalf("got %d lines, want 3: %q", len(lines), lines)
 	}
 	for i, l := range lines {
-		if !strings.HasPrefix(l, "  "+string(rune('1'+i))+"  2026-") {
+		prefix := fmt.Sprintf("%3d  ", i+1)
+		stamp, ok := strings.CutPrefix(l, prefix)
+		const layout = "2006-01-02 15:04"
+		if !ok || len(stamp) < len(layout) {
 			t.Errorf("line %d = %q", i, l)
+		} else if _, err := time.Parse(layout, stamp[:len(layout)]); err != nil {
+			t.Errorf("line %d has invalid date: %q", i, l)
 		}
 		if utf8.RuneCountInString(l) > 79 {
 			t.Errorf("line %d too long: %q", i, l)

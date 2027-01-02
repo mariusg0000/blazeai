@@ -25,6 +25,11 @@ var ErrInterrupt = errors.New("interrupt")
 // the draft is then kept and restored by the next ReadLine.
 var ErrWake = errors.New("wake")
 
+// ErrSubmitAction is returned by ReadLine when a registered submit action fires.
+// The submitted line is the action's return value; the caller handles it like a
+// submitted line without running the normal command path.
+var ErrSubmitAction = errors.New("submit action")
+
 // wakeIdleDelay is how long a draft must stay untouched before an armed wake fires.
 const wakeIdleDelay = 10 * time.Second
 
@@ -61,6 +66,7 @@ type LineEditor struct {
 	savedState    *term.State
 	pasteArmed    bool
 	actions       map[byte]func()
+	submitActions map[byte]func() string
 	keyActions    map[int]func()
 	mu            sync.Mutex
 	wakeCh        chan struct{}
@@ -87,7 +93,8 @@ func NewLineEditor(out io.Writer, in *os.File, prompt func() string) *LineEditor
 // HOW:   Starts from the draft saved by an earlier wake, if any; a wake that fires with a
 // draft saves it and returns ErrWake, and the loop wakes on time for an idle draft.
 // RETURNS: submitted line, ErrInterrupt on Ctrl+C, io.EOF on Ctrl+D with an empty buffer,
-// ErrWake when an armed wake fires, or a context error wrapped with the cancellation cause.
+// ErrWake when an armed wake fires, ErrSubmitAction when a submit action fires,
+// or a context error wrapped with the cancellation cause.
 func (e *LineEditor) ReadLine(ctx context.Context) (line string, err error) {
 	if err := e.enterRaw(); err != nil {
 		return "", fmt.Errorf("cannot read line: %w", err)
@@ -238,6 +245,17 @@ func (e *LineEditor) ReadLine(ctx context.Context) (line string, err error) {
 			continue
 		case action:
 			e.mu.Unlock()
+			if fn := e.submitActionFor(event.ctrl); fn != nil {
+				// HOW: The action runs unlocked because its callback locks the
+				// editor itself; the frame then closes exactly like the submit
+				// case, under the lock acceptLineLocked requires.
+				submitLine = fn()
+				e.mu.Lock()
+				e.wakeArmed = false
+				e.acceptLineLocked(submitLine)
+				e.mu.Unlock()
+				return submitLine, ErrSubmitAction
+			}
 			e.runAction(event.ctrl)
 			e.render()
 			continue
@@ -359,6 +377,41 @@ func (e *LineEditor) runAction(ctrl byte) {
 	if fn != nil {
 		fn()
 	}
+}
+
+// SetSubmitAction registers fn to run when raw control byte ctrl is read and
+// submit the line fn returns.
+//
+// WHAT:  Binds a submit action to a Ctrl+key chord; a nil fn removes the binding.
+// WHY:   The action returns the submitted line, so ReadLine can return
+// ErrSubmitAction with that line instead of running the plain control action.
+// HOW:   Also registers a placeholder control action for the byte, because
+// readKey only routes a control byte to the action case when one is bound;
+// the loop checks submit actions before plain control actions.
+func (e *LineEditor) SetSubmitAction(ctrl byte, fn func() string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if fn == nil {
+		delete(e.submitActions, ctrl)
+		return
+	}
+	if e.submitActions == nil {
+		e.submitActions = make(map[byte]func() string)
+	}
+	e.submitActions[ctrl] = fn
+	if e.actions == nil {
+		e.actions = make(map[byte]func())
+	}
+	if e.actions[ctrl] == nil {
+		e.actions[ctrl] = func() {}
+	}
+}
+
+// submitActionFor returns the submit action bound to a control byte, if any.
+func (e *LineEditor) submitActionFor(ctrl byte) func() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.submitActions[ctrl]
 }
 
 // SetKeyAction registers fn to run when the decoded non-rune key is read.

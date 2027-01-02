@@ -1009,3 +1009,51 @@ func TestOnSystemWhileTypingKeepsNotice(t *testing.T) {
 		t.Fatalf("a later render moved above the notice: %q", tail)
 	}
 }
+
+// clearingSubmitAction builds a submit action that mirrors the console's
+// Ctrl+O buffer take: copy the buffer under the lock, then clear it.
+func clearingSubmitAction(e *LineEditor) func() string {
+	return func() string {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		text := string(e.buf)
+		e.buf = nil
+		e.pos = 0
+		e.histDraft = ""
+		e.histActive = false
+		return text
+	}
+}
+
+// TestSubmitActionReturnsTypedText verifies Ctrl+O (0x0f) submits the typed
+// text with ErrSubmitAction and leaves the buffer empty.
+func TestSubmitActionReturnsTypedText(t *testing.T) {
+	out := &syncBuffer{}
+	e, master := ptyEditor(t, out)
+	e.SetSubmitAction(0x0f, clearingSubmitAction(e))
+	if _, err := master.Write([]byte("hello\x0f")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	if r := awaitReadLine(t, startReadLine(e)); r.err != ErrSubmitAction || r.line != "hello" {
+		t.Fatalf("ReadLine = %+v, want line hello with ErrSubmitAction", r)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.buf) != 0 || e.pos != 0 || e.histDraft != "" || e.histActive {
+		t.Fatalf("buffer after submit action = %q pos %d histDraft %q histActive %v, want empty", string(e.buf), e.pos, e.histDraft, e.histActive)
+	}
+}
+
+// TestSubmitActionEmptyBuffer verifies Ctrl+O (0x0f) on an empty buffer
+// returns "" with ErrSubmitAction.
+func TestSubmitActionEmptyBuffer(t *testing.T) {
+	out := &syncBuffer{}
+	e, master := ptyEditor(t, out)
+	e.SetSubmitAction(0x0f, clearingSubmitAction(e))
+	if _, err := master.Write([]byte("\x0f")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	if r := awaitReadLine(t, startReadLine(e)); r.err != ErrSubmitAction || r.line != "" {
+		t.Fatalf("ReadLine = %+v, want empty line with ErrSubmitAction", r)
+	}
+}
