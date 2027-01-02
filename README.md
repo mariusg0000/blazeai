@@ -55,7 +55,7 @@ models on your own hardware**.
 | Long tasks | Compaction writes a plan checklist; the agent works through it on its own |
 | Noisy work | Isolated workers; only a one-line outcome and a report path come back |
 | Long-running work | Background jobs wake the agent when done: zero polling tokens |
-| Prompt cache | Prefix-stable by construction; compaction reuses the cache |
+| Prompt cache | Prefix-stable by construction; compaction reuses it, and Responses sends the system prompt as a first developer message, inside the cacheable prefix |
 | Integrations (MCP) | On-demand skills: zero tokens until used |
 | Specialized sub-agents | Skill-based: no agent registry; skills injected per launch |
 | Runtime | One static binary; no Node, Python runtime, or container |
@@ -93,6 +93,16 @@ skills and the delegation rule, and the main agent passes the set per task.
 One generic child, specialized per launch; skill bodies cost no standing
 prompt tokens, they enter only the child's prompt, only when delegated.
 → [specs/runtime/worker.md](specs/runtime/worker.md#x-skill-based-specialized-sub-agents)
+
+### A second opinion, on demand
+
+`/so` (or `Ctrl+O`) sends the last exchange to a separately configured advisor
+model (`advisor_model`) — never a silent fallback to the main model. The advisor
+reviews tool-free, can ask the main assistant to gather missing evidence first,
+and its final opinion is stored in the session as binding for later turns; a
+visible acting turn then applies it. `/so <text>` passes your own request to
+the advisor, and an interrupted exchange resumes at the due step.
+→ [specs/runtime/second-opinion.md](specs/runtime/second-opinion.md)
 
 ### Background jobs
 
@@ -144,8 +154,16 @@ with generous idle budgets for slow hardware.
 - **Five native protocols**: OpenAI Chat, OpenAI Responses, ChatGPT over OAuth
   (your subscription), Anthropic Messages, Google generateContent.
 - **Curated, validated model catalog**: exact capabilities and reasoning levels
-  per model. → [specs/catalog/catalog.md](specs/catalog/catalog.md)
-- **Reasoning levels** cycled with `Ctrl+]`; **favorites** with `Ctrl+\`.
+  per model. Every model `/connect` and `/model` offer resolves to a catalog
+  adapter, and the ChatGPT client version also comes from the catalog, so it
+  can change without a BlazeAI release.
+  → [specs/catalog/catalog.md](specs/catalog/catalog.md)
+- **Reasoning levels** cycled with `Ctrl+]`; **favorites** with `Ctrl+\`. Your
+  model + effort pair and each favorite's persist across restarts.
+- **Temporary model stages**: the main agent can switch itself to a saved
+  favorite pair for one stage (`model_change`, always stating why), then
+  restore your manual pair — the switch is not persisted and does not change
+  the model workers inherit. → [specs/tools/tools.md](specs/tools/tools.md)
 - **Byte-exact native replay** of signed thinking, with portable history across
   model switches. → [specs/providers/anthropic.md](specs/providers/anthropic.md)
 - **Multi-account** with display aliases.
@@ -153,10 +171,12 @@ with generous idle budgets for slow hardware.
 
 ## Tools
 
-Ten focused tools, described in plain files you can read
-(`prompts/tools/*.md`): `shell`, `read_file`, `write_file`, `replace_block`
-(atomic multi-edit), `worker`, `jobs`, `compact`, `load_skill`, `web_fetch`,
-`web_search`. Each acting call states its purpose, so you see *why* it happens.
+Twelve focused tools for the main agent, described in plain files you can
+read (`prompts/tools/*.md`): `shell`, `sudo_shell` (explicit, approval-gated
+elevation), `read_file`, `write_file`, `replace_block` (atomic multi-edit),
+`worker`, `jobs`, `compact`, `load_skill`, `web_fetch`, `web_search`,
+`model_change` (temporary, stated-purpose model stage). Each acting call
+states its purpose, so you see *why* it happens.
 Secrets typed through `BLAZEAI_SECRET` reach only their process, never the
 model. → [specs/tools/tools.md](specs/tools/tools.md),
 [specs/tools/web.md](specs/tools/web.md)
@@ -164,8 +184,13 @@ model. → [specs/tools/tools.md](specs/tools/tools.md),
 ## Three ways to run it, one core
 
 - **Console** — fast raw-mode editor, streaming Markdown, pinned status bar,
-  one-key session resume. → [specs/console/console.md](specs/console/console.md)
-- **Telegram** — the same agent from your phone, photos included.
+  one-key session resume, and opt-in `/awake` sleep prevention for long turns
+  and background jobs (your inhibitor script; BlazeAI picks no desktop
+  backend). → [specs/console/console.md](specs/console/console.md),
+  [sleep prevention](specs/console/sleep-prevention.md)
+- **Telegram** — the same agent from your phone, photos included; transient
+  network failures retry indefinitely instead of restarting the bridge and
+  losing the running turn.
   → [specs/telegram/telegram.md](specs/telegram/telegram.md)
 - **Daemons** — scheduled unattended runs from plain Markdown files, each a full
   agent that finishes cleanly before its deadline.
@@ -194,11 +219,14 @@ model. → [specs/tools/tools.md](specs/tools/tools.md),
 ## Security model
 
 Built for technical users: the agent acts with your user's rights, with no
-per-step confirmations. **Sudo** needs your approval per command, with the
-password typed hidden and kept out of the session; on Telegram it is approved
-with inline buttons when the bridge has a `sudo_password` configured; daemons
-never get it. **Secrets and API keys** bypass the model. Prompts treat files and tool
-output as data. For isolation, run it in a container, VM, or dedicated account.
+per-step confirmations. **Sudo** is explicit, never sniffed from command text:
+only the approval-gated `sudo_shell` tool of the console and Telegram main
+agents can elevate — workers, `blazeai exec`, and daemons never get it — and
+it still needs your approval per command, with the password typed hidden and
+kept out of the session; on Telegram it is approved with inline buttons when
+the bridge has a `sudo_password` configured. **Secrets and API keys** bypass
+the model. Prompts treat files and tool output as data. For isolation, run it
+in a container, VM, or dedicated account.
 → [specs/runtime/core.md](specs/runtime/core.md)
 
 ---
@@ -215,7 +243,7 @@ blazeai -sync-models           # update the model catalog
 ```
 
 Console commands: `/connect`, `/model`, `/search`, `/ctx`, `/cd`, `/new`,
-`/kill`, `/exit`. Shortcuts and details:
+`/kill`, `/so`, `/awake`, `/exit`. Shortcuts and details:
 [specs/console/console.md](specs/console/console.md).
 
 Configuration, daemons, Telegram bridges, MCP servers, and skills are managed
