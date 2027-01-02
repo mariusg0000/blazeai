@@ -10,21 +10,21 @@ Add `/awake` with `1. Enabled` and `2. Disabled`. Persist the state and hook scr
 - Let the model create the local script and record its path with state `disabled`. Let the command verify the hook and enable it only after successful setup; reload only the sleep-prevention setting into the live console.
 
 ## Tasks
-### [ ] 1. Add the sleep-prevention hook and activity lifecycle
+### [x] 1. Add the sleep-prevention hook and activity lifecycle
 - Acceptance: A valid enabled hook starts before work. Overlapping foreground and background activities share it; idle and disable close it. Missing, invalid, unready, or failed hooks produce actionable errors rather than claiming protection. Omitted setting leaves behavior unchanged.
 - Specs: `specs/console/console.md`, sleep prevention; `specs/platform/config.md`, hook configuration.
 
-#### [ ] 1.1 Store and validate configuration [parallel-safe with 1.2]
+#### [x] 1.1 Store and validate configuration [parallel-safe with 1.2]
 - Area: `internal/config`; follow existing config validation and atomic persistence.
 - Change: Optional `awake` object with `state` (`enabled` or `disabled`) and `script` (absolute executable path; optional only when disabled). Validate syntax on config load and save; check actual file and execution when starting the hook so `/awake` can repair a deleted script.
 - Cases: Omitted object; disabled without script; disabled with saved path; enabled with absolute path; invalid state, relative path, and enabled without path; round trip.
 
-#### [ ] 1.2 Implement hook process lifecycle [parallel-safe with 1.1]
+#### [x] 1.2 Implement hook process lifecycle [parallel-safe with 1.1]
 - Area: console hook process and focused tests, independent of config and runtime types.
 - Change: Execute the absolute script directly without a shell or arguments. Require `READY` as the first stdout line after acquisition, within five seconds. Keep stdin open while active; close it to release. Require release within five seconds, terminate and reap an unresponsive hook, and surface startup, unexpected exit, and cleanup errors. Keep diagnostics bounded. The hook must run in the foreground, own the inhibitor, and clean it up on EOF or process termination; do not change power settings.
 - Cases: Ready and EOF cleanup; missing executable; startup failure; invalid line; startup timeout; unexpected exit after readiness; unresponsive shutdown.
 
-#### [ ] 1.3 Bind activity to hook lifetime
+#### [x] 1.3 Bind activity to hook lifetime
 - Area: console run wrapper and runtime background job lifecycle; do not edit the command selector.
 - Change: Track foreground and background activity even while disabled. Acquire before the first protected activity starts; release after the last finishes or when disabled. Cover console wake turns and advisor calls. Never start a new protected activity without a ready hook. Surface a hook exit during active work and do not silently reacquire. Preserve running jobs when toggling protection off.
 - Cases: Foreground cancel; foreground-to-background handoff; overlapping jobs; enable while a job runs; disable during a job; cleanup on console exit; no changes in non-console activity.

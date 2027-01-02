@@ -196,6 +196,10 @@ type Console struct {
 	// the main console loop goroutine writes them.
 	titleEnabled bool
 	titleText    string
+
+	// awake counts console activity for the sleep-prevention hook; nil in
+	// hand-built Console literals, where awakeBegin/awakeEnd are no-ops.
+	awake *awakeController
 }
 
 // NewConsole creates a Console for terminal interaction.
@@ -204,7 +208,7 @@ type Console struct {
 // PARAMS: agent — the runtime agent.
 // RETURNS: *Console — ready to run.
 func NewConsole(agent *runtime.Agent) *Console {
-	return &Console{
+	c := &Console{
 		Out:             os.Stdout,
 		In:              os.Stdin,
 		Agent:           agent,
@@ -212,6 +216,18 @@ func NewConsole(agent *runtime.Agent) *Console {
 		spinnerInterval: defaultSpinnerFrameInterval,
 		lineOpen:        false,
 	}
+	enabled := false
+	script := ""
+	if agent != nil && agent.Config != nil && agent.Config.Awake != nil {
+		script = agent.Config.Awake.Script
+		enabled = agent.Config.Awake.State == config.AwakeEnabled
+	}
+	c.awake = newAwakeController(enabled, script)
+	if agent != nil {
+		agent.JobStarted = c.awake.jobStarted
+		agent.JobFinished = c.awake.jobFinished
+	}
+	return c
 }
 
 // lockOutput stops the spinner and returns a held output mutex for direct console writes.
@@ -2972,6 +2988,13 @@ func (c *Console) wrappedUserMessage(text string) string {
 // HOW:   Uses raw-mode input for shortcuts, loops reading input.
 // RETURNS: error if a fatal error occurs.
 func (c *Console) Run() error {
+	// Registered before StopJobs so defers run StopJobs first: job goroutines
+	// report jobFinished before the hook stops.
+	defer func() {
+		if c.awake != nil {
+			c.awake.shutdown()
+		}
+	}()
 	defer c.Agent.StopJobs()
 	c.showStartupSplash()
 	if c.Agent.Session != nil {
@@ -3484,8 +3507,37 @@ func (c *Console) runSecondOpinionCommand(request string) error {
 	return nil
 }
 
+// awakeBegin acquires one foreground activity slot for sleep prevention; a nil
+// controller (hand-built Console) means the feature is absent by construction.
+func (c *Console) awakeBegin() error {
+	if c.awake == nil {
+		return nil
+	}
+	return c.awake.begin()
+}
+
+// awakeEnd releases one foreground activity slot acquired by awakeBegin.
+func (c *Console) awakeEnd() error {
+	if c.awake == nil {
+		return nil
+	}
+	return c.awake.end()
+}
+
 // runAgentRun drives one agent run with abort and threshold shortcuts; run is RunTurn or RunWake.
 func (c *Console) runAgentRun(run func(context.Context) error, interrupts <-chan os.Signal) (err error) {
+	if err := c.awakeBegin(); err != nil {
+		return err
+	}
+	defer func() {
+		if endErr := c.awakeEnd(); endErr != nil {
+			if err == nil {
+				err = endErr
+			} else {
+				err = fmt.Errorf("%w; sleep prevention: %v", err, endErr)
+			}
+		}
+	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 

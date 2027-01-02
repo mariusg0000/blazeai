@@ -10,9 +10,9 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 ## console
 
 - [~] [console/console.md](console/console.md) — Console transport: raw-mode line editor, commands, shortcuts, terminal title, pinned status bar, rendering, session resume, and secure prompts.
-- [ ] [console/sleep-prevention.md](console/sleep-prevention.md) — Console sleep prevention hook, enabled state, and activity-owned inhibitor lifetime.
-  Keywords: awake, sleep, suspend, inhibitor, hook, script, background, jobs, console, enabled
   Keywords: console, terminal, lineeditor, statusbar, shortcuts, commands, rendering, sudo, resume, title
+- [~] [console/sleep-prevention.md](console/sleep-prevention.md) — Console sleep prevention hook, enabled state, and activity-owned inhibitor lifetime.
+  Keywords: awake, sleep, suspend, inhibitor, hook, script, background, jobs, console, enabled
 
 ## daemons
 

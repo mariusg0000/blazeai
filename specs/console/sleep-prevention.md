@@ -13,9 +13,9 @@ Description: `/awake` offers `1. Enabled` and `2. Disabled`, marks the saved sta
 Acceptance: Valid enable starts one shared hook when activity exists; missing setup leaves the setting disabled; disable releases the hook immediately; cancel and setup failure write no false enabled state.
 Rationale: An explicit script keeps distribution- and desktop-specific suspend behavior outside BlazeAI.
 
-### [ ] Activity lifecycle
-Description: A ready hook precedes the first main turn, wake turn, second opinion, or background shell, sudo shell, or worker. Overlapping activity shares it. The last finish or cancel closes it. A missing executable, invalid greeting, failed probe, unresponsive hook, or unexpected exit is reported with the script path; protected activity does not silently continue unprotected.
-Acceptance: Hook starts before activity and remains through foreground-to-background handover. Last completion releases it; console exit and disable release it without killing work. Other transports do not start it.
+### [X] Activity lifecycle
+The console counts every foreground run (main turn, wake turn, second opinion, acting turn) and every background shell, sudo shell, and worker job, including while prevention is disabled. The first counted activity while enabled starts the hook before any work runs, and overlapping activity shares that one process. The last finish or cancel stops it by closing stdin, including through a foreground-to-background handover where the count never reaches zero. There are no separate start and stop commands because a crash between them could leave a power setting changed, while a foreground hook removes its inhibitor on stdin EOF or process termination. A hook that does not print `READY` within five seconds refuses the activity with an error. An unexpected hook exit, or a hook that does not exit within five seconds of stdin closing, is reported once and the next activity is refused instead of silently restarting the hook. Console exit stops jobs first and then the hook. Other transports and standalone runs never start a hook.
+Sources: `internal/console/awake.go` (`awakeController`), `internal/console/awake_hook.go` (`StartAwakeHook`, `AwakeHook.Stop`), `internal/console/console.go` (`NewConsole`, `runAgentRun`), `internal/runtime/jobs.go` (`startBackgroundCall`)
 
 ## Constraints
 The script is an absolute executable path, runs without arguments, writes `READY` after acquiring the inhibitor, removes the inhibitor on stdin EOF, and may affect manual suspend according to its backend.

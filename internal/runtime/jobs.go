@@ -267,6 +267,9 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 	}
 	reg.jobs[j.id] = j
 	reg.mu.Unlock()
+	if a.JobStarted != nil {
+		a.JobStarted()
+	}
 
 	var run func() string
 	if name == "worker" {
@@ -293,6 +296,9 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 		result := run()
 		cancel()
 		reg.finish(j, result)
+		if a.JobFinished != nil {
+			a.JobFinished()
+		}
 	}()
 	return fmt.Sprintf("job #%d running; result arrives later as [job #%d] message", j.id, j.id)
 }

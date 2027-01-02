@@ -264,6 +264,7 @@ type Config struct {
 	MaxImageLongSize        int                 `json:"max_image_long_size"`
 	TerminalWidth           int                 `json:"terminal_width"`
 	Search                  Search              `json:"search"`
+	Awake                   *AwakeConfig        `json:"awake,omitempty"`
 }
 
 // Search selects the web search backend and holds the per-backend API keys.
@@ -277,6 +278,21 @@ type SearchKeys struct {
 	Brave  string `json:"brave"`
 	Serper string `json:"serper"`
 }
+
+// AwakeConfig holds optional sleep-prevention settings.
+//
+// WHAT: State selects whether sleep prevention is enabled; Script is the absolute path of the helper script used while it is enabled.
+// WHY:  An explicit awake object keeps sleep prevention opt-in with no default.
+// HOW:  Omitted stays nil; a present object is validated by validateAwake.
+type AwakeConfig struct {
+	State  string `json:"state"`
+	Script string `json:"script,omitempty"`
+}
+
+const (
+	AwakeEnabled  = "enabled"
+	AwakeDisabled = "disabled"
+)
 
 // DefaultCompaction returns the pre-filled compaction thresholds from spec 05.
 //
@@ -593,6 +609,9 @@ func (c *Config) SaveTo(path string) error {
 	if err := validateProviders(c.Providers); err != nil {
 		return fmt.Errorf("cannot save config: %w", err)
 	}
+	if err := c.validateAwake(); err != nil {
+		return fmt.Errorf("cannot save config: %w", err)
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("cannot create config directory %s: %w", dir, err)
@@ -661,6 +680,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Compaction.MaxContextTokens < 1 {
 		return fmt.Errorf("compaction.maxContextTokens must be at least 1")
+	}
+	if err := c.validateAwake(); err != nil {
+		return err
 	}
 	return c.Search.validate()
 }
@@ -797,6 +819,29 @@ func (s Search) validate() error {
 		}
 	default:
 		return fmt.Errorf("search.backend: unknown %q", s.Backend)
+	}
+	return nil
+}
+
+// validateAwake checks the optional awake object.
+//
+// WHAT: A nil object is valid; a present object must carry a known state and any script must be an absolute path, required when enabled.
+// WHY:  Sleep prevention is opt-in and must not silently use an invalid script.
+// HOW:  Checks state and script form only; existence is checked at hook start.
+func (c *Config) validateAwake() error {
+	if c.Awake == nil {
+		return nil
+	}
+	switch c.Awake.State {
+	case AwakeEnabled, AwakeDisabled:
+	default:
+		return fmt.Errorf("awake.state: invalid %q: must be %q or %q", c.Awake.State, AwakeEnabled, AwakeDisabled)
+	}
+	if c.Awake.Script != "" && !filepath.IsAbs(c.Awake.Script) {
+		return fmt.Errorf("awake.script: %q must be an absolute path", c.Awake.Script)
+	}
+	if c.Awake.State == AwakeEnabled && c.Awake.Script == "" {
+		return fmt.Errorf("awake.script: must not be empty when awake.state is %q", AwakeEnabled)
 	}
 	return nil
 }

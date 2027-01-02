@@ -162,6 +162,15 @@ type Agent struct {
 	// turnRunning reports whether RunTurn, RunWake, or the second-opinion exchange is active.
 	// It is the only atomic state on Agent; all other session use stays single-goroutine.
 	turnRunning atomic.Bool
+	// JobStarted, when non-nil, is invoked synchronously on the launching goroutine
+	// inside startBackgroundCall after a job is registered and before its goroutine
+	// starts; it is never invoked for refused launches. JobFinished, when non-nil,
+	// is invoked on the job goroutine after the job result is recorded. Nil means
+	// no tracking. Callbacks must be safe for concurrent use and must not block
+	// indefinitely.
+	JobStarted  func()
+	JobFinished func()
+
 	// jobs holds background shell jobs; see jobs.go.
 	jobs jobRegistry
 }
