@@ -966,6 +966,8 @@ func TestOnContentPinnedPreviewReplacedWithoutDuplication(t *testing.T) {
 		t.Fatalf("split word not visible during pause:\nscreen %q\nraw %q", screen, out.String())
 	}
 
+	// Age the last render past the 100ms throttle so this chunk redraws the preview.
+	c.provisionalLastRender = time.Now().Add(-time.Second)
 	c.OnContent("ill** now")
 	screen = strings.Join(terminalScreen(out.String()), "\n")
 	if !strings.Contains(screen, "● load skill now") {
@@ -1224,6 +1226,8 @@ func TestOnContentPinnedPreviewResizeBeforeOnContent(t *testing.T) {
 	}
 
 	height = 30 // resize lands immediately before the next OnContent
+	// Age the last render past the 100ms throttle so this chunk redraws the preview.
+	c.provisionalLastRender = time.Now().Add(-time.Second)
 	c.OnContent(" more")
 	if c.provisionalRows != 1 {
 		t.Fatalf("provisional rows = %d, want 1 new-tail preview after resize", c.provisionalRows)
@@ -1246,6 +1250,117 @@ func TestOnContentPinnedPreviewResizeBeforeOnContent(t *testing.T) {
 	}
 	if c.contentBuffer != "" {
 		t.Fatalf("content buffer = %q, want flushed by newline", c.contentBuffer)
+	}
+}
+
+// TestOnContentPinnedPreviewThrottledWithinInterval verifies a second chunk arriving within
+// 100ms of the last preview render does not redraw the preview (the tail lags), and that a
+// chunk after the interval redraws it.
+func TestOnContentPinnedPreviewThrottledWithinInterval(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+
+	c.OnContent("checking files")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1", c.provisionalRows)
+	}
+
+	mark := out.Len()
+	c.provisionalLastRender = time.Now()
+	c.OnContent(" more")
+	if raw := out.String()[mark:]; strings.Contains(raw, "more") {
+		t.Fatalf("preview redrawn within throttle interval: raw %q", raw)
+	}
+	if c.provisionalRows != 0 {
+		t.Fatalf("provisional rows = %d, want 0 while redraw is throttled", c.provisionalRows)
+	}
+
+	c.provisionalLastRender = time.Now().Add(-time.Second)
+	c.OnContent(" data")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1 after throttle interval", c.provisionalRows)
+	}
+	screen := strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "checking files more data") {
+		t.Fatalf("preview not redrawn after throttle interval:\nscreen %q\nraw %q", screen, out.String())
+	}
+}
+
+// TestOnContentPinnedPreviewImmediateAfterCommit verifies the first preview after a commit
+// (flushPendingContent via closeOutputLine) renders immediately even within 100ms of the
+// previous preview render.
+func TestOnContentPinnedPreviewImmediateAfterCommit(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+
+	c.OnContent("checking files")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1", c.provisionalRows)
+	}
+
+	c.lockOutput()
+	c.closeOutputLine()
+	c.unlockOutput()
+	if !c.provisionalLastRender.IsZero() {
+		t.Fatalf("last render = %v, want zero after commit (throttle reset)", c.provisionalLastRender)
+	}
+
+	c.OnContent("next line")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1 immediate preview after commit", c.provisionalRows)
+	}
+	screen := strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "next line") {
+		t.Fatalf("preview after commit not visible:\nscreen %q\nraw %q", screen, out.String())
+	}
+}
+
+// TestMaybeRenderProvisionalSkipsUnchangedShown verifies a preview whose rendered tail is
+// unchanged produces no output bytes, while a changed tail redraws and updates the shown text.
+func TestMaybeRenderProvisionalSkipsUnchangedShown(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+
+	c.OnContent("checking files")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1", c.provisionalRows)
+	}
+	shown := c.provisionalShown
+	if shown == "" {
+		t.Fatal("provisionalShown empty after preview render")
+	}
+
+	c.provisionalLastRender = time.Now().Add(-time.Second)
+	mark := out.Len()
+	c.maybeRenderProvisionalLocked()
+	if out.Len() != mark {
+		t.Fatalf("unchanged preview produced output bytes: %q", out.String()[mark:])
+	}
+	if c.provisionalRows != 1 || c.provisionalShown != shown {
+		t.Fatalf("unchanged preview state rows=%d shown=%q, want rows=1 shown=%q", c.provisionalRows, c.provisionalShown, shown)
+	}
+
+	c.provisionalLastRender = time.Now().Add(-time.Second)
+	c.contentBuffer += " more"
+	mark = out.Len()
+	c.maybeRenderProvisionalLocked()
+	if out.Len() == mark {
+		t.Fatal("changed preview produced no output bytes")
+	}
+	if !strings.Contains(c.provisionalShown, "more") {
+		t.Fatalf("provisionalShown = %q, want changed tail containing %q", c.provisionalShown, "more")
+	}
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1 after changed redraw", c.provisionalRows)
 	}
 }
 

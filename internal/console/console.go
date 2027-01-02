@@ -128,16 +128,18 @@ type Console struct {
 	summaryRows              bool // rows are the replayed session summary (│ gutter)
 	assistantContentRendered bool
 	contentBuffer            string
-	inVerbatimBlock          bool   // inside a fenced verbatim (copyable) block
-	lineFlushed              bool   // the current source line was partly written; its rest is inline text
-	provisionalRows          int    // terminal rows of the previewed, still-buffered content tail; 0 = none shown
-	provisionalStartCol      int    // column the committed renderer resumes at on the preview's first row
-	proseCol                 int    // visible column of the open prose row
-	proseStart               int    // content column of the open prose row
-	proseHang                string // continuation prefix of the current prose block
-	toolCol                  int    // visible column of the open tool row
-	toolStart                int    // content column of the open tool row
-	toolHang                 string // continuation prefix of the open tool row
+	inVerbatimBlock          bool      // inside a fenced verbatim (copyable) block
+	lineFlushed              bool      // the current source line was partly written; its rest is inline text
+	provisionalRows          int       // terminal rows of the previewed, still-buffered content tail; 0 = none shown
+	provisionalStartCol      int       // column the committed renderer resumes at on the preview's first row
+	provisionalShown         string    // exact rendered preview text currently on screen; "" = none shown
+	provisionalLastRender    time.Time // last preview render; redraws are throttled to one per 100ms
+	proseCol                 int       // visible column of the open prose row
+	proseStart               int       // content column of the open prose row
+	proseHang                string    // continuation prefix of the current prose block
+	toolCol                  int       // visible column of the open tool row
+	toolStart                int       // content column of the open tool row
+	toolHang                 string    // continuation prefix of the open tool row
 	lastPromptTokens         atomic.Int64
 	lastCachedTokens         atomic.Int64
 	lastUncachedInputTokens  atomic.Int64
@@ -396,6 +398,8 @@ func (c *Console) flushPendingContent() {
 		c.contentBuffer = ""
 	}
 	c.lineFlushed = false
+	// The buffered tail is now committed, so the next line's first preview is not throttled.
+	c.provisionalLastRender = time.Time{}
 }
 
 // closeOutputLine terminates any open inline output line before prompt rendering.
@@ -415,6 +419,7 @@ func (c *Console) closeOutputLine() {
 // committed start column. Caller holds outMu; no-op when nothing is previewed.
 func (c *Console) eraseProvisionalLocked() {
 	rows := c.provisionalRows
+	c.provisionalShown = ""
 	if rows <= 0 {
 		return
 	}
@@ -443,10 +448,20 @@ func (c *Console) eraseProvisionalLocked() {
 	fmt.Fprint(c.Out, b.String())
 }
 
-// renderProvisionalLocked previews the buffered tail at its final layout via
+// maybeRenderProvisionalLocked previews the buffered tail at its final layout via
 // renderLine into a buffer, restoring committed state; caller holds outMu.
-func (c *Console) renderProvisionalLocked() {
-	if !c.barPinned || c.summaryRows || c.provisionalRows > 0 || c.contentBuffer == "" ||
+//
+// WHAT: Renders the still-buffered content tail preview at most every 100ms and only when the
+// rendered tail changed, so streamed chunks do not erase and re-print the preview each time.
+// HOW: The existing skip conditions run first; the throttle then suppresses redraws within 100ms
+// of the last render. On the streaming path lockOutput has already erased the preview before the
+// chunk commits, so provisionalRows is 0 at entry and the timestamp, not the row count, is the
+// throttle state. A rendered tail identical to provisionalShown is not re-printed. Otherwise the
+// stale preview is erased first and the new tail printed. Committed-line renders (renderLine
+// terminated) and flushPendingContent reset the timestamp, so the next line's first preview
+// renders immediately.
+func (c *Console) maybeRenderProvisionalLocked() {
+	if !c.barPinned || c.summaryRows || c.contentBuffer == "" ||
 		c.inVerbatimBlock || strings.TrimSpace(c.contentBuffer) == "" {
 		return
 	}
@@ -459,6 +474,9 @@ func (c *Console) renderProvisionalLocked() {
 		}
 	}
 	if c.barHeight <= c.barRows {
+		return
+	}
+	if time.Since(c.provisionalLastRender) < 100*time.Millisecond {
 		return
 	}
 	startCol := 0
@@ -493,9 +511,16 @@ func (c *Console) renderProvisionalLocked() {
 			return
 		}
 	}
+	if text == c.provisionalShown {
+		c.provisionalLastRender = time.Now()
+		return
+	}
+	c.eraseProvisionalLocked()
 	fmt.Fprint(c.Out, text)
 	c.provisionalRows = rows
 	c.provisionalStartCol = startCol
+	c.provisionalShown = text
+	c.provisionalLastRender = time.Now()
 }
 
 // color wraps text with an ANSI color code.
@@ -711,6 +736,7 @@ func (c *Console) pinStatusBar() {
 	c.outMu.Lock()
 	defer c.outMu.Unlock()
 	c.eraseProvisionalLocked()
+	c.provisionalLastRender = time.Time{}
 	height := c.statusBarHeight()
 	if height < 3 {
 		c.barPinned = false
@@ -763,7 +789,9 @@ func (c *Console) refreshPinnedStatusBarLocked() {
 		c.barRows = len(lines)
 		fmt.Fprint(c.Out, statusPinSequence(lines, height, prev))
 		if hadPreview {
-			c.renderProvisionalLocked()
+			// The re-pin erased the preview; redraw it now regardless of the throttle.
+			c.provisionalLastRender = time.Time{}
+			c.maybeRenderProvisionalLocked()
 		}
 		return
 	}
@@ -1665,8 +1693,9 @@ func (c *Console) OnUsage(promptTokens, cachedTokens, uncachedTokens int) {
 // OnContent is called for each streaming text chunk from the LLM.
 //
 // WHAT:  Streams LLM text content to the console. On a pinned interactive turn the
-// still-buffered tail of the current line is also previewed (see renderProvisionalLocked)
-// so it stays visible during a pause before the next chunk or tool data.
+// still-buffered tail of the current line is also previewed (see maybeRenderProvisionalLocked)
+// so it stays visible during a pause before the next chunk or tool data. The preview redraw
+// is throttled to at most every 100ms, so it may lag the buffer by up to that interval; intended.
 // PARAMS: delta — the text chunk from the LLM.
 func (c *Console) OnContent(delta string) {
 	if c.turnAborting.Load() {
@@ -1677,11 +1706,12 @@ func (c *Console) OnContent(delta string) {
 	c.setStatusPhaseLocked("Working", "", c.providerTimeout(provider.PhaseStreaming))
 	c.assistantContentRendered = true
 	c.renderContent(delta)
-	c.renderProvisionalLocked()
+	c.maybeRenderProvisionalLocked()
 }
 
 // renderContent renders one content chunk; shared by live streaming and session replay.
-// The caller holds the output lock.
+// The caller holds the output lock. Live streaming previews the remaining buffered tail
+// afterwards (see maybeRenderProvisionalLocked), throttled to at most every 100ms.
 func (c *Console) renderContent(delta string) {
 	if !c.contentStarted {
 		// Blank line after tool group before resuming content.
@@ -2587,6 +2617,10 @@ func (c *Console) writeAdvisorBlock(label, body string) {
 // WHY:   Full Markdown parsing is unnecessary for the console REPL, but raw Markdown reads poorly.
 // PARAMS: line — one line without trailing newline; terminated — whether the source line ended with '\n'.
 func (c *Console) renderLine(line string, terminated bool) {
+	if terminated {
+		// A committed line ends the current preview's line; the next tail previews immediately.
+		c.provisionalLastRender = time.Time{}
+	}
 	if c.lineFlushed {
 		// The rest of a source line already partly written is inline text, never a block marker.
 		if terminated {
@@ -3371,6 +3405,8 @@ func (c *Console) resetTurnState() {
 	c.lineFlushed = false
 	c.provisionalRows = 0
 	c.provisionalStartCol = 0
+	c.provisionalShown = ""
+	c.provisionalLastRender = time.Time{}
 	c.lineOpen = false
 	c.toolsStarted = false
 	c.lastToolArgs = ""
