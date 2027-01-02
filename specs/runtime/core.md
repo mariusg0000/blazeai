@@ -9,7 +9,7 @@ Main agent construction, turn loop, sudo approval, model switching, transport ha
 ## Requirements
 
 ### [X] Agent construction and identity
-There is one main agent; no agent definitions or per-agent state exist. `NewAgent` resolves the model from `default_model` (a persisted session model overrides it), builds one provider client (it also serves compaction), the prompt builder, the compaction manager, and the [tool registry](../tools/tools.md#x-registry-and-description-files). One stable identity derived from the session folder (`session.CacheKeyForSession`) is given to the client via `SetPromptCacheKey` and `SetResponsesIdentity`, plus the raw-capture folder; model-switch clients re-derive it. It is what opencode-go requires as `x-opencode-session`.
+There is one main agent. `NewAgent` resolves `default_model`, then builds the provider client, the prompt builder, the compaction manager, and the [tool registry](../tools/tools.md#x-registry-and-description-files). The client also serves compaction. Telegram applies its instance selection after construction. One stable identity derived from the session folder (`session.CacheKeyForSession`) is given to the client via `SetPromptCacheKey` and `SetResponsesIdentity`, plus the raw-capture folder; model-switch clients re-derive it. It is what opencode-go requires as `x-opencode-session`.
 Sources: `internal/runtime/runtime.go`
 
 ### [X] RunTurn loop
@@ -35,13 +35,13 @@ Rationale: passwords and API keys needed by skills and scripts reach their files
 Sources: `internal/runtime/runtime.go` (`containsSecret`, `redactSecret`), `internal/tools/shell.go` (`WithSecret`), `internal/console/console.go` (`RequestSecret`), `internal/telegram/handler.go`, `internal/daemons/runlog.go`, `internal/runtime/agent_orchestration.go`, `skills/skill-crud.md`
 
 ### [X] Model switching
-`SetModel` applies via `applyModel` only (validate format, `provider.NewClient` with one `ReloadModelAdapters` retry on a missing catalog entry; failure leaves state unchanged). `SetModelLocal` is the Telegram path. `NextFavoriteModel` cycles `favorite_models` through `SetModel` (Ctrl+\). `SetWorkDir` validates the directory; `ResetConversation` clears summaries, `prompt.json`, and messages. Switches are in-memory ([reasoning levels](../providers/reasoning-levels.md)).
-Sources: `internal/runtime/runtime.go`
+Manual switches validate the full model and effort pair before activation. A missing catalog entry allows one catalog reload and retry. The console persists its manual pair separately from favorites ([reasoning levels](../providers/reasoning-levels.md)). Telegram keeps manual selection instance-scoped and activates a command selection only after saving instance state.
+Sources: `internal/runtime/runtime.go`, `internal/runtime/model_change.go`, `internal/console/console.go`, `internal/telegram/commands.go`
 
 ### [X] Handler contract
 `Handler`: `OnContent`, `OnToolCall`, `OnToolResult`, `OnUsage`, `OnSystem`, `OnMaintenanceCall`, `OnMaintenanceResult`, `RequestSudoApproval` (approved, password), `RequestSecret` (value). Optional extensions by type assertion: `StreamPhaseHandler.OnStreamPhase` (connecting, waiting_first_event, hidden_reasoning, streaming) and `AgentActivityHandler.OnAgentActivity`. Sequence: content chunks during the stream; per tool call `OnToolCall` → execute → `OnToolResult`; `OnUsage` once per LLM response; `OnMaintenance*` for internal operations such as OAuth refresh.
 Sources: `internal/runtime/runtime.go`
 
-### [ ] Volatile main model selection
-Description: Interactive main sessions can select a favorite model and effort or restore the user selection without persisting the change.
-Acceptance: A successful switch takes effect before the next provider call. Failure leaves the previous pair active.
+### [X] Volatile main model selection
+The interactive main agent queues at most one switch per tool response batch. It activates the model and effort after saving the batch's tool results and before the next provider call. History retains the paired calls and results for normal replay. Failure or cancellation before activation leaves the active pair unchanged. The switch is held in memory across turns, without writing the selection to configuration or session state. The runtime keeps the manual pair separate for restoration and worker inheritance. An optional synchronous `ModelChangeHandler` lets the console apply the switch under its display locks.
+Sources: `internal/runtime/runtime.go` (`NewAgent`, `runTurnLoop`), `internal/runtime/model_change.go`, `internal/console/console.go` (`ApplyModelChange`)

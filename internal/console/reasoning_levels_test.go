@@ -28,11 +28,30 @@ func mockReasoningAgent(t *testing.T) *runtime.Agent {
 	return agent
 }
 
-// TestBuildStatusBarReasoningDefaultField verifies the default level renders as a
-// four-blank field between model and workDir and that the existing segments and
-// order are preserved.
+// TestBuildStatusBarReasoningDefaultField verifies the empty default level
+// renders as the literal `default` field between model and workDir when the
+// active model declares reasoning levels.
 func TestBuildStatusBarReasoningDefaultField(t *testing.T) {
 	c, _ := newConsole(mockReasoningAgent(t))
+	workDir := truncatePathTail(c.Agent.WorkDir, 30)
+
+	plain := stripANSICodes(c.buildStatusBar())
+	want := "test/test-model · default · " + workDir
+	if !strings.HasPrefix(plain, want) {
+		t.Fatalf("status bar = %q, want prefix %q", plain, want)
+	}
+	if strings.Contains(plain, " | ") {
+		t.Fatalf("status bar = %q must not contain spaced separators", plain)
+	}
+	if !strings.Contains(c.buildStatusBar(), "\x1b[33mdefault") {
+		t.Fatalf("default reasoning field is not bold orange: %q", c.buildStatusBar())
+	}
+}
+
+// TestBuildStatusBarOmitsDefaultWithoutLevels verifies no reasoning field
+// renders when the active model declares no reasoning levels.
+func TestBuildStatusBarOmitsDefaultWithoutLevels(t *testing.T) {
+	c, _ := newConsole(mockAgent(t))
 	workDir := truncatePathTail(c.Agent.WorkDir, 30)
 
 	plain := stripANSICodes(c.buildStatusBar())
@@ -40,11 +59,8 @@ func TestBuildStatusBarReasoningDefaultField(t *testing.T) {
 	if !strings.HasPrefix(plain, want) {
 		t.Fatalf("status bar = %q, want prefix %q", plain, want)
 	}
-	if strings.Contains(plain, " | ") {
-		t.Fatalf("status bar = %q must not contain spaced separators", plain)
-	}
-	if strings.Contains(c.buildStatusBar(), "\x1b[33m") {
-		t.Fatalf("default reasoning field is not bold orange: %q", c.buildStatusBar())
+	if strings.Contains(plain, "default") {
+		t.Fatalf("status bar = %q must omit default without levels", plain)
 	}
 }
 

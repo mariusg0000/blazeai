@@ -118,11 +118,12 @@ func (a *Agent) childParent(emit func(AgentActivity), onText func(string)) child
 			cfgCopy.Providers[i].OAuth = &oauth
 		}
 	}
-	model := a.ModelID
+	// Workers inherit the manual pair, never a temporary model_change pair;
+	// configured overrides below still win.
+	model, reasoning := a.manualPair()
 	if a.Config.WorkerModel != "" {
 		model = a.Config.WorkerModel
 	}
-	reasoning := a.ReasoningLevel
 	if a.Config.WorkerReasoning != "" {
 		reasoning = a.Config.WorkerReasoning
 	}

@@ -534,6 +534,7 @@ func (c *Console) buildStatusBar() string {
 	workDirValue := c.Agent.WorkDir
 	contextMax := c.contextMax
 	contextMaxModel := c.contextMaxModel
+	hasReasoningLevels := len(c.Agent.ReasoningLevels()) > 0
 	c.agentMu.Unlock()
 	maxTokens := 0
 	if contextMax > 0 && contextMaxModel == modelID {
@@ -553,6 +554,9 @@ func (c *Console) buildStatusBar() string {
 		reasoning = "med"
 	} else if reasoning == "minimal" {
 		reasoning = "min"
+	}
+	if reasoning == "" && hasReasoningLevels {
+		reasoning = "default"
 	}
 	ctxTail := "CTX " + ctx + "/" + threshold
 	if maxText != "" {
@@ -771,6 +775,22 @@ func (c *Console) finishStatusBar() {
 		c.plainBar = false
 		fmt.Fprintln(c.Out, c.buildStatusBar())
 	}
+}
+
+// ApplyModelChange applies a queued model switch and refreshes the pinned bar.
+//
+// WHAT:  ModelChangeHandler implementation for the runtime.
+// HOW:   Takes outMu, then agentMu around apply, releases agentMu, and refreshes
+//
+//	the pinned bar while still holding outMu; the plain nonterminal path
+//	stays unchanged because refreshPinnedStatusBarLocked no-ops unpinned.
+func (c *Console) ApplyModelChange(apply func()) {
+	c.outMu.Lock()
+	defer c.outMu.Unlock()
+	c.agentMu.Lock()
+	apply()
+	c.agentMu.Unlock()
+	c.refreshPinnedStatusBarLocked()
 }
 
 // showLiveStatusBar updates the status bar while the line editor frame is live.

@@ -150,6 +150,14 @@ type Agent struct {
 	skillState skillSuggestState
 	// skillSuggestDisabled gates suggestions off for worker-child agents.
 	skillSuggestDisabled bool
+	// manualModelID/manualReasoningLevel retain the manual pair while a
+	// temporary model_change pair is active; modelTemporary marks that state.
+	manualModelID        string
+	manualReasoningLevel string
+	modelTemporary       bool
+	// pendingModelChange is the one queued model_change switch for the
+	// current tool response batch; nil outside a batch.
+	pendingModelChange *pendingModelChange
 
 	// turnRunning reports whether RunTurn, RunWake, or the second-opinion exchange is active.
 	// It is the only atomic state on Agent; all other session use stays single-goroutine.
@@ -216,6 +224,9 @@ func NewAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 		sudoShell := tools.NewSudoShellTool(os, func() string { return agent.WorkDir })
 		agent.Tools.Register(sudoShell)
 		agent.BaseTools.Register(sudoShell)
+		// Volatile switching is interactive-main only and Tools-only: workers
+		// build their registry from BaseTools and never advertise the tool.
+		agent.Tools.Register(tools.NewModelChangeTool(agent.modelChange))
 	}
 	return agent, nil
 }
@@ -360,6 +371,9 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 //
 // HOW:   wake=true skips the user message; queued job notices are the only new user input.
 func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) error {
+	// A queued switch that never reaches the batch boundary (early exit or
+	// cancellation) is discarded; the commit below clears it on success.
+	defer func() { a.pendingModelChange = nil }()
 	if a.Session == nil {
 		sess, err := session.Create(a.WorkDir)
 		if err != nil {
@@ -798,6 +812,17 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 				return ErrTurnAborted
 			}
 		}
+		// A final unknown-tool branch can `continue` past the per-call
+		// cancellation check; re-check before committing a queued switch.
+		if ctx.Err() != nil {
+			if err := a.appendAbortMarker(); err != nil {
+				return err
+			}
+			return ErrTurnAborted
+		}
+		// Every tool result in this batch is persisted; activate any queued
+		// model switch before the next LLM call.
+		a.commitPendingModelChange()
 		// Loop back to LLM with tool results included in session history.
 	}
 }
@@ -1101,58 +1126,23 @@ func (a *Agent) sanitizeSession() error {
 
 // applyModel validates a model ID, recreates the provider client, and updates in-memory runtime state.
 //
-// WHAT:  Applies a model change to the running agent without any persistence side effects.
-// WHY:   Console persists globally, while future transports like Telegram need local-only switching.
+// WHAT:  Applies a manual model change without any persistence side effects.
+// WHY:   Console persists globally, while Telegram needs local-only switching;
 //
-//	It is also the single normalization point for the active reasoning level.
+//	both share this path, which also makes the pair the manual pair.
 //
-// HOW:   A nonempty requested level is rejected when the new model's adapter does
+// HOW:   prepareModel keeps the sanctioned missing-catalog reload for this
 //
-//	not declare it; an empty level selects the adapter default. The compactor
-//	uses the main client (same model, same reasoning level). Missing catalog entries
-//	are retried once after reloading the model adapters with the same level.
+//	manual path; activation assigns provider/compactor and resets the baseline.
 //
 // PARAMS: modelID — provider/model_name identifier to activate; level — requested reasoning level.
 // RETURNS: error if model validation or provider client creation fails.
 func (a *Agent) applyModel(modelID, level string) error {
-	if err := validateModelInConfig(a.Config, modelID); err != nil {
+	prepared, err := a.prepareModel(modelID, level, true)
+	if err != nil {
 		return err
 	}
-	buildClients := func() (*provider.Client, error) {
-		return provider.NewClient(a.Config, modelID)
-	}
-	client, err := buildClients()
-	if err != nil {
-		var missing *provider.ModelCatalogEntryMissingError
-		if !errors.As(err, &missing) {
-			return fmt.Errorf("cannot create provider client: %w", err)
-		}
-		if err := a.Config.ReloadModelAdapters(); err != nil {
-			return err
-		}
-		client, err = buildClients()
-		if err != nil {
-			return fmt.Errorf("cannot create provider client: %w", err)
-		}
-	}
-	effectiveLevel := normalizeReasoningLevel(client.ReasoningLevels(), level)
-	if level != "" && effectiveLevel != level {
-		return fmt.Errorf("reasoning level %q not supported by model %s", level, modelID)
-	}
-	client.ReasoningLevel = effectiveLevel
-	if a.Session != nil {
-		bindSessionIdentity(client, a.Session.Folder)
-	}
-	a.Provider = client
-	a.ModelID = modelID
-	a.ReasoningLevel = effectiveLevel
-	// The baseline and pending request describe the previous client's responses.
-	a.baseline = nil
-	a.compactionRequested = false
-	if a.Compactor != nil {
-		a.Compactor.Provider = client
-	}
-
+	a.activatePreparedModel(prepared, false)
 	return nil
 }
 

@@ -3357,3 +3357,53 @@ func TestSlashCommandsIncludeSecondOpinion(t *testing.T) {
 	}
 	t.Fatal("slashCommands missing /so")
 }
+
+func TestApplyModelChangeRefreshesPinnedBar(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.pinStatusBar()
+	if !c.barPinned {
+		t.Fatal("pinStatusBar() did not pin")
+	}
+	out.Reset()
+
+	c.ApplyModelChange(func() {
+		if err := c.Agent.SetModelLocal("test/other-model"); err != nil {
+			t.Errorf("SetModelLocal() error: %v", err)
+		}
+	})
+	if c.Agent.ModelID != "test/other-model" {
+		t.Fatalf("agent model = %q, want test/other-model", c.Agent.ModelID)
+	}
+	plain := stripANSICodes(out.String())
+	if !strings.Contains(plain, "test/other-model") {
+		t.Fatalf("pinned bar refresh missing new model: %q", plain)
+	}
+	if n := strings.Count(out.String(), "\x1b[24;1H"); n != 1 {
+		t.Fatalf("pinned bar painted %d times, want 1 refresh: %q", n, out.String())
+	}
+}
+
+func TestModelChangeFailureDoesNotRefreshPinnedBar(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.pinStatusBar()
+	out.Reset()
+
+	tool := c.Agent.Tools.Get("model_change")
+	if tool == nil {
+		t.Fatal("model_change tool not registered for console agent")
+	}
+	result := tool.Execute(context.Background(), json.RawMessage(`{"model":"test/nope"}`))
+	if !strings.HasPrefix(result, "error: ") {
+		t.Fatalf("failed selection result = %q, want error prefix", result)
+	}
+	// A failed selection never reaches commit, so ApplyModelChange is never
+	// invoked and nothing is repainted.
+	if out.Len() != 0 {
+		t.Fatalf("output after failed selection = %q, want no refresh", out.String())
+	}
+	if c.Agent.ModelID != "test/test-model" {
+		t.Fatalf("agent model = %q, want unchanged test/test-model", c.Agent.ModelID)
+	}
+}

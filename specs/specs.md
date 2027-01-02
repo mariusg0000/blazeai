@@ -9,7 +9,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## console
 
-- [~] [console/console.md](console/console.md) — Console transport: raw-mode line editor, commands, shortcuts, terminal title, pinned status bar, rendering, session resume, and secure prompts.
+- [X] [console/console.md](console/console.md) — Console transport: raw-mode line editor, commands, shortcuts, terminal title, pinned status bar, rendering, session resume, and secure prompts.
   Keywords: console, terminal, lineeditor, statusbar, shortcuts, commands, rendering, sudo, resume, title
 
 ## daemons
@@ -45,8 +45,8 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: anthropic, messages, replay, thinking, signatures, tooluse, streaming, usage, cache, maxtokens
 - [X] [providers/connect.md](providers/connect.md) — `/connect` flow for catalog, custom, and local model servers, with probing and verification.
   Keywords: connect, local, server, ollama, llamacpp, onboarding, firstrun, capabilities, context, verification
-- [X] [providers/model-roles.md](providers/model-roles.md) — Single default_model for main+compaction; optional worker_model/worker_reasoning for all workers (unset inherits parent); exec profile override.
-  Keywords: default_model, worker_model, worker_reasoning, models, default, worker, compaction, client, inheritance, reasoning, config, simplification
+- [X] [providers/model-roles.md](providers/model-roles.md) — Main and compaction model, worker inheritance from the manual pair, and worker overrides.
+  Keywords: default_model, worker_model, worker_reasoning, model, worker, compaction, client, inheritance, reasoning, configuration
 - [X] [providers/reasoning-levels.md](providers/reasoning-levels.md) — Declared reasoning levels, saved console pairs, cycling, and provider wire mapping.
   Keywords: reasoning, levels, effort, cycling, models, declaration, console, wire, dialects, reset
 - [X] [providers/timeouts.md](providers/timeouts.md) — Per-adapter idle timeout for slow self-hosted models.
@@ -60,13 +60,13 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: auto-update, releases, github, cascade, version, checksum, throttle, startup, goroutine, notices
 - [X] [runtime/background-jobs.md](runtime/background-jobs.md) — Background shell and worker jobs: launch, notifications, wake turns, jobs tool, console lanes, Telegram delivery.
   Keywords: background, jobs, notifications, wake, kill, shell, worker, lanes, concurrency, statusbar
-- [~] [runtime/core.md](runtime/core.md) — Main agent turn loop, explicit sudo approval, secret input, model switching, handler contract.
+- [X] [runtime/core.md](runtime/core.md) — Main agent turn loop, explicit sudo approval, secret input, model switching, handler contract.
   Keywords: runtime, turn, agent, loop, sudo, secrets, dispatch, handler, abort, models
 - [X] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: worker definitions, skills, resume, stdout result block, progress, exit codes.
   Keywords: exec, cli, headless, profiles, rules, worker, resume, stdout, progress, orchestrator
 - [X] [runtime/second-opinion.md](runtime/second-opinion.md) — Console `/so` second opinion: advisor model reviews the last exchange, may request a read-only followup from the main assistant, stores a binding final opinion in the session, and the main assistant then visibly acts on it.
   Keywords: advisor, second-opinion, opinion, slash, followup, marker, review, binding, console, exchange
-- [~] [runtime/worker.md](runtime/worker.md) — Worker delegation tool, skill-based specialized sub-agents, sub-sessions, turn budget, completion protocol, memory files.
+- [X] [runtime/worker.md](runtime/worker.md) — Worker delegation tool, skill-based specialized sub-agents, sub-sessions, turn budget, completion protocol, memory files.
   Keywords: worker, delegation, specialization, skills, subsession, resume, budget, memory, report, followup
 
 ## sessions
@@ -89,7 +89,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 - [X] [tools/images.md](tools/images.md) — Image input through read_file with resize bound, and Telegram photo delivery.
   Keywords: images, resize, jpeg, readfile, multimodal, telegram, photos, bound, parts, lowering
-- [~] [tools/tools.md](tools/tools.md) — Native tool registry, description files, shell tools, file tools, replace_block, safety.
-  Keywords: tools, registry, shell, readfile, writefile, replaceblock, descriptions, sudo, timeout, safety
+- [X] [tools/tools.md](tools/tools.md) — Native tool registry, descriptions, shell and file tools, and interactive model switching.
+  Keywords: tools, registry, shell, readfile, writefile, replaceblock, descriptions, sudo, timeout, model_change
 - [X] [tools/web.md](tools/web.md) — Native fetch and search tools, configurable search backend, and the /search command.
   Keywords: web, fetch, search, duckduckgo, brave, serper, html, extraction, backend, keys

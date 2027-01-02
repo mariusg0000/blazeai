@@ -10,7 +10,7 @@ Tool registry, description files, and the native tools. Worker delegation: [work
 
 ### [X] Registry and description files
 - `prompts/tools/<tool>.md`: `# <tool>`, the tool description, then `## <path> (<type>, required|optional)` sections (nested paths `a.b`, array items `a[].b`). Every property needs a section; a section without text sends the property without a description, for parameters whose name says enough. `tools.LoadDocs` parses them from the embedded prompts FS at agent creation (a format error fails creation: `cannot load tool descriptions: …`). `Docs.Definition` merges the texts into the schema keeping key and property order, and rejects a missing file or section, an unknown section, a type or required mismatch, or a description left in Go. `Registry` (`NewRegistry(docs)`; Register panics on a duplicate, nil docs, or a description mismatch, naming tool and file; Get, All sorted, Filter, Remove, Clone, `AllToOpenAI`).
-- Errors start with `error: `; arguments parse via `ParseToolCallArgs[T]`. `purpose` (one user-visible sentence stating why the call is needed, shown by transports, never truncated) is schema-required on every tool except `compact` (label `Compacting context`), `append_note` (`Note: <title>`), `load_skill` (`Skill: <name>`), and `worker_done` (display: `followup`, else its outcome, else its status); fallback display fields truncate at 50 characters.
+- Errors start with `error: `; arguments parse via `ParseToolCallArgs[T]`. `purpose` (one user-visible sentence stating why the call is needed, shown by transports, never truncated) is schema-required on every tool except `compact` (label `Compacting context`), `append_note` (`Note: <title>`), `load_skill` (`Skill: <name>`), `model_change` (exact model ID or `List favorites`), and `worker_done` (display: `followup`, else its outcome, else its status); fallback display fields truncate at 50 characters.
 - Base tools for main and worker children: shell, load_skill, replace_block, read_file, write_file, fetch, search, worker, compact ([web](web.md)); children drop `worker` and `load_skill` and gain `worker_done` and `append_note` ([worker](../runtime/worker.md), [notes](../sessions/notes.md)).
 Rationale: descriptions in Go files as single-line JSON were hard to read; one file per tool shows exactly what the model receives, and embedded files make any error a build-content defect worth failing on immediately.
 Sources: `internal/tools/tools.go`, `internal/tools/tool_docs.go`, `prompts/tools/`
@@ -36,9 +36,9 @@ Sources: `internal/tools/replace_block.go`
 - `worker`, `worker_done`, `append_note`: [worker](../runtime/worker.md), [notes](../sessions/notes.md).
 Sources: `internal/tools/skill_tools.go`, `internal/tools/compact_tool.go`, `internal/tools/worker_tools.go`
 
-### [ ] Model change
-Description: The interactive main tool lists eligible favorites when called without a model, selects a favorite by exact ID, or restores the manual pair with `user`. Skills define stage boundaries and recovery.
-Acceptance: Invalid requests do not change the active pair. No substitute is chosen.
+### [X] Model change
+`model_change` is available only to the console and Telegram main agents. Its only argument is the optional string `model`. With no argument, it lists distinct favorites in saved order, omitting unresolvable models and invalid saved efforts. Validation uses local configuration and catalog data, with no network checks. An exact favorite ID selects its saved pair. `user` restores the latest manual pair, even if it is not a favorite. Invalid requests return an error without selecting a substitute. See [activation timing](../runtime/core.md#x-volatile-main-model-selection).
+Sources: `internal/tools/model_change_tool.go`, `prompts/tools/model_change.md`, `internal/runtime/model_change.go`, `internal/runtime/runtime.go` (`NewAgent`)
 
 ## Constraints
 Secrets (API keys in `config.json` 0600, the context-scoped sudo password) never enter session JSON or prompts. See the [sudo approval boundary](../runtime/core.md#x-sudo-pipeline).
