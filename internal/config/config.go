@@ -339,6 +339,14 @@ func configPath() (string, error) {
 	return filepath.Join(home, "config", "config.json"), nil
 }
 
+// ConfigPath returns the absolute path to config.json under app home.
+//
+// WHAT:  Exposes the existing configPath resolution for callers that must name the file.
+// RETURNS: string — path to app_home/config/config.json; error if app home cannot be resolved.
+func ConfigPath() (string, error) {
+	return configPath()
+}
+
 func modelAdapterCatalogPath(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "model_adapters.json")
 }

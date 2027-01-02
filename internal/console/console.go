@@ -86,6 +86,7 @@ var slashCommands = []slashCmd{
 	{"/exit", "close session cleanly"},
 	{"/kill [n]", "kill background jobs"},
 	{"/so", "ask the advisor for a second opinion"},
+	{"/awake", "prevent automatic suspend"},
 }
 
 const defaultSpinnerFrameInterval = 120 * time.Millisecond
@@ -3676,6 +3677,11 @@ func (c *Console) handleCommand(input string) (bool, bool, error) {
 		return true, false, nil
 	case "/so":
 		return true, false, c.runSecondOpinionCommand(strings.TrimSpace(arg))
+	case "/awake":
+		if arg != "" {
+			return true, false, fmt.Errorf("usage: /awake")
+		}
+		return true, false, c.handleAwake()
 	default:
 		// Unknown slash command — pass to agent as normal message.
 		return false, false, nil

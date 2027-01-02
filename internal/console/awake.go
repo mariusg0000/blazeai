@@ -49,6 +49,17 @@ func (a *awakeController) snapshot() (enabled bool, script string) {
 	return a.enabled, a.script
 }
 
+// suspendAcquire disables acquiring new hooks without stopping a running one,
+// so a setup turn can run while a hook already covering background jobs keeps
+// running until activity reaches zero.
+//
+// WHAT:  Sets enabled=false only; script, hook, active, and failed are untouched.
+func (a *awakeController) suspendAcquire() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.enabled = false
+}
+
 // begin acquires one foreground activity slot, starting the hook first when
 // enabled and no hook is running. A recorded hook death is consumed and
 // returned instead of starting a new hook or counting the activity.

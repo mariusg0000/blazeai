@@ -29,16 +29,16 @@ Add `/awake` with `1. Enabled` and `2. Disabled`. Persist the state and hook scr
 - Change: Track foreground and background activity even while disabled. Acquire before the first protected activity starts; release after the last finishes or when disabled. Cover console wake turns and advisor calls. Never start a new protected activity without a ready hook. Surface a hook exit during active work and do not silently reacquire. Preserve running jobs when toggling protection off.
 - Cases: Foreground cancel; foreground-to-background handoff; overlapping jobs; enable while a job runs; disable during a job; cleanup on console exit; no changes in non-console activity.
 
-### [ ] 2. Add the selector, model setup, and help
+### [x] 2. Add the selector, model setup, and help
 - Acceptance: `/awake` offers two numbered choices, marks the active setting, and supports cancel without writes. Enable activates a verified hook, or starts model setup if the executable is missing. Disable preserves the path and drops the inhibitor without canceling work. Help explains setup and contains verified backend examples.
 - Specs: `specs/console/console.md`, sleep prevention; `specs/platform/config.md`, hook configuration.
 
-#### [ ] 2.1 Add console command and setup flow
+#### [x] 2.1 Add console command and setup flow
 - Area: `internal/console`; reuse the existing picker and cancellable turn path.
 - Change: Register `/awake` with no arguments. Persist explicit selection. On enable, test the executable or, if absent, start a model turn with fixed setup instructions to load `blazeai-help-config`, identify the local suspend manager, create and verify a local script, and record its absolute path with state `disabled`. Do not expose unrelated config or change its values. Reload only `awake`, verify the hook, then persist `enabled` and apply it live. Leave disabled on setup failure. Report invalid paths, permissions, and backend failures, not an alternative backend.
 - Cases: Choices and cancel; valid enable; disable and retained path; missing hook invokes setup once; successful setup applies live; partial setup and failed probe do not enable; background activity remains running.
 
-#### [ ] 2.2 Document and verify
+#### [x] 2.2 Document and verify
 - Area: `skills/blazeai-help-config.md`, approved specs, and index marks.
 - Change: Describe `/awake`, config, hook protocol, and local setup. Supply tested GNOME and logind examples only after verifying their contracts; document limits on manual suspend and unsupported environments. Do not change host power settings for tests.
 - Cases: Full build, formatting, vet, race tests, staticcheck, vulnerability check, and Linux arm64 cross-build; check the help instructions match the verified hooks.
