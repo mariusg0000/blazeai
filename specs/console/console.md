@@ -79,3 +79,8 @@ Sources: `internal/console/console.go` (`shortcutNextFavoriteModel`, `shortcutCy
 ### [X] Volatile switches in the status bar
 A successful automated switch refreshes the pinned bar with the active model and effort before the next provider call. A failed switch leaves the pair unchanged. Non-terminal output keeps the single status line after the turn.
 Sources: `internal/console/console.go` (`ApplyModelChange`, `buildStatusBar`), `internal/runtime/model_change.go` (`commitPendingModelChange`)
+
+### [ ] Sleep prevention
+Description: `/awake` stores an opt-in enabled or disabled state. A foreground hook process owns an operating-system inhibitor so automatic suspend stays disabled during foreground work and background jobs. Details and acceptance criteria: [sleep prevention](sleep-prevention.md).
+Acceptance: The command, config, setup flow, and activity lifecycle meet the [sleep prevention](sleep-prevention.md) contract.
+Sources: pending

@@ -45,5 +45,11 @@ Config `terminal_width` (default 100, min 40) caps the console wrap width; effec
 Sources: `internal/config/config.go` (`Config.TerminalWidth`, `Default`, `Validate`), `skills/blazeai-help-config.md`
 
 ### [X] Advisor model configuration
+
+### [ ] Sleep prevention hook configuration
+Description: Optional `awake.state` is `enabled` or `disabled`; `awake.script` is an absolute executable path. `enabled` requires a script path; `disabled` may omit it but preserves a saved path. The application checks the file and process when using it, not by substituting a backend.
+Acceptance: Omission leaves behavior unchanged; valid states and paths round trip; invalid state, relative paths, and enabled without a script fail validation.
+Sources: pending
+
 Optional `advisor_model` and `advisor_reasoning`: `advisor_reasoning` without `advisor_model` is an error; the model must be a valid `provider/model` reference resolving through a user adapter or the validated catalog; a set reasoning level must be declared by that model. Empty reasoning means the model's default level. Both fields unset means the advisor is not configured, and `/so` then errors without storing anything ([second opinion](../runtime/second-opinion.md)).
 Sources: `internal/config/config.go` (`validateModelReferences`), `skills/blazeai-help-config.md`

@@ -1,39 +1,44 @@
-# Session model switching
+# Console sleep prevention hook
 
 ## Request
-Let the main agent switch model and reasoning effort for skill stages. Keep worker selections independent. Save manual selections and favorite efforts separately. Keep prompts and tool schemas compact. Pilot in the coding skill.
+Add `/awake` with `1. Enabled` and `2. Disabled`. Persist the state and hook script path. When enabling with no script, send setup instructions to the model to load BlazeAI Help, create a machine-specific script, and record its path. Start implementation.
 
 ## Decisions
-- Track the manual pair, each favorite pair, and the active pair separately. Manual changes persist, including an effort change on a temporarily active model; automated changes never persist the selection.
-- Keep the existing ordered favorite IDs and store optional efforts separately. An absent effort means the adapter default, not a substitution for an invalid explicit effort.
-- Restrict tool selections to favorites, except the reserved `user` value, which restores the manual pair. Never substitute automatically.
-- Keep the user-selected model for architecture, `task.md`, and the approval wait; do not force Sol for planning. After approval, use Ember for implementation, fixes and commits, and Sol for review. Restore `user` after the final commit across all tasks. Do not change the coding worker or its configured model.
+- Run one foreground hook process per active interval. The hook owns an OS inhibitor, signals readiness on stdout, and releases on stdin EOF. Separate start/stop scripts could leave power settings changed after a crash.
+- Use an explicit executable path. Do not select, substitute, or guess a desktop backend in the application. No configured hook means no change to default behavior.
+- Scope to the local console: count main turns, wake turns, second opinions, and actual background job lifetime. Synchronous tools and child work inherit the enclosing activity; do not extend protection to standalone headless modes, daemons, or Telegram.
+- Let the model create the local script and record its path with state `disabled`. Let the command verify the hook and enable it only after successful setup; reload only the sleep-prevention setting into the live console.
 
 ## Tasks
-### [X] 1. Persist manual and favorite pairs
-- Acceptance: Restart restores the console manual model and effort. Favorite cycling applies the saved pair, `Ctrl+F` updates it without reordering, and effort cycling never rewrites the favorite. Invalid pairs do not change the active or saved selection.
-- Specs: `specs/providers/reasoning-levels.md`, `specs/console/console.md`.
+### [ ] 1. Add the sleep-prevention hook and activity lifecycle
+- Acceptance: A valid enabled hook starts before work. Overlapping foreground and background activities share it; idle and disable close it. Missing, invalid, unready, or failed hooks produce actionable errors rather than claiming protection. Omitted setting leaves behavior unchanged.
+- Specs: `specs/console/console.md`, sleep prevention; `specs/platform/config.md`, hook configuration.
 
-#### [X] 1.1 Store and apply pairs
-- Area: `internal/config/config.go`, `internal/runtime/runtime.go`, `internal/console/console.go`; existing selection tests.
-- Change: Add optional persisted default effort and favorite efforts keyed by ID. Load the console startup pair and preserve the current default behavior for entries with no explicit effort. Validate explicit effort before activating a pair. Persist manual console model and effort together. Apply saved effort when selecting a favorite, including through `/model`; non-favorites use the adapter default. Keep Telegram manual selection instance-scoped as it is today.
-- Cases: Existing config loads unchanged; explicit unsupported effort is rejected; restart restores the pair; `Ctrl+F` overwrites an existing effort without duplicating or moving the ID; `Ctrl+R` also removes the associated effort.
+#### [ ] 1.1 Store and validate configuration [parallel-safe with 1.2]
+- Area: `internal/config`; follow existing config validation and atomic persistence.
+- Change: Optional `awake` object with `state` (`enabled` or `disabled`) and `script` (absolute executable path; optional only when disabled). Validate syntax on config load and save; check actual file and execution when starting the hook so `/awake` can repair a deleted script.
+- Cases: Omitted object; disabled without script; disabled with saved path; enabled with absolute path; invalid state, relative path, and enabled without path; round trip.
 
-### [X] 2. Add volatile main-session switching
-- Acceptance: The tool lists eligible favorites, applies an eligible pair for the next LLM call without persistence, or restores the manual pair with `user`. Failed switches preserve the active pair. Workers have no tool and never inherit the temporary pair. The console bar shows the effective pair.
-- Specs: `specs/runtime/core.md`, `specs/runtime/worker.md`, `specs/tools/tools.md`, `specs/console/console.md`, `specs/providers/model-roles.md`.
+#### [ ] 1.2 Implement hook process lifecycle [parallel-safe with 1.1]
+- Area: console hook process and focused tests, independent of config and runtime types.
+- Change: Execute the absolute script directly without a shell or arguments. Require `READY` as the first stdout line after acquisition, within five seconds. Keep stdin open while active; close it to release. Require release within five seconds, terminate and reap an unresponsive hook, and surface startup, unexpected exit, and cleanup errors. Keep diagnostics bounded. The hook must run in the foreground, own the inhibitor, and clean it up on EOF or process termination; do not change power settings.
+- Cases: Ready and EOF cleanup; missing executable; startup failure; invalid line; startup timeout; unexpected exit after readiness; unresponsive shutdown.
 
-#### [X] 2.1 Switch and display the active pair
-- Area: `internal/runtime/runtime.go`, `internal/runtime/agent_orchestration.go`, `internal/tools/`, `prompts/tools/`, console status bar and transport model selection integration.
-- Change: Add `model_change` with one optional string, `model`. Omitted lists resolvable favorites with valid saved efforts; no network health probes. An exact favorite ID switches the active pair; `user` restores the latest manual pair even if it is not a favorite. Apply switches at the tool batch boundary, before the next LLM request; preserve paired tool history and existing portable replay. Retain the manual pair for worker inheritance, with all configured and named worker overrides unchanged. Register only for interactive main sessions. Refresh the console bar on a successful switch; show `default` when the model declares selectable effort but none is set.
-- Cases: List is read-only; retired and invalid targets cannot be selected; successful switches update both fields without a config write; errors leave both unchanged; subsequent streaming uses the selected provider; background and foreground workers cannot invoke the tool and inherit manual values where applicable.
-- Fixed: No new global prompt instructions. Keep tool description, schema, and replies compact.
+#### [ ] 1.3 Bind activity to hook lifetime
+- Area: console run wrapper and runtime background job lifecycle; do not edit the command selector.
+- Change: Track foreground and background activity even while disabled. Acquire before the first protected activity starts; release after the last finishes or when disabled. Cover console wake turns and advisor calls. Never start a new protected activity without a ready hook. Surface a hook exit during active work and do not silently reacquire. Preserve running jobs when toggling protection off.
+- Cases: Foreground cancel; foreground-to-background handoff; overlapping jobs; enable while a job runs; disable during a job; cleanup on console exit; no changes in non-console activity.
 
-### [X] 3. Encode the coding pilot and verify the feature
-- Acceptance: The user-selected model handles architecture, `task.md`, and the approval wait. After approval Ember implements, fixes, and makes all commits, including the initial plan commit; Sol reviews. Repeat as needed. Switch back to Ember before committing after review, even without fixes. Restore `user` after the final commit. A failed switch blocks the stage until the user chooses a replacement.
-- Specs: `specs/tools/tools.md` and affected runtime and console sections above.
+### [ ] 2. Add the selector, model setup, and help
+- Acceptance: `/awake` offers two numbered choices, marks the active setting, and supports cancel without writes. Enable activates a verified hook, or starts model setup if the executable is missing. Disable preserves the path and drops the inhibitor without canceling work. Help explains setup and contains verified backend examples.
+- Specs: `specs/console/console.md`, sleep prevention; `specs/platform/config.md`, hook configuration.
 
-#### [X] 3.1 Update skill instructions and verify end to end
-- Area: `skills/skill-crud.md`, `/home/marius/blazeai/skills/coding-refactor-fix-implement-software/skill.md`, relevant runtime, config, console, and tool tests.
-- Change: Add concise skill-authoring rules for model stages and resumption. Pilot with favorite IDs `openai-gpt/gpt-6.2-sol` and `commandcode/meta/muse-ember-1.1`; leave worker settings untouched. Use existing skill loading; the latest loaded version governs after an authorized edit. Do not publish or deploy.
-- Cases: Planning never switches the model; approval switches to Ember before the plan commit; a failed switch to Sol blocks review on Ember; replacement resumes review without repeating implementation; successful review without fixes still switches to Ember for commit; only the final commit restores `user`. Keep tools and prompts concise. Run repository build, formatter check, vet, race tests, and pinned staticcheck.
+#### [ ] 2.1 Add console command and setup flow
+- Area: `internal/console`; reuse the existing picker and cancellable turn path.
+- Change: Register `/awake` with no arguments. Persist explicit selection. On enable, test the executable or, if absent, start a model turn with fixed setup instructions to load `blazeai-help-config`, identify the local suspend manager, create and verify a local script, and record its absolute path with state `disabled`. Do not expose unrelated config or change its values. Reload only `awake`, verify the hook, then persist `enabled` and apply it live. Leave disabled on setup failure. Report invalid paths, permissions, and backend failures, not an alternative backend.
+- Cases: Choices and cancel; valid enable; disable and retained path; missing hook invokes setup once; successful setup applies live; partial setup and failed probe do not enable; background activity remains running.
+
+#### [ ] 2.2 Document and verify
+- Area: `skills/blazeai-help-config.md`, approved specs, and index marks.
+- Change: Describe `/awake`, config, hook protocol, and local setup. Supply tested GNOME and logind examples only after verifying their contracts; document limits on manual suspend and unsupported environments. Do not change host power settings for tests.
+- Cases: Full build, formatting, vet, race tests, staticcheck, vulnerability check, and Linux arm64 cross-build; check the help instructions match the verified hooks.

@@ -9,7 +9,9 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## console
 
-- [X] [console/console.md](console/console.md) — Console transport: raw-mode line editor, commands, shortcuts, terminal title, pinned status bar, rendering, session resume, and secure prompts.
+- [~] [console/console.md](console/console.md) — Console transport: raw-mode line editor, commands, shortcuts, terminal title, pinned status bar, rendering, session resume, and secure prompts.
+- [ ] [console/sleep-prevention.md](console/sleep-prevention.md) — Console sleep prevention hook, enabled state, and activity-owned inhibitor lifetime.
+  Keywords: awake, sleep, suspend, inhibitor, hook, script, background, jobs, console, enabled
   Keywords: console, terminal, lineeditor, statusbar, shortcuts, commands, rendering, sudo, resume, title
 
 ## daemons
@@ -23,7 +25,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: architecture, startup, packages, dependencies, dataflow, transports, flags, build, versioning, release
 - [X] [platform/atomic-writes.md](platform/atomic-writes.md) — Atomic temp-file write helper and the state files that use it.
   Keywords: atomic, write, rename, fsync, persistence, tempfile, permissions, durability, state, crash
-- [X] [platform/config.md](platform/config.md) — App home bootstrap, config files, validation, first-run setup, OAuth authorization command.
+- [~] [platform/config.md](platform/config.md) — App home bootstrap, config files, validation, first-run setup, OAuth authorization command.
   Keywords: config, bootstrap, apphome, validation, firstrun, providers, adapters, default_model, oauth, project
 - [X] [platform/linux-only.md](platform/linux-only.md) — Linux-only runtime, shell chain, build and release targets.
   Keywords: linux, platform, shell, detection, release, targets, bash, osinfo, unsupported, archives
