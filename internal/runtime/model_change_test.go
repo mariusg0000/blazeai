@@ -53,7 +53,7 @@ func TestModelChangeListsEligibleFavorites(t *testing.T) {
 	providerBefore := agent.Provider
 	modelBefore := agent.ModelID
 
-	out := tool.Execute(context.Background(), json.RawMessage(`{}`))
+	out := tool.Execute(context.Background(), json.RawMessage(`{"purpose":"list favorites"}`))
 	if out != "test/reasoning-b high\ntest/reasoning-a low" {
 		t.Fatalf("listing = %q, want ordered deduped eligible IDs only", out)
 	}
@@ -73,7 +73,7 @@ func TestModelChangeListsNoEligibleFavorites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent() error: %v", err)
 	}
-	out := modelChangeTool(t, agent).Execute(context.Background(), json.RawMessage(`{}`))
+	out := modelChangeTool(t, agent).Execute(context.Background(), json.RawMessage(`{"purpose":"list favorites"}`))
 	if out != "No eligible favorites." {
 		t.Fatalf("listing = %q, want %q", out, "No eligible favorites.")
 	}
@@ -91,7 +91,7 @@ func TestModelChangeQueueRejectAndCommit(t *testing.T) {
 	providerBefore := agent.Provider
 
 	// Non-favorite is rejected without queueing or touching state.
-	out := tool.Execute(context.Background(), json.RawMessage(`{"model":"test/plain"}`))
+	out := tool.Execute(context.Background(), json.RawMessage(`{"model":"test/plain","purpose":"switch model"}`))
 	if out != "error: not a favorite: test/plain" {
 		t.Fatalf("non-favorite = %q, want not-a-favorite error", out)
 	}
@@ -100,7 +100,7 @@ func TestModelChangeQueueRejectAndCommit(t *testing.T) {
 	}
 
 	// Valid favorite queues with the saved effort; active pair unchanged.
-	out = tool.Execute(context.Background(), json.RawMessage(`{"model":"test/reasoning-b"}`))
+	out = tool.Execute(context.Background(), json.RawMessage(`{"model":"test/reasoning-b","purpose":"switch model"}`))
 	if out != "Next: test/reasoning-b high" {
 		t.Fatalf("queue = %q, want Next pair", out)
 	}
@@ -112,11 +112,11 @@ func TestModelChangeQueueRejectAndCommit(t *testing.T) {
 	}
 
 	// A second selection in the same batch is rejected; listing stays read-only.
-	out = tool.Execute(context.Background(), json.RawMessage(`{"model":"test/reasoning-b"}`))
+	out = tool.Execute(context.Background(), json.RawMessage(`{"model":"test/reasoning-b","purpose":"switch model"}`))
 	if out != "error: model switch already queued" {
 		t.Fatalf("second selection = %q, want already-queued error", out)
 	}
-	out = tool.Execute(context.Background(), json.RawMessage(`{}`))
+	out = tool.Execute(context.Background(), json.RawMessage(`{"purpose":"list favorites"}`))
 	if out != "test/reasoning-b high" {
 		t.Fatalf("listing while queued = %q, want listing", out)
 	}
@@ -155,7 +155,7 @@ func TestModelChangeFailedPrepareLeavesStateUntouched(t *testing.T) {
 		t.Fatalf("NewAgent() error: %v", err)
 	}
 	providerBefore := agent.Provider
-	out := modelChangeTool(t, agent).Execute(context.Background(), json.RawMessage(`{"model":"test/reasoning-a"}`))
+	out := modelChangeTool(t, agent).Execute(context.Background(), json.RawMessage(`{"model":"test/reasoning-a","purpose":"switch model"}`))
 	if !strings.HasPrefix(out, "error: ") || !strings.Contains(out, "bogus") {
 		t.Fatalf("failed prepare = %q, want propagated error with prefix", out)
 	}
@@ -325,7 +325,7 @@ func TestModelChangeSwitchBeforeNextStream(t *testing.T) {
 		mu.Lock()
 		chatModels = append(chatModels, payload.Model)
 		mu.Unlock()
-		writeSSEToolCall(w, "call_1", "model_change", `{"model":"other/responses-model"}`)
+		writeSSEToolCall(w, "call_1", "model_change", `{"model":"other/responses-model","purpose":"switch model"}`)
 	})
 	agent, _, server := setupAgent(t, handler)
 	defer server.Close()
@@ -486,7 +486,7 @@ func (h *cancelOnUnknownHandler) OnToolResult(name, result string) {
 func TestModelChangeCancelledBatchDoesNotCommit(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeSSEToolCalls(w, [][3]string{
-			{"call_1", "model_change", `{"model":"test/other-model"}`},
+			{"call_1", "model_change", `{"model":"test/other-model","purpose":"switch model"}`},
 			{"call_2", "nope_tool", `{}`},
 		})
 	})

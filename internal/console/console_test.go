@@ -3394,7 +3394,7 @@ func TestModelChangeFailureDoesNotRefreshPinnedBar(t *testing.T) {
 	if tool == nil {
 		t.Fatal("model_change tool not registered for console agent")
 	}
-	result := tool.Execute(context.Background(), json.RawMessage(`{"model":"test/nope"}`))
+	result := tool.Execute(context.Background(), json.RawMessage(`{"model":"test/nope","purpose":"switch model"}`))
 	if !strings.HasPrefix(result, "error: ") {
 		t.Fatalf("failed selection result = %q, want error prefix", result)
 	}
