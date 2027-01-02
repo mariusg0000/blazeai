@@ -289,6 +289,7 @@ func (c *Console) startWakeWatcher(ed *LineEditor) func() {
 // HOW:   No extra blank line: finishTurn already leaves one, and the editor's cleared frame
 // (ErrWake) leaves the cursor on the row the notices take.
 func (c *Console) runWakeTurn() {
+	c.setTerminalTitle(true)
 	c.resetTurnState()
 	c.pinStatusBar()
 

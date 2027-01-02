@@ -191,6 +191,11 @@ type Console struct {
 	// the turn and only the main loop applies it after the turn, so it needs
 	// no lock.
 	pendingContextDelta int
+
+	// titleEnabled/titleText track the terminal title (see title.go). Only
+	// the main console loop goroutine writes them.
+	titleEnabled bool
+	titleText    string
 }
 
 // NewConsole creates a Console for terminal interaction.
@@ -2962,6 +2967,9 @@ func (c *Console) Run() error {
 // WHY:   LineEditor owns cursor movement, redraw, history, bracketed paste, and multiline display.
 // HOW:   Enter accepts the buffer; pasted newlines remain inside it.
 func (c *Console) runTTY() error {
+	outFile, _ := c.Out.(*os.File)
+	c.beginTerminalTitle(os.Stdin, outFile, os.Getenv("TERM"))
+	defer c.endTerminalTitle()
 	editor := NewLineEditor(c.Out, os.Stdin, func() string { return userPrompt })
 	editor.SetSubmitStyle(c.userText)
 	editor.SetSubmitWidth(c.proseWidth)
@@ -2989,6 +2997,7 @@ func (c *Console) runTTY() error {
 			c.runWakeTurn()
 			continue
 		}
+		c.setTerminalTitle(false)
 		c.refreshContextMax()
 		c.editor.SetHeader(c.userRule())
 		line, err := c.editor.ReadLine(context.Background())
@@ -3042,6 +3051,7 @@ func (c *Console) runTTY() error {
 			}
 		}
 
+		c.setTerminalTitle(true)
 		c.startUserTurn()
 		c.resetTurnState()
 		c.pinStatusBar()
@@ -3415,6 +3425,7 @@ func (c *Console) runOpinionAct() error {
 // (see runSecondOpinion and runOpinionAct).
 // RETURNS: the first error encountered, in that order.
 func (c *Console) runSecondOpinionCommand(request string) error {
+	c.setTerminalTitle(true)
 	c.resetTurnState()
 	c.pinStatusBar()
 	defer c.finishStatusBar()

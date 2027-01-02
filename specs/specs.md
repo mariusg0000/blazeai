@@ -9,8 +9,8 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 ## console
 
-- [X] [console/console.md](console/console.md) — Console transport: raw-mode line editor, slash commands, shortcuts, pinned status bar, rendering, session resume, sudo and secret prompts.
-  Keywords: console, terminal, lineeditor, statusbar, shortcuts, slash, rendering, sudo, resume, width
+- [X] [console/console.md](console/console.md) — Console transport: raw-mode line editor, commands, shortcuts, terminal title, pinned status bar, rendering, session resume, and secure prompts.
+  Keywords: console, terminal, lineeditor, statusbar, shortcuts, commands, rendering, sudo, resume, title
 
 ## daemons
 
