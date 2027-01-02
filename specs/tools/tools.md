@@ -36,5 +36,9 @@ Sources: `internal/tools/replace_block.go`
 - `worker`, `worker_done`, `append_note`: [worker](../runtime/worker.md), [notes](../sessions/notes.md).
 Sources: `internal/tools/skill_tools.go`, `internal/tools/compact_tool.go`, `internal/tools/worker_tools.go`
 
+### [ ] Model change
+Description: The interactive main tool lists eligible favorites when called without a model, selects a favorite by exact ID, or restores the manual pair with `user`. Skills define stage boundaries and recovery.
+Acceptance: Invalid requests do not change the active pair. No substitute is chosen.
+
 ## Constraints
 Secrets (API keys in `config.json` 0600, the context-scoped sudo password) never enter session JSON or prompts. See the [sudo approval boundary](../runtime/core.md#x-sudo-pipeline).

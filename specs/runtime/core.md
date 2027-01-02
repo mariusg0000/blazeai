@@ -41,3 +41,7 @@ Sources: `internal/runtime/runtime.go`
 ### [X] Handler contract
 `Handler`: `OnContent`, `OnToolCall`, `OnToolResult`, `OnUsage`, `OnSystem`, `OnMaintenanceCall`, `OnMaintenanceResult`, `RequestSudoApproval` (approved, password), `RequestSecret` (value). Optional extensions by type assertion: `StreamPhaseHandler.OnStreamPhase` (connecting, waiting_first_event, hidden_reasoning, streaming) and `AgentActivityHandler.OnAgentActivity`. Sequence: content chunks during the stream; per tool call `OnToolCall` → execute → `OnToolResult`; `OnUsage` once per LLM response; `OnMaintenance*` for internal operations such as OAuth refresh.
 Sources: `internal/runtime/runtime.go`
+
+### [ ] Volatile main model selection
+Description: Interactive main sessions can select a favorite model and effort or restore the user selection without persisting the change.
+Acceptance: A successful switch takes effect before the next provider call. Failure leaves the previous pair active.

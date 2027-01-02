@@ -52,3 +52,7 @@ Sources: `internal/runtime/runtime.go`
 - After compaction, the synthetic summary message ends with a runtime-generated memory files list ([compaction](../sessions/compaction.md)).
 Rationale: contexts are small (24–40k); an inline report costs hundreds to thousands of tokens, while status plus outcome lets the main agent decide without reading. Details stay on disk, so compaction loses nothing, and the runtime writes the file to guarantee path and name. The number prefix makes names unique and recency visible and allows short `M<n>` references.
 Sources: `internal/runtime/agent_orchestration.go`, `internal/tools/worker_tools.go`
+
+### [ ] Inherit the manual selection
+Description: Workers do not expose the model switching tool. Inheritance uses the parent manual selection, not its temporary selection. Configured overrides retain priority.
+Acceptance: A worker launched while the parent uses a temporary model still inherits the manual model and effort unless overridden.

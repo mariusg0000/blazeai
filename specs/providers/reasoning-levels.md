@@ -36,6 +36,10 @@ Sources: `internal/console/console.go`
 One default model (`default_model`) and one provider client per agent; the compactor uses the same client, so summarization runs on the current model with the interactive level. `applyModel` rebuilds the client for both `Agent.Provider` and `Compactor.Provider` ([default model](model-roles.md)).
 Sources: `internal/runtime/runtime.go`, `internal/compaction/compaction.go`
 
+### [ ] Persist model and effort pairs
+Description: Save the console manual model and effort together. Save favorite effort independently. An omitted effort means the adapter default.
+Acceptance: Startup restores the manual pair. Favorite cycling applies the saved favorite effort. An unsupported explicit effort does not replace the active selection.
+
 ## Constraints
 - An undeclared requested level is silently normalized to the empty default when the agent is created or the model applied (approved reset-on-invalid behavior).
 - Each Ctrl+] rebuilds the provider client via `applyModel` (prompt-cache key, Responses identity, raw capture, OAuth handling); heavier than a value update, consistent with model switching.
