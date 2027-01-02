@@ -254,7 +254,7 @@ func (c *Console) startSpinnerLocked(label string, timeout time.Duration) {
 func (c *Console) setStatusPhaseLocked(label, tool string, timeout time.Duration) {
 	phase := label
 	switch label {
-	case "Connect", "Wait", "Think", "Working", "Tool", "Ready":
+	case "Connect", "Wait", "Think", "Working", "Tool", "Ready", "Prepare tool":
 	default:
 		phase = "Working"
 	}
@@ -467,6 +467,13 @@ func (c *Console) buildStatusBar() string {
 	if reasoning != "" {
 		fixed += 3 + visibleWidth([]rune(reasoning))
 	}
+	prepareTool := c.barPinned && c.statusPhase == "Prepare tool"
+	if prepareTool {
+		fixed += 3 + visibleWidth([]rune("Prepare tool"))
+		if fixed > width {
+			return c.color(colorDim, cutDisplay("Prepare tool", width))
+		}
+	}
 	budget := width - fixed
 	if budget < 0 {
 		budget = 0
@@ -511,6 +518,9 @@ func (c *Console) buildStatusBar() string {
 
 	var b strings.Builder
 	dot := colorDim + " · " + colorReset
+	if prepareTool {
+		b.WriteString(colorDim + "Prepare tool" + colorReset + dot)
+	}
 	b.WriteString(colorFgGreen + model + colorReset)
 	if reasoning != "" {
 		b.WriteString(dot + colorFgYellow + reasoning + colorReset)
@@ -1505,6 +1515,14 @@ func (c *Console) OnStreamPhase(phase provider.StreamPhase, timeout time.Duratio
 		c.setStatusPhaseLocked("Think", "", timeout)
 	case provider.PhaseStreaming:
 		c.setStatusPhaseLocked("Working", "", timeout)
+	case provider.PhaseToolPreparing:
+		c.stopSpinnerLocked()
+		c.closeOutputLine()
+		if c.barPinned {
+			c.setStatusPhaseLocked("Prepare tool", "", timeout)
+		} else {
+			c.startSpinnerLocked("Prepare tool", timeout)
+		}
 	}
 }
 

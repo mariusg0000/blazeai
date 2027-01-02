@@ -765,6 +765,147 @@ func TestOnStreamPhaseUsesEventTimeout(t *testing.T) {
 	}
 }
 
+// TestOnStreamPhaseToolPreparingFlushesPendingText verifies tool preparation closes the
+// unfinished streamed line, marks the Prepare tool status, and prints no tool line yet;
+// dispatch and result then keep the existing layout.
+func TestOnStreamPhaseToolPreparingFlushesPendingText(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.spinnerInterval = time.Hour
+	c.OnContent("checking files")
+	before := time.Now()
+	c.OnStreamPhase(provider.PhaseToolPreparing, 180*time.Second)
+
+	if c.statusPhase != "Prepare tool" {
+		t.Fatalf("status phase = %q, want Prepare tool", c.statusPhase)
+	}
+	if remaining := c.statusDeadline.Sub(before); remaining < 179*time.Second || remaining > 181*time.Second {
+		t.Fatalf("Prepare tool deadline in %s, want about 180s", remaining)
+	}
+	plain := stripANSICodes(out.String())
+	if !strings.Contains(plain, "checking files\n") {
+		t.Fatalf("pending text not flushed before tool activity: %q", plain)
+	}
+	if strings.Contains(plain, "▸") || strings.Contains(plain, "✓") {
+		t.Fatalf("tool preparing must not print tool purpose or success: %q", plain)
+	}
+
+	c.OnToolCall("shell", "inspect package.json scripts")
+	c.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
+	c.stopSpinner()
+	plain = stripANSICodes(out.String())
+	if !strings.Contains(plain, "▸ inspect package.json scripts … ✓") {
+		t.Fatalf("tool line after dispatch unexpected: %q", plain)
+	}
+	if strings.Index(plain, "checking files") > strings.Index(plain, "▸ inspect") {
+		t.Fatalf("flushed text should precede tool activity: %q", plain)
+	}
+}
+
+// TestOnStreamPhaseToolPreparingPinnedBar verifies the pinned bar renders Prepare tool on
+// the last row after the pending streamed text flushes, with no tool purpose or success yet;
+// dispatch repaints the bar without the indicator and prints the separate tool row.
+func TestOnStreamPhaseToolPreparingPinnedBar(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	if !c.barPinned {
+		t.Fatal("bar not pinned")
+	}
+	c.OnContent("checking files")
+	out.Reset()
+	before := time.Now()
+	c.OnStreamPhase(provider.PhaseToolPreparing, 180*time.Second)
+
+	if c.statusPhase != "Prepare tool" {
+		t.Fatalf("status phase = %q, want Prepare tool", c.statusPhase)
+	}
+	if remaining := c.statusDeadline.Sub(before); remaining < 179*time.Second || remaining > 181*time.Second {
+		t.Fatalf("Prepare tool deadline in %s, want about 180s", remaining)
+	}
+	raw := out.String()
+	plain := stripANSICodes(raw)
+	// Streaming already emitted "checking"; the held last word flushes here.
+	if !strings.Contains(plain, " files\n") {
+		t.Fatalf("pending text not flushed before tool preparation: %q", plain)
+	}
+	rowIdx := strings.Index(raw, "\x1b[24;1H")
+	if rowIdx < 0 {
+		t.Fatalf("phase repaint missing pinned last row: %q", raw)
+	}
+	if idx := strings.Index(raw, " files"); idx < 0 || idx > rowIdx {
+		t.Fatalf("flushed text must precede pinned repaint: %q", raw)
+	}
+	if !strings.Contains(raw[rowIdx:], "Prepare tool") {
+		t.Fatalf("pinned row missing Prepare tool after flush: %q", raw)
+	}
+	if strings.Contains(plain, "▸") || strings.Contains(plain, "✓") {
+		t.Fatalf("tool preparing must not print tool purpose or success: %q", plain)
+	}
+
+	c.terminalWidthFn = func() int { return 50 }
+	plainBar := stripANSICodes(c.buildStatusBar())
+	if !strings.HasPrefix(plainBar, "Prepare tool · ") {
+		t.Fatalf("tight pinned bar must keep Prepare tool first: %q", plainBar)
+	}
+	if got := visibleWidth([]rune(plainBar)); got > 49 {
+		t.Fatalf("tight pinned bar width = %d, want <= 49: %q", got, plainBar)
+	}
+	for _, tc := range []struct {
+		terminal int
+		want     string
+	}{
+		{25, "Prepare tool"},
+		{8, "Prepare"},
+	} {
+		c.terminalWidthFn = func() int { return tc.terminal }
+		plainBar = stripANSICodes(c.buildStatusBar())
+		if plainBar != tc.want {
+			t.Fatalf("width %d: indicator-only bar = %q, want %q", tc.terminal, plainBar, tc.want)
+		}
+		if got := visibleWidth([]rune(plainBar)); got > tc.terminal-1 {
+			t.Fatalf("width %d: bar width = %d, want <= %d: %q", tc.terminal, got, tc.terminal-1, plainBar)
+		}
+	}
+	c.terminalWidthFn = nil
+
+	out.Reset()
+	c.OnToolCall("shell", "inspect package.json scripts")
+	raw = out.String()
+	plain = stripANSICodes(raw)
+	if !strings.Contains(raw, "\x1b[24;1H") {
+		t.Fatalf("dispatch missing pinned bar repaint: %q", raw)
+	}
+	if strings.Contains(plain, "Prepare tool") {
+		t.Fatalf("dispatch repaint must clear the Prepare tool indicator: %q", plain)
+	}
+	if !strings.Contains(plain, "▸ inspect package.json scripts …") || strings.Contains(plain, "✓") {
+		t.Fatalf("dispatch row unexpected before completion: %q", plain)
+	}
+
+	c.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
+	c.stopSpinner()
+	plain = stripANSICodes(out.String())
+	if !strings.Contains(plain, "▸ inspect package.json scripts … ✓") {
+		t.Fatalf("tool line after completion unexpected: %q", plain)
+	}
+	if strings.Contains(plain, "Prepare tool") {
+		t.Fatalf("Prepare tool indicator leaked past dispatch: %q", plain)
+	}
+
+	out.Reset()
+	c.finishStatusBar()
+	if c.barPinned {
+		t.Fatal("finish left the bar pinned")
+	}
+	if got := out.String(); got != statusUnpinSequence(24, 1) {
+		t.Fatalf("finish output = %q, want unpin sequence only", got)
+	}
+	if plain := stripANSICodes(c.buildStatusBar()); strings.Contains(plain, "Prepare tool") {
+		t.Fatalf("indicator leaked into unpinned bar: %q", plain)
+	}
+}
+
 // TestOnToolRoundTripAfterContent verifies content, tool call, and CTX on result line.
 func TestOnToolRoundTripAfterContent(t *testing.T) {
 	c, out := newConsole(mockAgent(t))

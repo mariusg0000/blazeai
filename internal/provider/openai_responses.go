@@ -500,6 +500,7 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 	toolOrder := make([]string, 0)
 	seenFirstEvent := false
 	hiddenReasoningStarted := false
+	toolPreparingStarted := false
 	type scanResult struct {
 		line string
 		err  error
@@ -601,6 +602,12 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 					result.ResponsesItems = append(result.ResponsesItems, append(json.RawMessage(nil), event.ItemRaw...))
 				}
 				if event.Item.Type == "function_call" {
+					if !toolPreparingStarted {
+						toolPreparingStarted = true
+						if onPhase != nil {
+							onPhase(PhaseToolPreparing)
+						}
+					}
 					key := event.Item.ID
 					if key == "" {
 						key = event.Item.CallID
@@ -622,6 +629,12 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 					}
 				}
 			case "response.function_call_arguments.delta":
+				if !toolPreparingStarted {
+					toolPreparingStarted = true
+					if onPhase != nil {
+						onPhase(PhaseToolPreparing)
+					}
+				}
 				call := toolCalls[event.ItemID]
 				if call == nil {
 					call = &tools.ToolCall{}
@@ -630,6 +643,12 @@ func parseChatGPTSSE(ctx context.Context, reader io.ReadCloser, onContent func(s
 				}
 				call.Arguments = append(call.Arguments, []byte(event.Delta)...)
 			case "response.function_call_arguments.done":
+				if !toolPreparingStarted {
+					toolPreparingStarted = true
+					if onPhase != nil {
+						onPhase(PhaseToolPreparing)
+					}
+				}
 				call := toolCalls[event.ItemID]
 				if call != nil && event.Arguments != "" {
 					call.Arguments = json.RawMessage(event.Arguments)

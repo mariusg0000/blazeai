@@ -228,6 +228,7 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 	var usage anthropicUsage
 	var stopReason string
 	started := false
+	toolPreparingStarted := false
 	idle := time.NewTimer(idleTimeout)
 	defer idle.Stop()
 	for {
@@ -338,6 +339,12 @@ func parseAnthropicSSE(ctx context.Context, reader io.ReadCloser, onContent, onR
 					}
 					if onPhase != nil && (block.kind == "thinking" || block.kind == "redacted_thinking") && onReasoning == nil {
 						onPhase(PhaseHiddenReasoning)
+					}
+					if block.kind == "tool_use" && !toolPreparingStarted {
+						toolPreparingStarted = true
+						if onPhase != nil {
+							onPhase(PhaseToolPreparing)
+						}
 					}
 					continue
 				}

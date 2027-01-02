@@ -130,6 +130,7 @@ const (
 	PhaseWaitingFirstEvent StreamPhase = "waiting_first_event"
 	PhaseHiddenReasoning   StreamPhase = "hidden_reasoning"
 	PhaseStreaming         StreamPhase = "streaming"
+	PhaseToolPreparing     StreamPhase = "tool_preparing"
 )
 
 // Client communicates with the model adapter's declared provider dialect.
@@ -232,7 +233,7 @@ func NewClient(cfg *config.Config, modelID string) (*Client, error) {
 // WHAT: Exposes the countdown limit this client enforces for a phase.
 // WHY:  A model's idle_timeout_seconds changes the real deadline, so transports must read it per client.
 // HOW:  Connect uses the fixed connect limit; Wait uses the response-header limit;
-// Think and Working use the stream idle limit.
+// Think, Working, and tool preparation use the stream idle limit.
 // RETURNS: timeout duration, or zero when the phase has no countdown.
 func (c *Client) StreamPhaseTimeout(phase StreamPhase) time.Duration {
 	switch phase {
@@ -240,7 +241,7 @@ func (c *Client) StreamPhaseTimeout(phase StreamPhase) time.Duration {
 		return providerConnectTimeout
 	case PhaseWaitingFirstEvent:
 		return c.headerTimeout
-	case PhaseHiddenReasoning, PhaseStreaming:
+	case PhaseHiddenReasoning, PhaseStreaming, PhaseToolPreparing:
 		return c.idleTimeout
 	default:
 		return 0
@@ -830,6 +831,7 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 	var toolCallOrder []int
 	seenFirstEvent := false
 	hiddenReasoningStarted := false
+	toolPreparingStarted := false
 	idleTimer := time.NewTimer(idleTimeout)
 	defer idleTimer.Stop()
 
@@ -916,6 +918,13 @@ func parseSSEStream(ctx context.Context, reader io.ReadCloser, onContent func(st
 					reasoningBuilder.WriteString(delta.ReasoningContent)
 					if onReasoning != nil {
 						onReasoning(delta.ReasoningContent)
+					}
+				}
+
+				if len(delta.ToolCalls) > 0 && !toolPreparingStarted {
+					toolPreparingStarted = true
+					if onPhase != nil {
+						onPhase(PhaseToolPreparing)
 					}
 				}
 
