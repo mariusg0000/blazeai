@@ -1,6 +1,6 @@
 # Background jobs
 
-WHAT: `shell` and `worker` calls of the main agent can run as background jobs; the tool call returns at once and the result reaches the model later as a notification message that wakes it.
+WHAT: `shell`, `sudo_shell`, and `worker` calls of the main agent can run as background jobs; the tool call returns at once and the result reaches the model later as a notification message that wakes it.
 HOW: A runtime job registry runs each job on a context detached from the turn; finished results queue as notifications delivered at the next safe boundary (before an LLM call or as an automatic wake turn); transports only render job state and trigger wake turns.
 
 ## Scope
@@ -9,7 +9,7 @@ Main agent in console, Telegram, and daemon runs (wait and wake loop in [daemons
 ## Requirements
 
 ### [X] Background launch
-- `shell` and `worker` accept optional `background` (boolean). `true` registers a job and returns `job #<n> running; result arrives later as [job #<n>] message` at once; ids count from 1 per process and are never reused.
+- `shell`, `sudo_shell`, and `worker` accept optional `background` (boolean). `true` registers a job and returns `job #<n> running; result arrives later as [job #<n>] message` at once; ids count from 1 per process and are never reused.
 - Timeouts and output limits are the foreground ones; the job's context keeps the turn's values (sudo password, secret) but not its cancellation, so ESC or `/stop` never stops a job.
 - Sudo approval and secret input are collected at launch as for foreground calls; a secret is redacted from a shell job result at completion.
 - At most 10 running jobs; a further launch returns `error: 10 background jobs running (max 10); wait for a result or kill one` and nothing starts.
@@ -19,7 +19,7 @@ Main agent in console, Telegram, and daemon runs (wait and wake loop in [daemons
 - Worker parent state (session folder, configuration, model, work folder, prompts, transport, context limit, turn budget) is snapshotted at launch on the turn goroutine; the child reads only the snapshot.
 - Background worker activity (latest streamed text, collapsed, or latest tool display, whichever came last; initially the purpose) updates only the job's `Activity`, never the main handler.
 - Concurrent workers number `memory/NNN-*.md` reports under a package lock, so numbers stay unique.
-Sources: `internal/runtime/jobs.go` (`startBackgroundCall`, `jobActivityFeed`), `internal/runtime/runtime.go` (`runTurnLoop`), `internal/runtime/agent_orchestration.go` (`childParent`, `runChild`, `workerReportBody`), `internal/tools/shell.go`, `internal/tools/worker_tools.go`, `prompts/tools/shell.md`, `prompts/tools/worker.md`, `prompts/sysprompt.md`
+Sources: `internal/runtime/jobs.go` (`startBackgroundCall`, `jobActivityFeed`), `internal/runtime/runtime.go` (`runTurnLoop`), `internal/runtime/agent_orchestration.go` (`childParent`, `runChild`, `workerReportBody`), `internal/tools/shell.go`, `internal/tools/worker_tools.go`, `prompts/tools/shell.md`, `prompts/tools/sudo_shell.md`, `prompts/tools/worker.md`, `prompts/sysprompt.md`
 
 ### [X] Notifications and delivery
 - A finished job queues a notification: header `[job #<n> <shell|worker> done] <purpose>`, newline, the result the same call returns in the foreground. `JobNotificationPrefix` is `[job #`.

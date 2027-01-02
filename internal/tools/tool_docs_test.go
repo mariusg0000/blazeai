@@ -146,8 +146,22 @@ func TestShellAndJobsDocsCoverNewParameters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := docs.Definition("shell", NewShellTool(platform.Linux, nil).Parameters()); err != nil {
+	_, shellParams, err := docs.Definition("shell", NewShellTool(platform.Linux, nil).Parameters())
+	if err != nil {
 		t.Fatalf("shell definition: %v", err)
+	}
+	sudoDesc, sudoParams, err := docs.Definition("sudo_shell", NewSudoShellTool(platform.Linux, nil).Parameters())
+	if err != nil {
+		t.Fatalf("sudo_shell definition: %v", err)
+	}
+	if sudoDesc != "Run a command with sudo approval." {
+		t.Fatalf("sudo_shell desc = %q", sudoDesc)
+	}
+	if string(sudoParams) != string(shellParams) {
+		t.Fatalf("sudo_shell params = %s, want shell params %s", sudoParams, shellParams)
+	}
+	if NewSudoShellTool(platform.Linux, nil).Name() != "sudo_shell" || NewShellTool(platform.Linux, nil).Name() != "shell" {
+		t.Fatal("tool names do not match their docs")
 	}
 	desc, params, err := docs.Definition("jobs", NewJobsTool(nil, nil).Parameters())
 	if err != nil {

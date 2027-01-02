@@ -29,7 +29,7 @@ Behavior:
 - One turn at a time; input during turn → `Busy`, dropped; `/stop` cancels turn.
 - Bridge-local commands, never sent to model: `/help`, `/start`; `/model` (staged provider → model selection or direct id; persists state.json); `/ctx [n|nk]` (10000-400000; saves bridge.json before applying); `/new` resets conversation; `/exit` closes session, bridge online. `@botname` suffix accepted.
 - Photos: largest variant downloaded (20 MB cap) → session images folder; turn carries path for read_file. Other media ignored.
-- Sudo: without `sudo_password`, requests fail in bridge. With it (0600, validated at startup): command shown, Yes/No/Always buttons; password from `bridge.json`, never chat. Always = session only; cleared by `/new`, `/exit`.
+- `sudo_shell`: requires `sudo_password`. With it (0600, validated at startup): command shown, Yes/No/Always buttons; password from `bridge.json`, never chat. Always = session only; cleared by `/new`, `/exit`.
 - Startup model = state.json `selected_model` (overrides config default); change via `/model`, not config.
 
 Systemd user unit per instance; binary `%h/.local/bin/blazeai` (dev PC wrapper script, works as-is):

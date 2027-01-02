@@ -27,7 +27,7 @@ Sources: `main.go`, `embed.go`
 Sources: `internal/runtime/`, `internal/console/`, `internal/telegram/`, `internal/images/`, `internal/tools/`, `internal/prompt/`, `internal/skills/`, `internal/config/`, `internal/session/`, `internal/compaction/`, `internal/provider/`, `internal/usage/`, `internal/daemons/`, `internal/atomicfile/`, `internal/buildinfo/`, `internal/platform/`, `internal/helpers/`
 
 ### [X] Per-turn dataflow
-user input → session append → `sanitizeSession` → `Builder.Build` (full prompt rebuild, nothing cached) → copy-on-write directive injection → `Provider.StreamWithPhase` (validate/lower → SSE) → usage record → assistant message persist → tool dispatch loop (sudo gate, execute, persist) → `ShouldCompact`/`Compact` → loop until no tool calls.
+user input → session append → `sanitizeSession` → `Builder.Build` (full prompt rebuild, nothing cached) → copy-on-write directive injection → `Provider.StreamWithPhase` (validate/lower → SSE) → usage record → assistant message persist → tool dispatch loop ([sudo approval](../runtime/core.md#x-sudo-pipeline) when required, execute, persist) → `ShouldCompact`/`Compact` → loop until no tool calls.
 Sources: `internal/runtime/runtime.go`
 
 ### [X] Build and version

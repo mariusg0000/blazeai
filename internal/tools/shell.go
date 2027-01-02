@@ -48,6 +48,7 @@ type ShellArgs struct {
 type ShellTool struct {
 	os      platform.OS
 	workDir func() string
+	name    string
 }
 
 // NewShellTool creates a ShellTool for the given OS and workdir accessor.
@@ -55,12 +56,20 @@ type ShellTool struct {
 // PARAMS: os — the detected operating system; workDir — closure returning the current project directory.
 // RETURNS: *ShellTool — ready to execute commands.
 func NewShellTool(os platform.OS, workDir func() string) *ShellTool {
-	return &ShellTool{os: os, workDir: workDir}
+	return &ShellTool{os: os, workDir: workDir, name: "shell"}
+}
+
+// NewSudoShellTool creates a ShellTool named sudo_shell sharing shell's execution, schema, and argument display.
+// WHAT: The runtime gates this name by interactive user approval and scopes the approved password to the call via context; the tool itself never adds a sudo invocation to the command.
+// PARAMS: os — the detected operating system; workDir — closure returning the current project directory.
+// RETURNS: *ShellTool — ready to execute commands as sudo_shell.
+func NewSudoShellTool(os platform.OS, workDir func() string) *ShellTool {
+	return &ShellTool{os: os, workDir: workDir, name: "sudo_shell"}
 }
 
 // Name returns the tool's unique identifier.
 func (s *ShellTool) Name() string {
-	return "shell"
+	return s.name
 }
 
 // FormatArgs extracts the command for display.

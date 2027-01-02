@@ -29,7 +29,7 @@ var jobKillTimeout = 10 * time.Second
 
 // JobInfo describes one job for transports.
 //
-// PARAMS: ID — job number n; Kind — job kind (shell or worker); Purpose — the call's purpose;
+// PARAMS: ID — job number n; Kind — job kind as dispatched (shell, sudo_shell, or worker); Purpose — the call's purpose;
 //
 //	Activity — current activity text for display (the purpose until a worker reports activity);
 //	Started — launch time; Done — the job finished and its notification is not yet delivered.
@@ -183,11 +183,11 @@ func (r *jobRegistry) finish(j *job, result string) {
 	close(j.done)
 }
 
-// isBackgroundCall reports whether a shell or worker call asks for a background job.
+// isBackgroundCall reports whether a shell, sudo_shell, or worker call asks for a background job.
 // HOW: Arguments that fail to parse take the foreground path, which reports the parse error.
 func isBackgroundCall(name string, args json.RawMessage) bool {
 	switch name {
-	case "shell":
+	case "shell", "sudo_shell":
 		parsed, err := tools.ParseToolCallArgs[tools.ShellArgs](args)
 		return err == nil && parsed.Background
 	case "worker":
@@ -211,7 +211,7 @@ func (a *Agent) startBackgroundCall(ctx context.Context, name string, tool tools
 	}
 	var purpose, sessionID, workerName string
 	switch name {
-	case "shell":
+	case "shell", "sudo_shell":
 		parsed, err := tools.ParseToolCallArgs[tools.ShellArgs](args)
 		if err != nil {
 			return fmt.Sprintf("error: invalid arguments: %v", err)

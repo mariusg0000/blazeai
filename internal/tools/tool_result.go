@@ -16,7 +16,7 @@ import (
 // RETURNS: string — the emoji character for the given tool.
 func ToolEmoji(name string) string {
 	switch name {
-	case "shell":
+	case "shell", "sudo_shell":
 		return "💻"
 	case "load_skill":
 		return "📥"

@@ -42,6 +42,10 @@ type mockHandler struct {
 	onContent          func(string)
 	onToolCall         func(string, string)
 	sudoApproved       bool
+	sudoPassword       string
+	sudoErr            error
+	sudoCalls          int
+	sudoCommands       []string
 	secret             string
 	secretErr          error
 	secretCalls        int
@@ -74,8 +78,10 @@ func (h *mockHandler) OnMaintenanceResult(name string, result string) {
 	h.maintenanceResults = append(h.maintenanceResults, name+": "+result)
 	h.maintenanceEvents = append(h.maintenanceEvents, "result: "+name+": "+result)
 }
-func (h *mockHandler) RequestSudoApproval(context.Context, string) (bool, string, error) {
-	return h.sudoApproved, "", nil
+func (h *mockHandler) RequestSudoApproval(_ context.Context, command string) (bool, string, error) {
+	h.sudoCalls++
+	h.sudoCommands = append(h.sudoCommands, command)
+	return h.sudoApproved, h.sudoPassword, h.sudoErr
 }
 func (h *mockHandler) RequestSecret(context.Context, string) (string, error) {
 	h.secretCalls++
@@ -1353,7 +1359,7 @@ func TestListProviderModelsNotFound(t *testing.T) {
 	}
 }
 
-func TestContainsSudo(t *testing.T) {
+func TestSudoInvocationGuard(t *testing.T) {
 	for _, tc := range []struct {
 		command string
 		want    bool
@@ -1392,8 +1398,8 @@ func TestContainsSudo(t *testing.T) {
 		{"sudoedit f", false},
 		{"", false},
 	} {
-		if got := containsSudo(tc.command); got != tc.want {
-			t.Errorf("containsSudo(%q) = %v, want %v", tc.command, got, tc.want)
+		if got := sudoInvocation.MatchString(tc.command); got != tc.want {
+			t.Errorf("guard(%q) = %v, want %v", tc.command, got, tc.want)
 		}
 	}
 }
@@ -1409,7 +1415,7 @@ func TestRunTurnSudoApprovalWithoutPasswordRejected(t *testing.T) {
 		callCount++
 		w.Header().Set("Content-Type", "text/event-stream")
 		if callCount == 1 {
-			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"shell\",\"arguments\":%s}}]}}]}\n\n", argsJSON)
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"sudo_shell\",\"arguments\":%s}}]}}]}\n\n", argsJSON)
 			fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
 			fmt.Fprintln(w)
 		} else {
@@ -2472,3 +2478,253 @@ func TestContextMarkerNoPartsWritesNothing(t *testing.T) {
 }
 
 func intPtr(v int) *int { return &v }
+
+// installFakeSudoRuntime puts a stub privileged helper on PATH accepting only "s3cret-pw".
+func installFakeSudoRuntime(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1 $2\" = \"-S -v\" ]; then read -r pw; [ \"$pw\" = \"s3cret-pw\" ] || { echo bad-password >&2; exit 1; }; exit 0; fi\nexec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// runNamedCall runs one turn requesting toolName with raw JSON args.
+func runNamedCall(t *testing.T, transport, toolName, rawArgs string, configure func(*mockHandler)) (*Agent, *mockHandler, error) {
+	t.Helper()
+	argsJSON, _ := json.Marshal(rawArgs)
+	callCount := 0
+	agent, h, server := setupAgentTransport(t, transport, func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if callCount == 1 {
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"%s\",\"arguments\":%s}}]}}]}\n\n", toolName, argsJSON)
+			fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
+			fmt.Fprintln(w)
+		} else {
+			fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"done"}}, {"delta":{},"finish_reason":"stop"}]}`)
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintln(w, "data: [DONE]")
+		fmt.Fprintln(w)
+	})
+	defer server.Close()
+	if configure != nil {
+		configure(h)
+	}
+	err := agent.RunTurn(context.Background(), "go")
+	return agent, h, err
+}
+
+func runNamedCommand(t *testing.T, transport, toolName, command string, configure func(*mockHandler)) (*Agent, *mockHandler, error) {
+	t.Helper()
+	args, _ := json.Marshal(map[string]string{"command": command})
+	return runNamedCall(t, transport, toolName, string(args), configure)
+}
+
+func markerExists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+func TestPlainShellSudoWordNoApproval(t *testing.T) {
+	for _, tc := range []struct{ name, tmpl string }{
+		{"arg", "touch %s; echo sudo"},
+		{"comment", "# sudo\ntouch %s"},
+		{"heredoc", "cat <<EOF\nsudo\nEOF\ntouch %s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "ran")
+			agent, h, err := runNamedCommand(t, "console", "shell", fmt.Sprintf(tc.tmpl, marker), func(h *mockHandler) {
+				h.sudoApproved = true
+				h.sudoPassword = "s3cret-pw"
+			})
+			if err != nil {
+				t.Fatalf("RunTurn() error: %v", err)
+			}
+			if h.sudoCalls != 0 {
+				t.Fatalf("approval calls = %d, want 0", h.sudoCalls)
+			}
+			if !markerExists(marker) {
+				t.Fatalf("plain shell command did not run: %q", toolResultContents(agent))
+			}
+		})
+	}
+}
+
+func TestSudoShellApprovedForeground(t *testing.T) {
+	installFakeSudoRuntime(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	command := "touch " + marker
+	agent, h, err := runNamedCommand(t, "console", "sudo_shell", command, func(h *mockHandler) {
+		h.sudoApproved = true
+		h.sudoPassword = "s3cret-pw"
+	})
+	if err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	if h.sudoCalls != 1 || len(h.sudoCommands) != 1 || h.sudoCommands[0] != command {
+		t.Fatalf("approval calls=%d commands=%q, want 1 exact %q", h.sudoCalls, h.sudoCommands, command)
+	}
+	if !markerExists(marker) {
+		t.Fatalf("approved command did not run: %q", toolResultContents(agent))
+	}
+}
+
+func TestSudoShellDeclinedNeverRuns(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	_, h, err := runNamedCommand(t, "console", "sudo_shell", "touch "+marker, func(h *mockHandler) {
+		h.sudoApproved = false
+		h.sudoPassword = "s3cret-pw"
+	})
+	if err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	if h.sudoCalls != 1 || markerExists(marker) {
+		t.Fatalf("calls=%d markerRan=%v, want 1/false", h.sudoCalls, markerExists(marker))
+	}
+}
+
+func TestSudoShellApprovalCancellationAborts(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	_, h, err := runNamedCommand(t, "console", "sudo_shell", "touch "+marker, func(h *mockHandler) {
+		h.sudoApproved = true
+		h.sudoErr = context.Canceled
+	})
+	if err == nil {
+		t.Fatal("RunTurn() expected cancellation error")
+	}
+	if h.sudoCalls != 1 || markerExists(marker) {
+		t.Fatalf("calls=%d markerRan=%v, want 1/false", h.sudoCalls, markerExists(marker))
+	}
+}
+
+func TestSudoShellApprovedBackground(t *testing.T) {
+	installFakeSudoRuntime(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	command := "sleep 0.2; touch " + marker
+	step := func(w http.ResponseWriter) {
+		args, _ := json.Marshal(map[string]any{"purpose": "p", "command": command, "background": true})
+		writeSSEToolCall(w, "c", "sudo_shell", string(args))
+	}
+	agent, h, _ := newJobAgent(t, "console", step, textStep("ok"))
+	h.sudoApproved = true
+	h.sudoPassword = "s3cret-pw"
+	if err := agent.RunTurn(context.Background(), "go"); err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	results := toolResultContents(agent)
+	if len(results) < 1 || !strings.Contains(results[0], "job #1 running") {
+		t.Fatalf("tool results = %q, want background start", results)
+	}
+	waitJobEvent(t, agent)
+	if h.sudoCalls != 1 || len(h.sudoCommands) != 1 || h.sudoCommands[0] != command {
+		t.Fatalf("approval calls=%d commands=%q, want 1 exact", h.sudoCalls, h.sudoCommands)
+	}
+	if !markerExists(marker) {
+		t.Fatal("approved background command did not run")
+	}
+}
+
+func TestSudoShellRegistrationTransports(t *testing.T) {
+	for _, tc := range []struct {
+		transport string
+		want      bool
+	}{
+		{"console", true}, {"telegram", true}, {"daemon", false},
+	} {
+		agent, _, server := setupAgentTransport(t, tc.transport, func(w http.ResponseWriter, r *http.Request) {})
+		server.Close()
+		got := agent.Tools.Get("sudo_shell") != nil
+		gotBase := agent.BaseTools.Get("sudo_shell") != nil
+		if got != tc.want || gotBase != tc.want {
+			t.Errorf("%s: Tools=%v BaseTools=%v, want %v", tc.transport, got, gotBase, tc.want)
+		}
+	}
+}
+
+func TestDaemonForcedSudoShellUnknownNoApproval(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	agent, h, err := runNamedCommand(t, "daemon", "sudo_shell", "touch "+marker+"; echo $BLAZEAI_SECRET", func(h *mockHandler) {
+		h.sudoApproved = true
+		h.sudoPassword = "s3cret-pw"
+		h.secret = "s3cr3t-value"
+	})
+	if err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	if h.sudoCalls != 0 || h.secretCalls != 0 || markerExists(marker) {
+		t.Fatalf("sudoCalls=%d secretCalls=%d markerRan=%v, want 0/0/false", h.sudoCalls, h.secretCalls, markerExists(marker))
+	}
+	if results := toolResultContents(agent); len(results) != 1 || !strings.Contains(strings.ToLower(results[0]), "unknown") {
+		t.Fatalf("tool results = %q, want unknown tool", results)
+	}
+}
+
+func TestDaemonPlainShellGuardDeclineOnly(t *testing.T) {
+	installFakeSudoRuntime(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	command := "sudo touch " + marker
+	agent, h, err := runNamedCommand(t, "daemon", "shell", command, func(h *mockHandler) {
+		h.sudoApproved = true
+		h.sudoPassword = "s3cret-pw"
+	})
+	if err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	if h.sudoCalls != 1 || len(h.sudoCommands) != 1 || h.sudoCommands[0] != command {
+		t.Fatalf("guard calls=%d commands=%q, want 1 exact", h.sudoCalls, h.sudoCommands)
+	}
+	if markerExists(marker) {
+		t.Fatalf("daemon guard must never grant: %q", toolResultContents(agent))
+	}
+}
+
+func TestSudoShellSecretRedacted(t *testing.T) {
+	installFakeSudoRuntime(t)
+	const value = "s3cr3t-value"
+	agent, h, err := runNamedCommand(t, "console", "sudo_shell", `echo "x$BLAZEAI_SECRET"`, func(h *mockHandler) {
+		h.sudoApproved = true
+		h.sudoPassword = "s3cret-pw"
+		h.secret = value
+	})
+	if err != nil {
+		t.Fatalf("RunTurn() error: %v", err)
+	}
+	if h.sudoCalls != 1 || h.secretCalls != 1 {
+		t.Fatalf("sudoCalls=%d secretCalls=%d, want 1/1", h.sudoCalls, h.secretCalls)
+	}
+	results := toolResultContents(agent)
+	if len(results) != 1 || !strings.Contains(results[0], "x[secret]") || strings.Contains(results[0], value) {
+		t.Fatalf("persisted tool results = %q, want redacted", results)
+	}
+}
+
+func TestSudoShellMalformedNoPrompts(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"command type", `{"command":123}`},
+		{"timeout type", `{"command":"echo hi","timeout":"soon"}`},
+		{"background type", `{"command":"echo hi","background":"yes"}`},
+		{"blank command", `{"command":"  "}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agent, h, err := runNamedCall(t, "console", "sudo_shell", tc.raw, func(h *mockHandler) {
+				h.sudoApproved = true
+				h.sudoPassword = "s3cret-pw"
+				h.secret = "s3cr3t-value"
+			})
+			if err != nil {
+				t.Fatalf("RunTurn() error: %v", err)
+			}
+			if h.sudoCalls != 0 || h.secretCalls != 0 {
+				t.Fatalf("sudoCalls=%d secretCalls=%d, want 0/0", h.sudoCalls, h.secretCalls)
+			}
+			results := toolResultContents(agent)
+			if len(results) != 1 || !strings.HasPrefix(strings.ToLower(results[0]), "error:") {
+				t.Fatalf("tool results = %q, want malformed-argument error", results)
+			}
+		})
+	}
+}

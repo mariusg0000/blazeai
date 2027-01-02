@@ -13,7 +13,7 @@ Create: ask the user for each value below; stop on any missing answer; only the 
 6. `retain`: run logs kept, default `20`, minimum `1`; set only when 20 wrong.
 7. `max_context_tokens`: required positive integer, prompt-token compaction threshold, size to model context window (e.g. `100000`); ask when unsure.
 
-Runs always: all tools + skills; no capability fields. Sudo always denied.
+Runs: all tools except `sudo_shell`; all skills; no capability fields.
 
 Definition rules:
 - Body self-contained: nobody answers or approves at run time.

@@ -302,3 +302,46 @@ func TestChildSudoAndSecretDeclinesUseWorkerWording(t *testing.T) {
 		t.Fatalf("tool results = %q, want secret worker wording %q", contents, wantSecret)
 	}
 }
+
+// TestChildForcedSudoShellUnknown checks a worker child forced to call the unregistered
+// sudo_shell tool gets an unknown-tool result with no approval prompt and no user mention.
+func TestChildForcedSudoShellUnknown(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "should-not-exist")
+	callCount := 0
+	agent, _, server := setupAgent(t, func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		switch callCount {
+		case 1:
+			writeSSEToolCall(w, "c1", "sudo_shell", fmt.Sprintf(`{"command":%q}`, "touch "+marker))
+		default:
+			writeSSEToolCall(w, "c2", "worker_done", `{"status":"followup","answer":"finished"}`)
+		}
+	})
+	defer server.Close()
+	agent.Builder.PromptsFS = workerPromptsFS()
+
+	result, err := agent.runOneChild(context.Background(), "task", "purpose", "", defaultChildOverallTimeout)
+	if err != nil {
+		t.Fatalf("runOneChild() error: %v", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("forced sudo_shell command ran in child")
+	}
+	child := childSessionFromResult(t, agent, result)
+	found := false
+	for _, m := range child.Messages {
+		if m.Role != "tool" {
+			continue
+		}
+		c, _ := m.Content.(string)
+		if strings.HasPrefix(c, "error: unknown tool: sudo_shell") {
+			found = true
+		}
+		if strings.Contains(c, "user rejected") || strings.Contains(c, "user declined") {
+			t.Fatalf("child tool result mentions a user: %q", c)
+		}
+	}
+	if !found {
+		t.Fatalf("child session missing unknown sudo_shell result: %+v", child.Messages)
+	}
+}

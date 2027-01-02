@@ -60,7 +60,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: auto-update, releases, github, cascade, version, checksum, throttle, startup, goroutine, notices
 - [X] [runtime/background-jobs.md](runtime/background-jobs.md) — Background shell and worker jobs: launch, notifications, wake turns, jobs tool, console lanes, Telegram delivery.
   Keywords: background, jobs, notifications, wake, kill, shell, worker, lanes, concurrency, statusbar
-- [X] [runtime/core.md](runtime/core.md) — Main agent turn loop, sudo pipeline, secret input, model switching, handler contract.
+- [X] [runtime/core.md](runtime/core.md) — Main agent turn loop, explicit sudo approval, secret input, model switching, handler contract.
   Keywords: runtime, turn, agent, loop, sudo, secrets, dispatch, handler, abort, models
 - [X] [runtime/exec.md](runtime/exec.md) — `blazeai exec` standalone worker runs for external orchestrators: worker definitions, skills, resume, stdout result block, progress, exit codes.
   Keywords: exec, cli, headless, profiles, rules, worker, resume, stdout, progress, orchestrator
@@ -89,7 +89,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
 
 - [X] [tools/images.md](tools/images.md) — Image input through read_file with resize bound, and Telegram photo delivery.
   Keywords: images, resize, jpeg, readfile, multimodal, telegram, photos, bound, parts, lowering
-- [X] [tools/tools.md](tools/tools.md) — Native tool registry, description files, shell, file tools, replace_block, safety.
+- [X] [tools/tools.md](tools/tools.md) — Native tool registry, description files, shell tools, file tools, replace_block, safety.
   Keywords: tools, registry, shell, readfile, writefile, replaceblock, descriptions, sudo, timeout, safety
 - [X] [tools/web.md](tools/web.md) — Native fetch and search tools, configurable search backend, and the /search command.
   Keywords: web, fetch, search, duckduckgo, brave, serper, html, extraction, backend, keys

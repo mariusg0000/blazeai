@@ -26,7 +26,11 @@ func TestPrepareBuiltinAssetsResolvesEmbeddedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareBuiltinAssets() error: %v", err)
 	}
-	for _, name := range []string{"sysprompt.md"} {
+	toolDocs, err := fs.Glob(os.DirFS("prompts"), "tools/*.md")
+	if err != nil {
+		t.Fatalf("list tool descriptions: %v", err)
+	}
+	for _, name := range append([]string{"sysprompt.md"}, toolDocs...) {
 		if _, err := fs.ReadFile(prompts, name); err != nil {
 			t.Fatalf("read embedded prompt %s: %v", name, err)
 		}

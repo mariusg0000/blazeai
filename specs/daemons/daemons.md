@@ -10,7 +10,7 @@ Definitions are user-level files `{APP_HOME}/daemons/<name>.md`; per-daemon stat
 
 ### [X] Definition files
 Strict `key: value` frontmatter between `---` lines (no YAML dependency); the trimmed body is the task text. Required: `model`, `schedule`, `timeout`, `dir` (existing absolute directory), `max_context_tokens` (positive integer, the run's compaction threshold). Optional: `persistent` (default `true`), `retain` (default 20, minimum 1). Any other key (including `tools` and `skills`) is an error. `LoadDefinitions` aggregates every per-file error and returns no partial result; models are validated through `cfg.ResolveModelAdapter`. Unknown keys, malformed values, unknown model, missing `dir`, empty body, and duplicate names are errors; nothing is skipped silently.
-Rationale: Markdown plus frontmatter matches the existing disk-backed sources (skills, user info), so there is one authoring format and no new parser dependency. Capability restriction was dropped: the only hard boundary for an unattended run is the sudo denial, and a prompt-level restriction is guidance, not a security boundary.
+Rationale: Markdown plus frontmatter matches the existing disk-backed sources (skills, user info), so there is one authoring format and no new parser dependency. Capability restriction was dropped. Prompt-level restrictions are guidance, not a security boundary.
 Sources: `internal/daemons/daemons.go`
 
 ### [X] Cron schedule
@@ -23,7 +23,7 @@ Startup fails listing all invalid definitions. At each tick it re-reads definiti
 Sources: `internal/daemons/scheduler.go`, `main.go`
 
 ### [X] Headless single run
-A run is one turn plus its wake turns: the user message is `[<tick 2006-01-02 15:04 -07:00>]\n<body>`; the agent uses transport `daemon` (embedded `prompts/transport.daemon.md`: unattended, no questions or approvals, never sudo — the handler always denies sudo), the full tool registry and all skills like the main agent, and `dir` as working folder. Background jobs ([background jobs](../runtime/background-jobs.md)) are allowed: after the turn, the run waits for running jobs and runs a wake turn (`RunWake`) for each pending notification until no job is running or undelivered; the deadline ends the wait as a turn abort. Every exit path calls `StopJobs`, so no job outlives the run. Exit code 0 means a clean run. Manual `-daemon` runs use the same path with tick = now truncated to the minute. A per-daemon `run.lock` (TryLock) prevents a manual and a scheduled run from overlapping; the loser exits non-zero before building an agent.
+A run is one turn plus its wake turns: the user message is `[<tick 2006-01-02 15:04 -07:00>]\n<body>`; the agent uses transport `daemon` (embedded `prompts/transport.daemon.md`: unattended, no questions or approvals, never sudo), all main-agent tools except `sudo_shell`, all skills, and `dir` as working folder. Background jobs ([background jobs](../runtime/background-jobs.md)) are allowed: after the turn, the run waits for running jobs and runs a wake turn (`RunWake`) for each pending notification until no job is running or undelivered; the deadline ends the wait as a turn abort. Every exit path calls `StopJobs`, so no job outlives the run. Exit code 0 means a clean run. Manual `-daemon` runs use the same path with tick = now truncated to the minute. A per-daemon `run.lock` (TryLock) prevents a manual and a scheduled run from overlapping; the loser exits non-zero before building an agent.
 Sources: `internal/daemons/run.go`, `prompts/transport.daemon.md`
 
 ### [X] Run deadline
@@ -44,4 +44,4 @@ The builtin `daemons-crud` skill authors definitions: it collects schedule, `dir
 Sources: `skills/daemons-crud.md`
 
 ## Constraints
-Daemons run under the user account with no capability restriction: the sudo denial is the only hard boundary; the transport prompt's restrictions are guidance to the model, not enforcement.
+Daemons run under the user account with no capability restriction: the transport prompt guides the model but does not sandbox commands. See [sudo approval](../runtime/core.md#x-sudo-pipeline).

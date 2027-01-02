@@ -60,9 +60,10 @@ type Handler interface {
 	// OnMaintenanceResult finishes a user-visible internal operation on the same line.
 	OnMaintenanceResult(name string, result string)
 
-	// RequestSudoApproval is called before executing a shell command that requires sudo.
-	// The handler prompts the user for confirmation, then reads a hidden password if approved.
-	// approved: false means the user declined — the tool call is skipped.
+	// RequestSudoApproval gates a registered sudo_shell call: the handler prompts the user
+	// for confirmation, then reads a hidden password if approved. It is also called for
+	// guarded plain shell in workers and the daemon, where transports decline but may log the denial.
+	// approved: false means declined — the tool call is skipped.
 	// password: empty on decline; the sudo password on approval. Never stored in session JSON.
 	RequestSudoApproval(ctx context.Context, command string) (approved bool, password string, err error)
 
@@ -201,6 +202,14 @@ func NewAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 	// Main agent only: worker children register their own compact tool in runOneChild.
 	agent.Tools.Register(tools.NewCompactTool(func() { agent.compactionRequested = true }))
 	agent.Tools.Register(tools.NewJobsTool(agent.JobListing, func(job int) error { return agent.KillJob(job, false) }))
+	// Interactive main agents only: workers, standalone exec (via newAgent), and the daemon
+	// (transport "daemon") never get sudo_shell, so they neither advertise it nor can a
+	// forced call obtain approval. WHAT: Registration here, not in common newAgent, is the gate.
+	if transportName == "console" || transportName == "telegram" {
+		sudoShell := tools.NewSudoShellTool(os, func() string { return agent.WorkDir })
+		agent.Tools.Register(sudoShell)
+		agent.BaseTools.Register(sudoShell)
+	}
 	return agent, nil
 }
 
@@ -601,96 +610,112 @@ func (a *Agent) runTurnLoop(ctx context.Context, userInput string, wake bool) er
 			}
 			// The sudo password travels only in this call's context, never in shared process state.
 			toolCtx := ctx
+			tool := a.Tools.Get(tc.Name)
+			isShellVariant := tc.Name == "shell" || tc.Name == "sudo_shell"
+			var shellCommand string
+			commandDecoded := false
+			if isShellVariant && tool != nil {
+				if tc.Name == "sudo_shell" {
+					// Full-type decode: malformed fields or a blank command skip prompts;
+					// Execute reports the usual malformed-argument error.
+					var shellArgs tools.ShellArgs
+					if err := json.Unmarshal([]byte(tc.Arguments), &shellArgs); err == nil && strings.TrimSpace(shellArgs.Command) != "" {
+						shellCommand = shellArgs.Command
+						commandDecoded = true
+					}
+				} else {
+					var shellArgs struct {
+						Command string `json:"command"`
+					}
+					if err := json.Unmarshal([]byte(tc.Arguments), &shellArgs); err == nil {
+						shellCommand = shellArgs.Command
+						commandDecoded = true
+					}
+				}
+			}
 
-			// Detect sudo in shell commands and collect password.
-			if tc.Name == "shell" {
-				var shellArgs struct {
-					Command string `json:"command"`
-				}
-				if err := json.Unmarshal([]byte(tc.Arguments), &shellArgs); err == nil && containsSudo(shellArgs.Command) {
-					approved, password, approvalErr := a.Handler.RequestSudoApproval(ctx, shellArgs.Command)
-					if approvalErr != nil {
-						if ctx.Err() != nil || errors.Is(approvalErr, context.Canceled) || errors.Is(approvalErr, context.DeadlineExceeded) {
-							if err := a.appendAbortedToolResults(resp.ToolCalls, idx); err != nil {
-								return err
-							}
-							if err := a.appendAbortMarker(); err != nil {
-								return err
-							}
-							return ErrTurnAborted
+			// Approval is explicit via registered sudo_shell; ordinary shell in a worker or
+			// the daemon hits the decline-only guard. Undecodable args skip prompts.
+			approvalRequired := commandDecoded && tc.Name == "sudo_shell"
+			declineOnly := false
+			if commandDecoded && tc.Name == "shell" && a.Builder != nil && (a.Builder.Worker || a.Builder.TransportName == "daemon") && sudoInvocation.MatchString(shellCommand) {
+				approvalRequired = true
+				declineOnly = true
+			}
+			if approvalRequired {
+				approved, password, approvalErr := a.Handler.RequestSudoApproval(ctx, shellCommand)
+				if approvalErr != nil {
+					if ctx.Err() != nil || errors.Is(approvalErr, context.Canceled) || errors.Is(approvalErr, context.DeadlineExceeded) {
+						if err := a.appendAbortedToolResults(resp.ToolCalls, idx); err != nil {
+							return err
 						}
-						return fmt.Errorf("sudo approval failed: %w", approvalErr)
+						if err := a.appendAbortMarker(); err != nil {
+							return err
+						}
+						return ErrTurnAborted
 					}
-					// An approval without a password is not usable; treat it as declined for every transport.
-					if !approved || password == "" {
-						result := "error: the user rejected this sudo command; try an alternative approach"
-						if a.Builder != nil && a.Builder.Worker {
-							result = "error: sudo approval is not available in workers; try an alternative approach"
-						}
-						if tc.Name != "worker_done" {
-							result += suffix
-						}
-						a.Handler.OnToolResult(tc.Name, result)
-						if err := a.Session.Append(session.Message{
-							Role:       "tool",
-							Content:    result,
-							ToolCallID: tc.ID,
-							Name:       tc.Name,
-						}); err != nil {
-							return fmt.Errorf("cannot persist tool error: %w", err)
-						}
-						continue
-					}
-					toolCtx = tools.WithSudoPassword(ctx, password)
+					return fmt.Errorf("sudo approval failed: %w", approvalErr)
 				}
+				// An approval without a password is not usable; treat it as declined for every transport.
+				// The decline-only guard never grants a credential, even if its callback approves.
+				if declineOnly || !approved || password == "" {
+					result := "error: the user rejected this sudo command; try an alternative approach"
+					if a.Builder != nil && a.Builder.Worker {
+						result = "error: sudo approval is not available in workers; try an alternative approach"
+					}
+					result += suffix
+					a.Handler.OnToolResult(tc.Name, result)
+					if err := a.Session.Append(session.Message{
+						Role:       "tool",
+						Content:    result,
+						ToolCallID: tc.ID,
+						Name:       tc.Name,
+					}); err != nil {
+						return fmt.Errorf("cannot persist tool error: %w", err)
+					}
+					continue
+				}
+				toolCtx = tools.WithSudoPassword(ctx, password)
 			}
 
 			// Secret input: the value reaches only this call's environment and is redacted from its result.
 			var secret string
-			if tc.Name == "shell" {
-				var shellArgs struct {
-					Command string `json:"command"`
-				}
-				if err := json.Unmarshal([]byte(tc.Arguments), &shellArgs); err == nil && containsSecret(shellArgs.Command) {
-					value, secretErr := a.Handler.RequestSecret(ctx, shellArgs.Command)
-					if secretErr != nil {
-						if ctx.Err() != nil || errors.Is(secretErr, context.Canceled) || errors.Is(secretErr, context.DeadlineExceeded) {
-							if err := a.appendAbortedToolResults(resp.ToolCalls, idx); err != nil {
-								return err
-							}
-							if err := a.appendAbortMarker(); err != nil {
-								return err
-							}
-							return ErrTurnAborted
+			if isShellVariant && tool != nil && commandDecoded && containsSecret(shellCommand) {
+				value, secretErr := a.Handler.RequestSecret(ctx, shellCommand)
+				if secretErr != nil {
+					if ctx.Err() != nil || errors.Is(secretErr, context.Canceled) || errors.Is(secretErr, context.DeadlineExceeded) {
+						if err := a.appendAbortedToolResults(resp.ToolCalls, idx); err != nil {
+							return err
 						}
-						return fmt.Errorf("secret input failed: %w", secretErr)
+						if err := a.appendAbortMarker(); err != nil {
+							return err
+						}
+						return ErrTurnAborted
 					}
-					// An empty value is a decline for every transport; the command never runs.
-					if value == "" {
-						result := "error: the user declined the secret input; ask the user how to proceed"
-						if a.Builder != nil && a.Builder.Worker {
-							result = "error: secret input is not available in workers; try an alternative approach"
-						}
-						if tc.Name != "worker_done" {
-							result += suffix
-						}
-						a.Handler.OnToolResult(tc.Name, result)
-						if err := a.Session.Append(session.Message{
-							Role:       "tool",
-							Content:    result,
-							ToolCallID: tc.ID,
-							Name:       tc.Name,
-						}); err != nil {
-							return fmt.Errorf("cannot persist tool error: %w", err)
-						}
-						continue
-					}
-					secret = value
-					toolCtx = tools.WithSecret(toolCtx, value)
+					return fmt.Errorf("secret input failed: %w", secretErr)
 				}
+				// An empty value is a decline for every transport; the command never runs.
+				if value == "" {
+					result := "error: the user declined the secret input; ask the user how to proceed"
+					if a.Builder != nil && a.Builder.Worker {
+						result = "error: secret input is not available in workers; try an alternative approach"
+					}
+					result += suffix
+					a.Handler.OnToolResult(tc.Name, result)
+					if err := a.Session.Append(session.Message{
+						Role:       "tool",
+						Content:    result,
+						ToolCallID: tc.ID,
+						Name:       tc.Name,
+					}); err != nil {
+						return fmt.Errorf("cannot persist tool error: %w", err)
+					}
+					continue
+				}
+				secret = value
+				toolCtx = tools.WithSecret(toolCtx, value)
 			}
 
-			tool := a.Tools.Get(tc.Name)
 			if tool == nil {
 				result := fmt.Sprintf("error: unknown tool: %s", tc.Name)
 				if tc.Name != "worker_done" {
@@ -1530,23 +1555,10 @@ func isDir(path string) bool {
 	return info.IsDir()
 }
 
-// sudoInvocation matches sudo (optionally by path) as a standalone word anywhere: delimited by
-// start/end, whitespace, a separator or operator, a grouping character, a backtick, `$(`, or quotes.
-// Heuristic textual match only: misses su/doas/pkexec, quote-concatenated sudo, variable or
-// indirect expansion, and eval/decode pipelines. False positives: word sudo in heredocs or echo args.
-// A bypassed sudo gets no password on fd3 and the shell has no tty or stdin, so it fails auth itself;
-// no credential leak.
+// sudoInvocation matches the sudo word as a standalone token anywhere in a command.
+// Heuristic textual match only. Decline-only guard for ordinary shell in workers and
+// the daemon; not a sandbox. Interactive approval is explicit via sudo_shell.
 var sudoInvocation = regexp.MustCompile(`(^|[\s;&|(){}` + "`" + `'"]|\$\()(\S*/)?sudo([^A-Za-z0-9_]|$)`)
-
-// containsSudo reports whether a shell command string invokes sudo.
-//
-// WHAT:  Detects sudo so the call is gated by user approval.
-// HOW:   Matching any standalone word also covers wrapped forms (`timeout 10 sudo`, `env X=1 sudo`,
-// `bash -c 'sudo ...'`); a mention as a plain argument (`grep sudo f`) also asks for approval.
-// Undetected forms still fail fast: the shell runs without a controlling terminal and without the password.
-func containsSudo(command string) bool {
-	return sudoInvocation.MatchString(command)
-}
 
 // secretRedaction replaces the secret value in every tool result.
 const secretRedaction = "[secret]"
