@@ -47,7 +47,7 @@ Progress legend: `[ ]` planned; `[~]` partial; `[X]` implemented and verified; `
   Keywords: connect, local, server, ollama, llamacpp, onboarding, firstrun, capabilities, context, verification
 - [X] [providers/model-roles.md](providers/model-roles.md) — Single default_model for main+compaction; optional worker_model/worker_reasoning for all workers (unset inherits parent); exec profile override.
   Keywords: default_model, worker_model, worker_reasoning, models, default, worker, compaction, client, inheritance, reasoning, config, simplification
-- [~] [providers/reasoning-levels.md](providers/reasoning-levels.md) — Declared per-model reasoning levels, in-memory selection, wire mapping, console cycling.
+- [X] [providers/reasoning-levels.md](providers/reasoning-levels.md) — Declared reasoning levels, saved console pairs, cycling, and provider wire mapping.
   Keywords: reasoning, levels, effort, cycling, models, declaration, console, wire, dialects, reset
 - [X] [providers/timeouts.md](providers/timeouts.md) — Per-adapter idle timeout for slow self-hosted models.
   Keywords: timeouts, idle, adapter, selfhosted, header, stream, countdown, firstrun, llamacpp, latency

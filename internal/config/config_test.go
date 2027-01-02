@@ -1796,6 +1796,79 @@ func TestRemoveFavoriteLastItem(t *testing.T) {
 	}
 }
 
+// TestLoadFromWithoutReasoningPairFields verifies a config written without
+// the optional reasoning fields decodes with the adapter-default empty values.
+func TestLoadFromWithoutReasoningPairFields(t *testing.T) {
+	cfg := validConfig()
+	path := writeConfigToTemp(t, cfg)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error: %v", err)
+	}
+	if strings.Contains(string(data), "default_reasoning_level") || strings.Contains(string(data), "favorite_reasoning_levels") {
+		t.Fatalf("config without reasoning pair fields contains them: %s", data)
+	}
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom() error: %v", err)
+	}
+	if loaded.DefaultReasoningLevel != "" {
+		t.Errorf("LoadFrom() DefaultReasoningLevel = %q, want empty", loaded.DefaultReasoningLevel)
+	}
+	if len(loaded.FavoriteReasoningLevels) != 0 {
+		t.Errorf("LoadFrom() FavoriteReasoningLevels = %v, want empty", loaded.FavoriteReasoningLevels)
+	}
+}
+
+// TestReasoningPairRoundTrip verifies the default and favorite reasoning
+// levels survive a SaveTo/LoadFrom round trip.
+func TestReasoningPairRoundTrip(t *testing.T) {
+	cfg := validConfig()
+	cfg.DefaultReasoningLevel = "high"
+	cfg.FavoriteReasoningLevels = map[string]string{
+		"openrouter/deepseek-v4-flash": "low",
+		"openrouter/gpt-4.1":           "high",
+	}
+	path := filepath.Join(t.TempDir(), "config", "config.json")
+	if err := cfg.SaveTo(path); err != nil {
+		t.Fatalf("SaveTo() error: %v", err)
+	}
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom() error: %v", err)
+	}
+	if loaded.DefaultReasoningLevel != cfg.DefaultReasoningLevel {
+		t.Errorf("LoadFrom() DefaultReasoningLevel = %q, want %q", loaded.DefaultReasoningLevel, cfg.DefaultReasoningLevel)
+	}
+	if !reflect.DeepEqual(loaded.FavoriteReasoningLevels, cfg.FavoriteReasoningLevels) {
+		t.Errorf("LoadFrom() FavoriteReasoningLevels = %v, want %v", loaded.FavoriteReasoningLevels, cfg.FavoriteReasoningLevels)
+	}
+}
+
+// TestRemoveFavoriteRemovesReasoningLevel verifies RemoveFavorite also drops
+// the favorite reasoning level for the removed model.
+func TestRemoveFavoriteRemovesReasoningLevel(t *testing.T) {
+	cfg := validConfig()
+	cfg.FavoriteModels = []string{"openrouter/a", "openrouter/b", "openrouter/c"}
+	cfg.FavoriteReasoningLevels = map[string]string{
+		"openrouter/a": "low",
+		"openrouter/b": "high",
+	}
+	removed, err := cfg.RemoveFavorite("openrouter/b")
+	if err != nil {
+		t.Fatalf("RemoveFavorite() error: %v", err)
+	}
+	if !removed {
+		t.Fatal("RemoveFavorite() returned false, want true")
+	}
+	if _, ok := cfg.FavoriteReasoningLevels["openrouter/b"]; ok {
+		t.Errorf("FavoriteReasoningLevels still has openrouter/b: %v", cfg.FavoriteReasoningLevels)
+	}
+	if cfg.FavoriteReasoningLevels["openrouter/a"] != "low" {
+		t.Errorf("FavoriteReasoningLevels = %v, want openrouter/a=low preserved", cfg.FavoriteReasoningLevels)
+	}
+}
+
 // TestSaveToRoundTrip verifies SaveTo persists config.json and the model
 // adapter catalog with no temporary leftovers and LoadFrom reads them back.
 func TestSaveToRoundTrip(t *testing.T) {

@@ -35,6 +35,17 @@ func reasoningAdapter(levels ...string) config.ModelDefinition {
 // dedicated summarization role.
 func setupReasoningAgent(t *testing.T) *Agent {
 	t.Helper()
+	agent, err := newReasoningAgent(t, nil, "console")
+	if err != nil {
+		t.Fatalf("NewAgent() error: %v", err)
+	}
+	return agent
+}
+
+// newReasoningAgent builds the reasoning agent, applying mutate to its config
+// before NewAgent and returning the NewAgent error instead of failing.
+func newReasoningAgent(t *testing.T, mutate func(*config.Config), transport string) (*Agent, error) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	t.Cleanup(server.Close)
 
@@ -52,6 +63,9 @@ func setupReasoningAgent(t *testing.T) *Agent {
 		FavoriteModels: []string{"test/reasoning-a", "test/reasoning-b", "test/plain"},
 		Compaction:     config.DefaultCompaction(),
 	}
+	if mutate != nil {
+		mutate(cfg)
+	}
 	dir := t.TempDir()
 	sess, err := session.CreateInDir(dir)
 	if err != nil {
@@ -63,11 +77,7 @@ func setupReasoningAgent(t *testing.T) *Agent {
 	}
 	writePromptFixtures(t, promptsDir)
 
-	agent, err := NewAgent(cfg, sess, platform.Linux, os.DirFS(promptsDir), fstest.MapFS{}, dir, &mockHandler{}, "console", 100000)
-	if err != nil {
-		t.Fatalf("NewAgent() error: %v", err)
-	}
-	return agent
+	return NewAgent(cfg, sess, platform.Linux, os.DirFS(promptsDir), fstest.MapFS{}, dir, &mockHandler{}, transport, 100000)
 }
 
 // TestNormalizeReasoningLevelTable verifies empty, declared, undeclared, and
@@ -461,4 +471,154 @@ func TestSetModelCatalogRetryCompactorTracksCurrentModel(t *testing.T) {
 		t.Fatalf("reloaded adapter catalog does not contain %q", target)
 	}
 	requireCompactorTracksCurrentModel(t, agent, prev)
+}
+
+// TestNewAgentConsoleUsesDefaultReasoningLevel verifies a console agent starts
+// with the persisted default reasoning level.
+func TestNewAgentConsoleUsesDefaultReasoningLevel(t *testing.T) {
+	agent, err := newReasoningAgent(t, func(cfg *config.Config) {
+		cfg.DefaultReasoningLevel = "low"
+	}, "console")
+	if err != nil {
+		t.Fatalf("NewAgent() error: %v", err)
+	}
+	if agent.ReasoningLevel != "low" {
+		t.Fatalf("Agent.ReasoningLevel = %q, want low", agent.ReasoningLevel)
+	}
+	if agent.Provider.ReasoningLevel != "low" {
+		t.Fatalf("Provider.ReasoningLevel = %q, want low", agent.Provider.ReasoningLevel)
+	}
+}
+
+// TestNewAgentConsoleRejectsUnsupportedDefaultReasoningLevel verifies a
+// persisted default level the default model does not declare fails startup.
+func TestNewAgentConsoleRejectsUnsupportedDefaultReasoningLevel(t *testing.T) {
+	agent, err := newReasoningAgent(t, func(cfg *config.Config) {
+		cfg.DefaultReasoningLevel = "ultra"
+	}, "console")
+	if err == nil {
+		t.Fatal("NewAgent() accepted an unsupported default reasoning level")
+	}
+	if want := `reasoning level "ultra" not supported by model test/reasoning-a`; err.Error() != want {
+		t.Fatalf("NewAgent() error = %q, want %q", err.Error(), want)
+	}
+	if agent != nil {
+		t.Fatal("NewAgent() returned an agent for an unsupported default reasoning level")
+	}
+}
+
+// TestNewAgentTelegramIgnoresDefaultReasoningLevel verifies non-console
+// startup keeps the adapter default even when a default level is persisted.
+func TestNewAgentTelegramIgnoresDefaultReasoningLevel(t *testing.T) {
+	agent, err := newReasoningAgent(t, func(cfg *config.Config) {
+		cfg.DefaultReasoningLevel = "ultra"
+	}, "telegram")
+	if err != nil {
+		t.Fatalf("NewAgent() error: %v", err)
+	}
+	if agent.ReasoningLevel != "" {
+		t.Fatalf("Agent.ReasoningLevel = %q, want empty", agent.ReasoningLevel)
+	}
+}
+
+// TestSetModelAppliesFavoriteReasoningLevel verifies selecting a saved
+// favorite through SetModel applies its saved effort.
+func TestSetModelAppliesFavoriteReasoningLevel(t *testing.T) {
+	agent := setupReasoningAgent(t)
+	agent.Config.FavoriteReasoningLevels = map[string]string{"test/reasoning-b": "high"}
+	if err := agent.SetModel("test/reasoning-b"); err != nil {
+		t.Fatalf("SetModel() error: %v", err)
+	}
+	if agent.ModelID != "test/reasoning-b" || agent.ReasoningLevel != "high" {
+		t.Fatalf("active pair = %q/%q, want test/reasoning-b/high", agent.ModelID, agent.ReasoningLevel)
+	}
+	if agent.Provider.ReasoningLevel != "high" {
+		t.Fatalf("Provider.ReasoningLevel = %q, want high", agent.Provider.ReasoningLevel)
+	}
+}
+
+// TestSetModelNonFavoriteIgnoresStaleReasoningLevel verifies selecting a
+// non-favorite uses the adapter default even when a stale effort entry exists.
+func TestSetModelNonFavoriteIgnoresStaleReasoningLevel(t *testing.T) {
+	agent := setupReasoningAgent(t)
+	agent.Config.FavoriteModels = []string{"test/reasoning-a"}
+	agent.Config.FavoriteReasoningLevels = map[string]string{"test/reasoning-b": "high"}
+	if err := agent.SetModel("test/reasoning-b"); err != nil {
+		t.Fatalf("SetModel() error: %v", err)
+	}
+	if agent.ModelID != "test/reasoning-b" || agent.ReasoningLevel != "" {
+		t.Fatalf("active pair = %q/%q, want test/reasoning-b/empty", agent.ModelID, agent.ReasoningLevel)
+	}
+	if agent.Provider.ReasoningLevel != "" {
+		t.Fatalf("Provider.ReasoningLevel = %q, want empty", agent.Provider.ReasoningLevel)
+	}
+}
+
+// TestSetModelInvalidFavoriteReasoningLevelLeavesStateUnchanged verifies an
+// unsupported saved favorite effort rejects the switch with no state change.
+func TestSetModelInvalidFavoriteReasoningLevelLeavesStateUnchanged(t *testing.T) {
+	agent := setupReasoningAgent(t)
+	if err := agent.SetReasoningLevel("low"); err != nil {
+		t.Fatalf("SetReasoningLevel(low) error: %v", err)
+	}
+	agent.Config.FavoriteReasoningLevels = map[string]string{"test/reasoning-b": "ultra"}
+	prevProvider := agent.Provider
+	err := agent.SetModel("test/reasoning-b")
+	if err == nil {
+		t.Fatal("SetModel() accepted an unsupported favorite reasoning level")
+	}
+	if want := `reasoning level "ultra" not supported by model test/reasoning-b`; err.Error() != want {
+		t.Fatalf("SetModel() error = %q, want %q", err.Error(), want)
+	}
+	if agent.ModelID != "test/reasoning-a" || agent.ReasoningLevel != "low" {
+		t.Fatalf("active pair = %q/%q, want test/reasoning-a/low", agent.ModelID, agent.ReasoningLevel)
+	}
+	if agent.Provider != prevProvider {
+		t.Fatal("Provider changed after a rejected SetModel")
+	}
+	if agent.Provider.ReasoningLevel != "low" {
+		t.Fatalf("Provider.ReasoningLevel = %q, want low", agent.Provider.ReasoningLevel)
+	}
+	if agent.Compactor.Provider != prevProvider {
+		t.Fatal("Compactor.Provider changed after a rejected SetModel")
+	}
+}
+
+// TestNextFavoriteModelAppliesFavoriteReasoningLevel verifies favorite
+// cycling applies each saved favorite effort through SetModel.
+func TestNextFavoriteModelAppliesFavoriteReasoningLevel(t *testing.T) {
+	agent := setupReasoningAgent(t)
+	agent.Config.FavoriteModels = []string{"test/reasoning-a", "test/reasoning-b"}
+	agent.Config.FavoriteReasoningLevels = map[string]string{
+		"test/reasoning-a": "low",
+		"test/reasoning-b": "high",
+	}
+	if err := agent.NextFavoriteModel(); err != nil {
+		t.Fatalf("NextFavoriteModel() error: %v", err)
+	}
+	if agent.ModelID != "test/reasoning-b" || agent.ReasoningLevel != "high" {
+		t.Fatalf("active pair = %q/%q, want test/reasoning-b/high", agent.ModelID, agent.ReasoningLevel)
+	}
+	if err := agent.NextFavoriteModel(); err != nil {
+		t.Fatalf("NextFavoriteModel() error: %v", err)
+	}
+	if agent.ModelID != "test/reasoning-a" || agent.ReasoningLevel != "low" {
+		t.Fatalf("active pair = %q/%q, want test/reasoning-a/low", agent.ModelID, agent.ReasoningLevel)
+	}
+}
+
+// TestSetModelLocalIgnoresFavoriteReasoningLevel verifies the Telegram local
+// switch ignores saved favorite efforts and uses the adapter default.
+func TestSetModelLocalIgnoresFavoriteReasoningLevel(t *testing.T) {
+	agent := setupReasoningAgent(t)
+	agent.Config.FavoriteReasoningLevels = map[string]string{"test/reasoning-b": "high"}
+	if err := agent.SetModelLocal("test/reasoning-b"); err != nil {
+		t.Fatalf("SetModelLocal() error: %v", err)
+	}
+	if agent.ModelID != "test/reasoning-b" || agent.ReasoningLevel != "" {
+		t.Fatalf("active pair = %q/%q, want test/reasoning-b/empty", agent.ModelID, agent.ReasoningLevel)
+	}
+	if agent.Provider.ReasoningLevel != "" {
+		t.Fatalf("Provider.ReasoningLevel = %q, want empty", agent.Provider.ReasoningLevel)
+	}
 }

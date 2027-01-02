@@ -244,24 +244,26 @@ const DefaultSkillCatalogURL = "https://raw.githubusercontent.com/mariusg0000/bl
 //	AdvisorModel/AdvisorReasoning — optional advisor model and reasoning level, empty reasoning = model default;
 //	Compaction — thresholds.
 type Config struct {
-	Providers        []Provider          `json:"providers"`
-	AdapterCatalog   ModelAdapterCatalog `json:"-"`
-	CatalogURL       string              `json:"catalog_url,omitempty"`
-	SkillCatalogURL  string              `json:"skill_catalog_url,omitempty"`
-	UpdateRepoURL    string              `json:"update_repo_url,omitempty"`
-	RemoteCatalog    *RemoteModelCatalog `json:"-"`
-	FavoriteModels   []string            `json:"favorite_models"`
-	DefaultModel     string              `json:"default_model"`
-	WorkerModel      string              `json:"worker_model,omitempty"`
-	WorkerReasoning  string              `json:"worker_reasoning,omitempty"`
-	AdvisorModel     string              `json:"advisor_model,omitempty"`
-	AdvisorReasoning string              `json:"advisor_reasoning,omitempty"`
-	Compaction       Compaction          `json:"compaction"`
-	DebugPrompt      bool                `json:"debugPrompt,omitempty"`
-	WorkerMaxTurns   int                 `json:"worker_max_turns"`
-	MaxImageLongSize int                 `json:"max_image_long_size"`
-	TerminalWidth    int                 `json:"terminal_width"`
-	Search           Search              `json:"search"`
+	Providers               []Provider          `json:"providers"`
+	AdapterCatalog          ModelAdapterCatalog `json:"-"`
+	CatalogURL              string              `json:"catalog_url,omitempty"`
+	SkillCatalogURL         string              `json:"skill_catalog_url,omitempty"`
+	UpdateRepoURL           string              `json:"update_repo_url,omitempty"`
+	RemoteCatalog           *RemoteModelCatalog `json:"-"`
+	FavoriteModels          []string            `json:"favorite_models"`
+	FavoriteReasoningLevels map[string]string   `json:"favorite_reasoning_levels,omitempty"`
+	DefaultModel            string              `json:"default_model"`
+	DefaultReasoningLevel   string              `json:"default_reasoning_level,omitempty"`
+	WorkerModel             string              `json:"worker_model,omitempty"`
+	WorkerReasoning         string              `json:"worker_reasoning,omitempty"`
+	AdvisorModel            string              `json:"advisor_model,omitempty"`
+	AdvisorReasoning        string              `json:"advisor_reasoning,omitempty"`
+	Compaction              Compaction          `json:"compaction"`
+	DebugPrompt             bool                `json:"debugPrompt,omitempty"`
+	WorkerMaxTurns          int                 `json:"worker_max_turns"`
+	MaxImageLongSize        int                 `json:"max_image_long_size"`
+	TerminalWidth           int                 `json:"terminal_width"`
+	Search                  Search              `json:"search"`
 }
 
 // Search selects the web search backend and holds the per-backend API keys.
@@ -1435,5 +1437,6 @@ func (c *Config) RemoveFavorite(modelID string) (bool, error) {
 		kept = append(kept, m)
 	}
 	c.FavoriteModels = kept
+	delete(c.FavoriteReasoningLevels, modelID)
 	return removed, nil
 }

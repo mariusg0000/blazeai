@@ -3146,6 +3146,10 @@ func (c *Console) shortcutCycleReasoning() {
 		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Reasoning level error: %v", err)))
 		return
 	}
+	if err := c.persistActiveModel(); err != nil {
+		c.showSwitchStatus(c.color(colorRed, fmt.Sprintf("Save config error: %v", err)))
+		return
+	}
 	c.showLiveStatusBar()
 }
 
@@ -3155,6 +3159,7 @@ func (c *Console) shortcutCycleReasoning() {
 func (c *Console) shortcutAddFavorite() {
 	c.agentMu.Lock()
 	modelID := c.Agent.ModelID
+	reasoningLevel := c.Agent.ReasoningLevel
 	already := false
 	for _, m := range c.Agent.Config.FavoriteModels {
 		if m == modelID {
@@ -3164,7 +3169,19 @@ func (c *Console) shortcutAddFavorite() {
 	}
 	action := "Add favorite"
 	err := c.Agent.Config.AddFavorite(modelID)
+	updated := false
 	if err == nil {
+		if already && c.Agent.Config.FavoriteReasoningLevels[modelID] != reasoningLevel {
+			updated = true
+		}
+		if reasoningLevel != "" {
+			if c.Agent.Config.FavoriteReasoningLevels == nil {
+				c.Agent.Config.FavoriteReasoningLevels = map[string]string{}
+			}
+			c.Agent.Config.FavoriteReasoningLevels[modelID] = reasoningLevel
+		} else {
+			delete(c.Agent.Config.FavoriteReasoningLevels, modelID)
+		}
 		action = "Save config"
 		err = c.Agent.Config.Save()
 	}
@@ -3174,7 +3191,9 @@ func (c *Console) shortcutAddFavorite() {
 		return
 	}
 	msg := fmt.Sprintf("Model %s added to favorites", modelID)
-	if already {
+	if updated {
+		msg = fmt.Sprintf("Favorite %s updated", modelID)
+	} else if already {
 		msg = fmt.Sprintf("Model %s already in favorites", modelID)
 	}
 	c.showSwitchStatus(c.color(colorGreen, msg))
@@ -3279,7 +3298,7 @@ func (c *Console) setContextThresholdLocked(tokens int) error {
 
 // persistActiveModel records the active model as the startup default in config.json.
 //
-// WHAT:  Sets DefaultModel to the active model and saves config.
+// WHAT:  Sets DefaultModel and DefaultReasoningLevel to the active pair and saves config.
 // HOW:   Console switches are in-memory only and NewAgent starts from DefaultModel, so the console persists after a successful switch; a save error surfaces with no fallback.
 func (c *Console) persistActiveModel() error {
 	c.agentMu.Lock()
@@ -3290,6 +3309,7 @@ func (c *Console) persistActiveModel() error {
 // persistActiveModelLocked records the active model; the caller holds agentMu.
 func (c *Console) persistActiveModelLocked() error {
 	c.Agent.Config.DefaultModel = c.Agent.ModelID
+	c.Agent.Config.DefaultReasoningLevel = c.Agent.ReasoningLevel
 	if err := c.Agent.Config.Save(); err != nil {
 		return fmt.Errorf("cannot save config: %w", err)
 	}

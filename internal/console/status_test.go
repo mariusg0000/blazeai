@@ -217,6 +217,198 @@ func TestShortcutSwitchesUpdateLane(t *testing.T) {
 	})
 }
 
+// TestShortcutCycleReasoningPersistsManualPair verifies Ctrl+] saves the
+// active model/effort as the manual pair without rewriting favorites.
+func TestShortcutCycleReasoningPersistsManualPair(t *testing.T) {
+	c, out := newConsole(mockReasoningAgent(t))
+	laneEditor(c, out)
+	c.Agent.Config.FavoriteReasoningLevels = map[string]string{"test/test-model": "high"}
+	c.shortcutCycleReasoning()
+	if c.Agent.ReasoningLevel != "minimal" {
+		t.Fatalf("ReasoningLevel = %q, want minimal", c.Agent.ReasoningLevel)
+	}
+	if c.Agent.Config.DefaultModel != "test/test-model" || c.Agent.Config.DefaultReasoningLevel != "minimal" {
+		t.Fatalf("manual defaults = %q/%q, want test/test-model/minimal", c.Agent.Config.DefaultModel, c.Agent.Config.DefaultReasoningLevel)
+	}
+	if !slices.Equal(c.Agent.Config.FavoriteModels, []string{"test/test-model", "test/other-model"}) {
+		t.Fatalf("FavoriteModels = %v, want unchanged", c.Agent.Config.FavoriteModels)
+	}
+	if c.Agent.Config.FavoriteReasoningLevels["test/test-model"] != "high" {
+		t.Fatalf("FavoriteReasoningLevels = %v, want test/test-model=high preserved", c.Agent.Config.FavoriteReasoningLevels)
+	}
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load() error: %v", err)
+	}
+	if loaded.DefaultModel != "test/test-model" || loaded.DefaultReasoningLevel != "minimal" {
+		t.Fatalf("saved manual defaults = %q/%q, want test/test-model/minimal", loaded.DefaultModel, loaded.DefaultReasoningLevel)
+	}
+	if loaded.FavoriteReasoningLevels["test/test-model"] != "high" {
+		t.Fatalf("saved FavoriteReasoningLevels = %v, want test/test-model=high", loaded.FavoriteReasoningLevels)
+	}
+}
+
+// TestShortcutNextFavoritePersistsFavoritePair verifies favorite cycling
+// applies the saved favorite effort and persists it as the manual pair.
+func TestShortcutNextFavoritePersistsFavoritePair(t *testing.T) {
+	c, out := newConsole(mockReasoningAgent(t))
+	laneEditor(c, out)
+	def := c.Agent.Config.AdapterCatalog.Adapters["test/other-model"]
+	def.Capabilities.Reasoning = true
+	def.ReasoningLevels = []string{"low", "high"}
+	c.Agent.Config.AdapterCatalog.Adapters["test/other-model"] = def
+	c.Agent.Config.FavoriteReasoningLevels = map[string]string{"test/other-model": "high"}
+	c.shortcutNextFavoriteModel()
+	if c.Agent.ModelID != "test/other-model" || c.Agent.ReasoningLevel != "high" {
+		t.Fatalf("active pair = %q/%q, want test/other-model/high", c.Agent.ModelID, c.Agent.ReasoningLevel)
+	}
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load() error: %v", err)
+	}
+	if loaded.DefaultModel != "test/other-model" || loaded.DefaultReasoningLevel != "high" {
+		t.Fatalf("saved manual defaults = %q/%q, want test/other-model/high", loaded.DefaultModel, loaded.DefaultReasoningLevel)
+	}
+	if !slices.Equal(loaded.FavoriteModels, []string{"test/test-model", "test/other-model"}) {
+		t.Fatalf("saved FavoriteModels = %v, want unchanged order", loaded.FavoriteModels)
+	}
+}
+
+// TestShortcutNextFavoriteInvalidEffortDoesNotPersist verifies an unsupported
+// saved favorite effort leaves the active pair and saved defaults untouched.
+func TestShortcutNextFavoriteInvalidEffortDoesNotPersist(t *testing.T) {
+	c, out := newConsole(mockReasoningAgent(t))
+	laneEditor(c, out)
+	c.Agent.Config.FavoriteReasoningLevels = map[string]string{"test/other-model": "high"}
+	c.Agent.Config.DefaultModel = "test/other-model"
+	c.Agent.Config.DefaultReasoningLevel = "sentinel-default"
+	prevProvider := c.Agent.Provider
+	c.shortcutNextFavoriteModel()
+	if c.Agent.ModelID != "test/test-model" || c.Agent.ReasoningLevel != "" {
+		t.Fatalf("active pair = %q/%q, want test/test-model/empty", c.Agent.ModelID, c.Agent.ReasoningLevel)
+	}
+	if c.Agent.Provider != prevProvider {
+		t.Fatal("Provider changed after a rejected favorite cycle")
+	}
+	if c.Agent.Config.DefaultModel != "test/other-model" || c.Agent.Config.DefaultReasoningLevel != "sentinel-default" {
+		t.Fatalf("manual defaults = %q/%q, want unchanged sentinels", c.Agent.Config.DefaultModel, c.Agent.Config.DefaultReasoningLevel)
+	}
+	appHome, err := platform.AppHome()
+	if err != nil {
+		t.Fatalf("platform.AppHome() error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(appHome, "config", "config.json")); !os.IsNotExist(err) {
+		t.Fatalf("saved config exists after a rejected favorite cycle, stat err = %v", err)
+	}
+	if !strings.Contains(out.String(), "Model switch error:") {
+		t.Fatalf("output missing model switch error: %q", out.String())
+	}
+}
+
+// TestShortcutAddFavoriteReasoningLevel verifies Ctrl+F stores the active
+// effort for the active model without moving or duplicating the favorite and
+// without changing the manual defaults.
+func TestShortcutAddFavoriteReasoningLevel(t *testing.T) {
+	t.Run("overwrite changed effort", func(t *testing.T) {
+		c, out := newConsole(mockReasoningAgent(t))
+		laneEditor(c, out)
+		c.Agent.Config.FavoriteModels = []string{"test/other-model", "test/test-model"}
+		c.Agent.Config.FavoriteReasoningLevels = map[string]string{"test/test-model": "high", "test/other-model": "low"}
+		c.Agent.Config.DefaultModel = "test/other-model"
+		c.Agent.Config.DefaultReasoningLevel = "sentinel-default"
+		if err := c.Agent.SetReasoningLevel("low"); err != nil {
+			t.Fatalf("SetReasoningLevel(low) error: %v", err)
+		}
+		c.shortcutAddFavorite()
+		if !slices.Equal(c.Agent.Config.FavoriteModels, []string{"test/other-model", "test/test-model"}) {
+			t.Fatalf("FavoriteModels = %v, want unchanged order without duplicates", c.Agent.Config.FavoriteModels)
+		}
+		if c.Agent.Config.FavoriteReasoningLevels["test/test-model"] != "low" || c.Agent.Config.FavoriteReasoningLevels["test/other-model"] != "low" {
+			t.Fatalf("FavoriteReasoningLevels = %v, want test/test-model overwritten to low", c.Agent.Config.FavoriteReasoningLevels)
+		}
+		if c.Agent.Config.DefaultModel != "test/other-model" || c.Agent.Config.DefaultReasoningLevel != "sentinel-default" {
+			t.Fatalf("manual defaults = %q/%q, want unchanged sentinels", c.Agent.Config.DefaultModel, c.Agent.Config.DefaultReasoningLevel)
+		}
+		if !strings.Contains(out.String(), "Favorite test/test-model updated") {
+			t.Fatalf("Ctrl+F confirmation missing updated message: %q", out.String())
+		}
+		loaded, err := config.Load()
+		if err != nil {
+			t.Fatalf("config.Load() error: %v", err)
+		}
+		if loaded.FavoriteReasoningLevels["test/test-model"] != "low" {
+			t.Fatalf("saved FavoriteReasoningLevels = %v, want test/test-model=low", loaded.FavoriteReasoningLevels)
+		}
+	})
+	t.Run("clear effort on adapter default", func(t *testing.T) {
+		c, out := newConsole(mockReasoningAgent(t))
+		laneEditor(c, out)
+		c.Agent.Config.FavoriteModels = []string{"test/other-model", "test/test-model"}
+		c.Agent.Config.FavoriteReasoningLevels = map[string]string{"test/test-model": "high"}
+		c.shortcutAddFavorite()
+		if _, ok := c.Agent.Config.FavoriteReasoningLevels["test/test-model"]; ok {
+			t.Fatalf("FavoriteReasoningLevels = %v, want test/test-model cleared", c.Agent.Config.FavoriteReasoningLevels)
+		}
+		if !slices.Equal(c.Agent.Config.FavoriteModels, []string{"test/other-model", "test/test-model"}) {
+			t.Fatalf("FavoriteModels = %v, want unchanged order", c.Agent.Config.FavoriteModels)
+		}
+		if !strings.Contains(out.String(), "Favorite test/test-model updated") {
+			t.Fatalf("Ctrl+F confirmation missing updated message: %q", out.String())
+		}
+	})
+	t.Run("unchanged effort keeps already confirmation", func(t *testing.T) {
+		c, out := newConsole(mockReasoningAgent(t))
+		laneEditor(c, out)
+		c.Agent.Config.FavoriteReasoningLevels = map[string]string{"test/test-model": "high"}
+		if err := c.Agent.SetReasoningLevel("high"); err != nil {
+			t.Fatalf("SetReasoningLevel(high) error: %v", err)
+		}
+		c.shortcutAddFavorite()
+		if !strings.Contains(out.String(), "Model test/test-model already in favorites") {
+			t.Fatalf("Ctrl+F confirmation missing already-in-favorites message: %q", out.String())
+		}
+		if c.Agent.Config.FavoriteReasoningLevels["test/test-model"] != "high" {
+			t.Fatalf("FavoriteReasoningLevels = %v, want test/test-model=high", c.Agent.Config.FavoriteReasoningLevels)
+		}
+	})
+	t.Run("new favorite stores effort", func(t *testing.T) {
+		c, out := newConsole(mockReasoningAgent(t))
+		laneEditor(c, out)
+		c.Agent.Config.FavoriteModels = []string{"test/other-model"}
+		if err := c.Agent.SetReasoningLevel("low"); err != nil {
+			t.Fatalf("SetReasoningLevel(low) error: %v", err)
+		}
+		c.shortcutAddFavorite()
+		if !slices.Equal(c.Agent.Config.FavoriteModels, []string{"test/other-model", "test/test-model"}) {
+			t.Fatalf("FavoriteModels = %v, want test/test-model appended", c.Agent.Config.FavoriteModels)
+		}
+		if c.Agent.Config.FavoriteReasoningLevels["test/test-model"] != "low" {
+			t.Fatalf("FavoriteReasoningLevels = %v, want test/test-model=low", c.Agent.Config.FavoriteReasoningLevels)
+		}
+		if !strings.Contains(out.String(), "Model test/test-model added to favorites") {
+			t.Fatalf("Ctrl+F confirmation missing added message: %q", out.String())
+		}
+	})
+}
+
+// TestShortcutRemoveFavoriteRemovesReasoningLevel verifies Ctrl+R removes
+// the favorite and its saved effort.
+func TestShortcutRemoveFavoriteRemovesReasoningLevel(t *testing.T) {
+	c, out := newConsole(mockReasoningAgent(t))
+	laneEditor(c, out)
+	c.Agent.Config.FavoriteReasoningLevels = map[string]string{"test/test-model": "high"}
+	c.shortcutRemoveFavorite()
+	if slices.Contains(c.Agent.Config.FavoriteModels, "test/test-model") {
+		t.Fatalf("FavoriteModels = %v, want test/test-model removed", c.Agent.Config.FavoriteModels)
+	}
+	if _, ok := c.Agent.Config.FavoriteReasoningLevels["test/test-model"]; ok {
+		t.Fatalf("FavoriteReasoningLevels = %v, want test/test-model removed", c.Agent.Config.FavoriteReasoningLevels)
+	}
+	if !strings.Contains(out.String(), "Model test/test-model removed from favorites") {
+		t.Fatalf("Ctrl+R confirmation missing removed message: %q", out.String())
+	}
+}
+
 // statusBarModelSegment extracts the plain model segment before the first
 // separator from a fully built status bar.
 func statusBarModelSegment(t *testing.T, c *Console) string {

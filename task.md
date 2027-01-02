@@ -10,11 +10,11 @@ Let the main agent switch model and reasoning effort for skill stages. Keep work
 - Keep Sol active through plan approval. Restore `user` only after all coding work is complete. Do not change the worker used by the coding workflow or its configured model.
 
 ## Tasks
-### [ ] 1. Persist manual and favorite pairs
+### [X] 1. Persist manual and favorite pairs
 - Acceptance: Restart restores the console manual model and effort. Favorite cycling applies the saved pair, `Ctrl+F` updates it without reordering, and effort cycling never rewrites the favorite. Invalid pairs do not change the active or saved selection.
 - Specs: `specs/providers/reasoning-levels.md`, `specs/console/console.md`.
 
-#### [ ] 1.1 Store and apply pairs
+#### [X] 1.1 Store and apply pairs
 - Area: `internal/config/config.go`, `internal/runtime/runtime.go`, `internal/console/console.go`; existing selection tests.
 - Change: Add optional persisted default effort and favorite efforts keyed by ID. Load the console startup pair and preserve the current default behavior for entries with no explicit effort. Validate explicit effort before activating a pair. Persist manual console model and effort together. Apply saved effort when selecting a favorite, including through `/model`; non-favorites use the adapter default. Keep Telegram manual selection instance-scoped as it is today.
 - Cases: Existing config loads unchanged; explicit unsupported effort is rejected; restart restores the pair; `Ctrl+F` overwrites an existing effort without duplicating or moving the ID; `Ctrl+R` also removes the associated effort.

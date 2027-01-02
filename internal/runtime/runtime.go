@@ -194,10 +194,17 @@ func NewAgent(cfg *config.Config, sess *session.Session, os platform.OS, prompts
 		return nil, fmt.Errorf("max context tokens must be positive, got %d", maxContextTokens)
 	}
 	modelID := cfg.DefaultModel
+	reasoningLevel := ""
+	if transportName == "console" {
+		reasoningLevel = cfg.DefaultReasoningLevel
+	}
 
-	agent, err := newAgent(cfg, sess, os, promptsFS, builtinSkillsFS, workDir, handler, transportName, modelID, "", maxContextTokens)
+	agent, err := newAgent(cfg, sess, os, promptsFS, builtinSkillsFS, workDir, handler, transportName, modelID, reasoningLevel, maxContextTokens)
 	if err != nil {
 		return nil, err
+	}
+	if reasoningLevel != "" && agent.ReasoningLevel != reasoningLevel {
+		return nil, fmt.Errorf("reasoning level %q not supported by model %s", reasoningLevel, modelID)
 	}
 	// Main agent only: worker children register their own compact tool in runOneChild.
 	agent.Tools.Register(tools.NewCompactTool(func() { agent.compactionRequested = true }))
@@ -1099,9 +1106,9 @@ func (a *Agent) sanitizeSession() error {
 //
 //	It is also the single normalization point for the active reasoning level.
 //
-// HOW:   The requested level is accepted only when the new model's adapter declares it;
+// HOW:   A nonempty requested level is rejected when the new model's adapter does
 //
-//	otherwise the effective level falls back to the empty default. The compactor
+//	not declare it; an empty level selects the adapter default. The compactor
 //	uses the main client (same model, same reasoning level). Missing catalog entries
 //	are retried once after reloading the model adapters with the same level.
 //
@@ -1129,6 +1136,9 @@ func (a *Agent) applyModel(modelID, level string) error {
 		}
 	}
 	effectiveLevel := normalizeReasoningLevel(client.ReasoningLevels(), level)
+	if level != "" && effectiveLevel != level {
+		return fmt.Errorf("reasoning level %q not supported by model %s", level, modelID)
+	}
 	client.ReasoningLevel = effectiveLevel
 	if a.Session != nil {
 		bindSessionIdentity(client, a.Session.Folder)
@@ -1162,14 +1172,26 @@ func normalizeReasoningLevel(declared []string, requested string) string {
 
 // SetModel changes the current model and recreates the provider client.
 //
-// WHAT: Applies a model change to the running agent with a cleared reasoning level.
+// WHAT: Applies a model change to the running agent, using the saved favorite
+//
+//	reasoning level for an exact favorite ID and the adapter default otherwise.
+//
 // HOW: Delegates to applyModel; the former agents.json persistence block is removed
 //
 //	with the agents subsystem (no replacement persistence is written).
 //
 // RETURNS: error if model validation or provider client creation fails.
 func (a *Agent) SetModel(modelID string) error {
-	return a.applyModel(modelID, "")
+	level := ""
+	if a.Config != nil {
+		for _, m := range a.Config.FavoriteModels {
+			if m == modelID {
+				level = a.Config.FavoriteReasoningLevels[modelID]
+				break
+			}
+		}
+	}
+	return a.applyModel(modelID, level)
 }
 
 // SetModelLocal changes the current model only in runtime memory.
