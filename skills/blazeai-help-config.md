@@ -65,7 +65,7 @@ config.json (atomic, 0600); every accepted key:
 - `catalog_url`: overrides catalog source; omitted = default (`mariusg0000/model-adapters` GitHub). When present: non-empty, https, no userinfo, no fragment.
 - `skill_catalog_url`: overrides skill-depot catalog source; omitted = default depot catalog. When present: non-empty valid https URL, no userinfo, no fragment. Edit targeted key only, never read/print whole config; restart required.
 - `update_repo_url`: second update location, tried only when default release location does not resolve; omitted = not configured (no default). When present: non-empty, https, host exactly `github.com`, no userinfo/query/fragment, path `/<owner>/<repo>` (one trailing slash tolerated); present-but-empty/null/invalid = config load error. Edit targeted key only, never read/print whole config; restart required.
-- `favorite_models`: `Ctrl+\` rotation, display-prefix form, must resolve.
+- `favorite_models`: `Ctrl+\` rotation, display-prefix form. Load/save preserve unresolved favorites; selecting one reports an error without switching.
 - `default_model`: required; interactive turns + compaction.
 - `worker_model`: optional; model for ALL worker children (interactive and exec base); unset = parent's current model at launch. Must resolve when set.
 - `worker_reasoning`: optional; reasoning level for ALL worker children; unset = parent's current level at launch (exec: empty/model default). With `worker_model`: must be one of its declared levels; without: normalized at spawn against the inherited model.

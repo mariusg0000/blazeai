@@ -663,18 +663,9 @@ func (c *Config) Validate() error {
 	return c.Search.validate()
 }
 
-// validateModelReferences checks every persisted model reference resolves.
-//
-// WHAT:  Validates the default model (when set), the worker model (when set,
-//
-//	along with its reasoning level), the advisor model (when set, along with
-//	its reasoning level; reasoning without a model is rejected), and every
-//	favorite model.
-//
-// WHY:   shared by Validate and SaveTo so an unresolvable model can never be
-//
-//	persisted; an empty default model is allowed here because first-run
-//	saves happen before DefaultModel is assigned and Validate rejects it.
+// validateModelReferences checks configured model roles, not favorites.
+// Favorites are resolved when selected, so stale entries do not block loading or saving.
+// SaveTo allows an empty default during first-run; Validate requires a default.
 func (c *Config) validateModelReferences() error {
 	providerNames := providerNameSet(c.Providers)
 	if c.DefaultModel != "" {
@@ -725,11 +716,6 @@ func (c *Config) validateModelReferences() error {
 			if !valid {
 				return fmt.Errorf("advisor_reasoning %q is not declared by advisor model %q", c.AdvisorReasoning, c.AdvisorModel)
 			}
-		}
-	}
-	for _, model := range c.FavoriteModels {
-		if err := validateModelReference(model, "favorite model", providerNames, c); err != nil {
-			return err
 		}
 	}
 	return nil

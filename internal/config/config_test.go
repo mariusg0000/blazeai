@@ -501,16 +501,6 @@ func TestValidateOAuthProvider(t *testing.T) {
 	}
 }
 
-// TestValidateFavoriteModelBadProvider verifies favorite model with missing provider fails.
-func TestValidateFavoriteModelBadProvider(t *testing.T) {
-	cfg := validConfig()
-	cfg.FavoriteModels = append(cfg.FavoriteModels, "ghost/model-y")
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("Validate() expected error for favorite model with missing provider, got nil")
-	}
-}
-
 // TestValidateOAuthModelDefinition verifies that an OAuth Responses model entry is valid.
 func TestValidateOAuthModelDefinition(t *testing.T) {
 	cfg := validConfig()
@@ -579,33 +569,12 @@ func TestValidateModelCatalogValidEntries(t *testing.T) {
 	}
 }
 
-// TestValidateMissingCatalogReferences verifies all configured model references require catalog entries.
-func TestValidateMissingCatalogReferences(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(*Config)
-	}{
-		{name: "favorite", mutate: func(cfg *Config) {
-			cfg.FavoriteModels = append(cfg.FavoriteModels, "custom/missing-favorite")
-			cfg.Providers = append(cfg.Providers, Provider{Name: "custom", Endpoint: "https://custom.example.com", APIKey: "sk-test"})
-		}},
-		{name: "default model", mutate: func(cfg *Config) {
-			cfg.DefaultModel = "custom/missing-default"
-			cfg.Providers = append(cfg.Providers, Provider{Name: "custom", Endpoint: "https://custom.example.com", APIKey: "sk-test"})
-		}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			cfg := validConfig()
-			test.mutate(cfg)
-			err := cfg.Validate()
-			if err == nil {
-				t.Fatalf("Validate() expected missing catalog error for %s", test.name)
-			}
-			if !errors.Is(err, ErrModelCatalogUnavailable) {
-				t.Fatalf("Validate() error = %v, want ErrModelCatalogUnavailable", err)
-			}
-		})
+func TestValidateDefaultModelNeedsCatalog(t *testing.T) {
+	cfg := validConfig()
+	cfg.DefaultModel = "custom/missing-default"
+	cfg.Providers = append(cfg.Providers, Provider{Name: "custom", Endpoint: "https://custom.example.com", APIKey: "sk-test"})
+	if err := cfg.Validate(); !errors.Is(err, ErrModelCatalogUnavailable) {
+		t.Fatalf("Validate() error = %v, want ErrModelCatalogUnavailable", err)
 	}
 }
 
@@ -1697,17 +1666,19 @@ func TestAddFavoriteUnresolvable(t *testing.T) {
 	}
 }
 
-// TestSaveToRejectsUnresolvableFavorite verifies SaveTo rejects a config whose
-// FavoriteModels contains an unresolvable model set directly, writing nothing.
-func TestSaveToRejectsUnresolvableFavorite(t *testing.T) {
+func TestConfigRoundTripPreservesUnresolvableFavorites(t *testing.T) {
 	cfg := validConfig()
-	cfg.FavoriteModels = append(cfg.FavoriteModels, "openrouter/model-absent")
+	cfg.FavoriteModels = []string{"openrouter/model-absent", "ghost/model-y", "invalid"}
 	path := filepath.Join(t.TempDir(), "config", "config.json")
-	if err := cfg.SaveTo(path); err == nil {
-		t.Fatal("SaveTo() expected error for unresolvable favorite model, got nil")
+	if err := cfg.SaveTo(path); err != nil {
+		t.Fatalf("SaveTo() error: %v", err)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("SaveTo() target file stat error = %v, want not-exist", err)
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom() error: %v", err)
+	}
+	if !reflect.DeepEqual(loaded.FavoriteModels, cfg.FavoriteModels) {
+		t.Errorf("LoadFrom() FavoriteModels = %v, want %v", loaded.FavoriteModels, cfg.FavoriteModels)
 	}
 }
 
@@ -1728,9 +1699,9 @@ func TestSaveToUnresolvablePreservesExistingFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(model_adapters.json) error: %v", err)
 	}
-	cfg.FavoriteModels = append(cfg.FavoriteModels, "openrouter/model-absent")
+	cfg.DefaultModel = "openrouter/model-absent"
 	if err := cfg.SaveTo(path); err == nil {
-		t.Fatal("SaveTo() expected error for unresolvable favorite model, got nil")
+		t.Fatal("SaveTo() expected error for unresolvable default model, got nil")
 	}
 	configAfter, err := os.ReadFile(path)
 	if err != nil {
