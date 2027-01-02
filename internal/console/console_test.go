@@ -765,46 +765,130 @@ func TestOnStreamPhaseUsesEventTimeout(t *testing.T) {
 	}
 }
 
-// TestOnStreamPhaseToolPreparingFlushesPendingText verifies tool preparation closes the
-// unfinished streamed line, marks the Prepare tool status, and prints no tool line yet;
-// dispatch and result then keep the existing layout.
-func TestOnStreamPhaseToolPreparingFlushesPendingText(t *testing.T) {
-	c, out := newConsole(mockAgent(t))
-	c.spinnerInterval = time.Hour
-	c.OnContent("checking files")
-	before := time.Now()
-	c.OnStreamPhase(provider.PhaseToolPreparing, 180*time.Second)
-
-	if c.statusPhase != "Prepare tool" {
-		t.Fatalf("status phase = %q, want Prepare tool", c.statusPhase)
+// terminalScreen applies raw console output to a minimal screen model so tests can
+// assert what a terminal would show, including preview erasure and cursor movement.
+func terminalScreen(raw string) []string {
+	rows := map[int][]rune{}
+	row, col := 0, 0
+	savedRow, savedCol := 0, 0
+	put := func(ch rune) {
+		line := rows[row]
+		for col >= len(line) {
+			line = append(line, ' ')
+		}
+		line[col] = ch
+		rows[row] = line
+		col++
 	}
-	if remaining := c.statusDeadline.Sub(before); remaining < 179*time.Second || remaining > 181*time.Second {
-		t.Fatalf("Prepare tool deadline in %s, want about 180s", remaining)
+	param := func(params []int, i, def int) int {
+		if i < len(params) && params[i] > 0 {
+			return params[i]
+		}
+		return def
 	}
-	plain := stripANSICodes(out.String())
-	if !strings.Contains(plain, "checking files\n") {
-		t.Fatalf("pending text not flushed before tool activity: %q", plain)
+	rs := []rune(raw)
+	for i := 0; i < len(rs); i++ {
+		ch := rs[i]
+		switch {
+		case ch == '\x1b':
+			if i+1 >= len(rs) {
+				break
+			}
+			if rs[i+1] != '[' {
+				switch rs[i+1] {
+				case '7':
+					savedRow, savedCol = row, col
+				case '8':
+					row, col = savedRow, savedCol
+				case 'D':
+					row++
+				}
+				i++
+				continue
+			}
+			j := i + 2
+			var params []int
+			cur, has := 0, false
+			for j < len(rs) && !(rs[j] >= '@' && rs[j] <= '~') {
+				if rs[j] >= '0' && rs[j] <= '9' {
+					cur = cur*10 + int(rs[j]-'0')
+					has = true
+				} else if rs[j] == ';' {
+					params = append(params, cur)
+					cur, has = 0, false
+				}
+				j++
+			}
+			if has || len(params) > 0 {
+				params = append(params, cur)
+			}
+			if j >= len(rs) {
+				i = j
+				continue
+			}
+			switch rs[j] {
+			case 'A':
+				row -= param(params, 0, 1)
+				if row < 0 {
+					row = 0
+				}
+			case 'B':
+				row += param(params, 0, 1)
+			case 'C':
+				col += param(params, 0, 1)
+			case 'D':
+				col -= param(params, 0, 1)
+				if col < 0 {
+					col = 0
+				}
+			case 'H', 'f':
+				row = param(params, 0, 1) - 1
+				col = 0
+				if len(params) > 1 && params[1] > 0 {
+					col = params[1] - 1
+				}
+			case 'K':
+				if param(params, 0, 0) == 2 {
+					delete(rows, row)
+				} else if line, ok := rows[row]; ok && col < len(line) {
+					rows[row] = line[:col]
+				}
+			}
+			i = j
+		case ch == '\r':
+			col = 0
+		case ch == '\n':
+			row++
+			col = 0
+		case ch == '\t':
+			for {
+				put(' ')
+				if col%8 == 0 {
+					break
+				}
+			}
+		default:
+			put(ch)
+		}
 	}
-	if strings.Contains(plain, "▸") || strings.Contains(plain, "✓") {
-		t.Fatalf("tool preparing must not print tool purpose or success: %q", plain)
+	maxRow := -1
+	for r := range rows {
+		if r > maxRow {
+			maxRow = r
+		}
 	}
-
-	c.OnToolCall("shell", "inspect package.json scripts")
-	c.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
-	c.stopSpinner()
-	plain = stripANSICodes(out.String())
-	if !strings.Contains(plain, "▸ inspect package.json scripts … ✓") {
-		t.Fatalf("tool line after dispatch unexpected: %q", plain)
+	lines := make([]string, maxRow+1)
+	for r := range lines {
+		lines[r] = strings.TrimRight(string(rows[r]), " ")
 	}
-	if strings.Index(plain, "checking files") > strings.Index(plain, "▸ inspect") {
-		t.Fatalf("flushed text should precede tool activity: %q", plain)
-	}
+	return lines
 }
 
-// TestOnStreamPhaseToolPreparingPinnedBar verifies the pinned bar renders Prepare tool on
-// the last row after the pending streamed text flushes, with no tool purpose or success yet;
-// dispatch repaints the bar without the indicator and prints the separate tool row.
-func TestOnStreamPhaseToolPreparingPinnedBar(t *testing.T) {
+// TestOnContentPinnedPreviewsPendingTextBeforeToolCall verifies that during a pause
+// after content without a newline and before tool data, the buffered last word is
+// visible on screen with no tool-preparation indicator anywhere, and that the tool
+// row and green check plus ctx then follow in order with the text committed once.
+func TestOnContentPinnedPreviewsPendingTextBeforeToolCall(t *testing.T) {
 	c, out := newConsole(mockAgent(t))
 	c.statusBarHeightFn = func() int { return 24 }
 	c.spinnerInterval = time.Hour
@@ -812,97 +896,356 @@ func TestOnStreamPhaseToolPreparingPinnedBar(t *testing.T) {
 	if !c.barPinned {
 		t.Fatal("bar not pinned")
 	}
+	out.Reset()
+
 	c.OnContent("checking files")
-	out.Reset()
-	before := time.Now()
-	c.OnStreamPhase(provider.PhaseToolPreparing, 180*time.Second)
-
-	if c.statusPhase != "Prepare tool" {
-		t.Fatalf("status phase = %q, want Prepare tool", c.statusPhase)
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1", c.provisionalRows)
 	}
-	if remaining := c.statusDeadline.Sub(before); remaining < 179*time.Second || remaining > 181*time.Second {
-		t.Fatalf("Prepare tool deadline in %s, want about 180s", remaining)
+	screen := strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "● checking files") {
+		t.Fatalf("pending last word not visible during pause:\nscreen %q\nraw %q", screen, out.String())
 	}
-	raw := out.String()
-	plain := stripANSICodes(raw)
-	// Streaming already emitted "checking"; the held last word flushes here.
-	if !strings.Contains(plain, " files\n") {
-		t.Fatalf("pending text not flushed before tool preparation: %q", plain)
+	if c.statusPhase != "Working" {
+		t.Fatalf("status phase = %q, want Working with no tool-preparation phase", c.statusPhase)
 	}
-	rowIdx := strings.Index(raw, "\x1b[24;1H")
-	if rowIdx < 0 {
-		t.Fatalf("phase repaint missing pinned last row: %q", raw)
-	}
-	if idx := strings.Index(raw, " files"); idx < 0 || idx > rowIdx {
-		t.Fatalf("flushed text must precede pinned repaint: %q", raw)
-	}
-	if !strings.Contains(raw[rowIdx:], "Prepare tool") {
-		t.Fatalf("pinned row missing Prepare tool after flush: %q", raw)
-	}
-	if strings.Contains(plain, "▸") || strings.Contains(plain, "✓") {
-		t.Fatalf("tool preparing must not print tool purpose or success: %q", plain)
+	if plain := stripANSICodes(c.buildStatusBar()); strings.Contains(plain, "Prepare tool") {
+		t.Fatalf("status bar must not carry a tool-preparation prefix: %q", plain)
 	}
 
-	c.terminalWidthFn = func() int { return 50 }
-	plainBar := stripANSICodes(c.buildStatusBar())
-	if !strings.HasPrefix(plainBar, "Prepare tool · ") {
-		t.Fatalf("tight pinned bar must keep Prepare tool first: %q", plainBar)
-	}
-	if got := visibleWidth([]rune(plainBar)); got > 49 {
-		t.Fatalf("tight pinned bar width = %d, want <= 49: %q", got, plainBar)
-	}
-	for _, tc := range []struct {
-		terminal int
-		want     string
-	}{
-		{25, "Prepare tool"},
-		{8, "Prepare"},
-	} {
-		c.terminalWidthFn = func() int { return tc.terminal }
-		plainBar = stripANSICodes(c.buildStatusBar())
-		if plainBar != tc.want {
-			t.Fatalf("width %d: indicator-only bar = %q, want %q", tc.terminal, plainBar, tc.want)
-		}
-		if got := visibleWidth([]rune(plainBar)); got > tc.terminal-1 {
-			t.Fatalf("width %d: bar width = %d, want <= %d: %q", tc.terminal, got, tc.terminal-1, plainBar)
-		}
-	}
-	c.terminalWidthFn = nil
-
-	out.Reset()
+	c.OnUsage(11186, 0, 11186)
 	c.OnToolCall("shell", "inspect package.json scripts")
-	raw = out.String()
-	plain = stripANSICodes(raw)
-	if !strings.Contains(raw, "\x1b[24;1H") {
-		t.Fatalf("dispatch missing pinned bar repaint: %q", raw)
+	screen = strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "● checking files") {
+		t.Fatalf("pending text not committed before tool row:\nscreen %q", screen)
 	}
-	if strings.Contains(plain, "Prepare tool") {
-		t.Fatalf("dispatch repaint must clear the Prepare tool indicator: %q", plain)
+	if got := strings.Count(screen, "checking files"); got != 1 {
+		t.Fatalf("committed text count = %d, want 1:\nscreen %q", got, screen)
 	}
-	if !strings.Contains(plain, "▸ inspect package.json scripts …") || strings.Contains(plain, "✓") {
-		t.Fatalf("dispatch row unexpected before completion: %q", plain)
+	if !strings.Contains(screen, "▸ inspect package.json scripts …") {
+		t.Fatalf("tool row missing after commit:\nscreen %q", screen)
+	}
+	if strings.Index(screen, "checking files") > strings.Index(screen, "▸ inspect") {
+		t.Fatalf("tool row precedes committed pending text:\nscreen %q", screen)
 	}
 
 	c.OnToolResult("shell", "exit_code: 0\nstdout:\nok\n")
 	c.stopSpinner()
-	plain = stripANSICodes(out.String())
-	if !strings.Contains(plain, "▸ inspect package.json scripts … ✓") {
-		t.Fatalf("tool line after completion unexpected: %q", plain)
+	screen = strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "▸ inspect package.json scripts … ✓  ctx 11k") {
+		t.Fatalf("tool result with green check and ctx missing:\nscreen %q", screen)
 	}
-	if strings.Contains(plain, "Prepare tool") {
-		t.Fatalf("Prepare tool indicator leaked past dispatch: %q", plain)
+	if strings.Contains(screen, "Prepare tool") {
+		t.Fatalf("tool-preparation indicator anywhere on screen:\nscreen %q", screen)
 	}
 
 	out.Reset()
 	c.finishStatusBar()
-	if c.barPinned {
-		t.Fatal("finish left the bar pinned")
-	}
 	if got := out.String(); got != statusUnpinSequence(24, 1) {
 		t.Fatalf("finish output = %q, want unpin sequence only", got)
 	}
-	if plain := stripANSICodes(c.buildStatusBar()); strings.Contains(plain, "Prepare tool") {
-		t.Fatalf("indicator leaked into unpinned bar: %q", plain)
+}
+
+// TestOnContentPinnedPreviewReplacedWithoutDuplication verifies a split word and
+// split Markdown marker preview is replaced by the committed render with the same
+// final layout, no duplicated characters, and no raw markup in committed text;
+// turn end then commits the remaining tail exactly once.
+func TestOnContentPinnedPreviewReplacedWithoutDuplication(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+
+	c.OnContent("load **sk")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1", c.provisionalRows)
+	}
+	screen := strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "● load") || !strings.Contains(screen, "sk") {
+		t.Fatalf("split word not visible during pause:\nscreen %q\nraw %q", screen, out.String())
+	}
+
+	c.OnContent("ill** now")
+	screen = strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "● load skill now") {
+		t.Fatalf("final layout after preview replacement:\nscreen %q\nraw %q", screen, out.String())
+	}
+	if strings.Contains(screen, "**") {
+		t.Fatalf("raw markup in committed text:\nscreen %q", screen)
+	}
+	if got := strings.Count(screen, "skill"); got != 1 {
+		t.Fatalf("split word count = %d, want 1:\nscreen %q", got, screen)
+	}
+	if c.contentBuffer != " now" {
+		t.Fatalf("committed buffer = %q, want only the uncommitted tail", c.contentBuffer)
+	}
+
+	c.lockOutput()
+	c.closeOutputLine()
+	c.unlockOutput()
+	screen = strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "● load skill now") {
+		t.Fatalf("tail not committed at turn end:\nscreen %q", screen)
+	}
+	if got := strings.Count(screen, "skill now"); got != 1 {
+		t.Fatalf("committed tail count = %d, want 1:\nscreen %q", got, screen)
+	}
+}
+
+// TestOnContentPinnedPreviewWrapsOntoContinuationRow verifies a preview that wraps
+// onto a continuation row is erased by row count and replaced at the same final
+// layout, leaving the committed prefix on the first row intact.
+func TestOnContentPinnedPreviewWrapsOntoContinuationRow(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.terminalWidthFn = func() int { return 20 }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+
+	c.OnContent("aaaaaaaaaa bbbbbbbbbb")
+	if c.provisionalRows != 2 {
+		t.Fatalf("provisional rows = %d, want 2 for wrapped preview", c.provisionalRows)
+	}
+	screen := strings.Join(terminalScreen(out.String()), "\n")
+	if !strings.Contains(screen, "● aaaaaaaaaa") || !strings.Contains(screen, "bbbbbbbbbb") {
+		t.Fatalf("wrapped preview not visible during pause:\nscreen %q\nraw %q", screen, out.String())
+	}
+	if got := strings.Count(screen, "bbbbbbbbbb"); got != 1 {
+		t.Fatalf("previewed word count = %d, want 1:\nscreen %q", got, screen)
+	}
+
+	c.OnContent(" cc\n")
+	lines := terminalScreen(out.String())
+	screen = strings.Join(lines, "\n")
+	if got := strings.Count(screen, "bbbbbbbbbb"); got != 1 {
+		t.Fatalf("committed word count = %d, want 1:\nscreen %q", got, screen)
+	}
+	for i, line := range lines {
+		if strings.Contains(line, "aaaaaaaaaa") {
+			if i+1 >= len(lines) || lines[i+1] != "  bbbbbbbbbb cc" {
+				t.Fatalf("final wrapped layout = %q, want continuation row %q after %q", lines, "  bbbbbbbbbb cc", line)
+			}
+		}
+	}
+}
+
+// TestOnContentUnpinnedHasNoPreview verifies noninteractive output keeps the
+// existing word buffering: the last word stays invisible until the tool row
+// flushes it, exactly as before.
+func TestOnContentUnpinnedHasNoPreview(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.spinnerInterval = time.Hour
+
+	c.OnContent("checking files")
+	if c.provisionalRows != 0 {
+		t.Fatalf("provisional rows = %d, want 0 without a pinned bar", c.provisionalRows)
+	}
+	plain := stripANSICodes(out.String())
+	if !strings.Contains(plain, "checking") || strings.Contains(plain, "files") {
+		t.Fatalf("unpinned output must keep word buffering: %q", plain)
+	}
+
+	c.OnToolCall("shell", "inspect package.json scripts")
+	plain = stripANSICodes(out.String())
+	if !strings.Contains(plain, "checking files\n") {
+		t.Fatalf("pending text not flushed before tool row: %q", plain)
+	}
+	if !strings.Contains(plain, "▸ inspect package.json scripts …") {
+		t.Fatalf("tool row missing: %q", plain)
+	}
+}
+
+// TestOnContentPinnedPreviewSkipsControlRunes verifies tails carrying tab, ESC,
+// C0/C1, or DEL are never previewed, so terminal control effects cannot break erasure.
+func TestOnContentPinnedPreviewSkipsControlRunes(t *testing.T) {
+	cases := []struct{ name, in, absent string }{
+		{"tab", "checking files\tmore", "files"},
+		{"esc", "checking fil\x1b[31mes", "fil"},
+		{"c1", "checking fil\u0085es", "fil"},
+		{"del", "checking fil\x7fes", "fil"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, out := newConsole(mockAgent(t))
+			c.statusBarHeightFn = func() int { return 24 }
+			c.spinnerInterval = time.Hour
+			c.pinStatusBar()
+			out.Reset()
+			c.OnContent(tc.in)
+			if c.provisionalRows != 0 {
+				t.Fatalf("provisional rows = %d, want 0 for control tail %q", c.provisionalRows, tc.in)
+			}
+			screen := strings.Join(terminalScreen(out.String()), "\n")
+			if strings.Contains(screen, tc.absent) {
+				t.Fatalf("control tail previewed (%q present):\nscreen %q\nraw %q", tc.absent, screen, out.String())
+			}
+		})
+	}
+}
+
+// TestOnContentPinnedPreviewSkipsFenceDelimiter verifies a fence delimiter tail is
+// not previewed, since verbatim rows wrap raw and must stay character-exact.
+func TestOnContentPinnedPreviewSkipsFenceDelimiter(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+	c.OnContent("```go")
+	if c.provisionalRows != 0 {
+		t.Fatalf("provisional rows = %d, want 0 for fence delimiter", c.provisionalRows)
+	}
+	screen := strings.Join(terminalScreen(out.String()), "\n")
+	if strings.Contains(screen, "```") || strings.Contains(screen, "go") {
+		t.Fatalf("fence delimiter previewed:\nscreen %q\nraw %q", screen, out.String())
+	}
+}
+
+// TestOnContentPinnedPreviewNarrowTerminal verifies previews whose physical rows
+// (committed start column, hanging indent included) exceed width-1 are skipped on
+// narrow terminals, while a fitting wrapped preview shows and commits once.
+func TestOnContentPinnedPreviewNarrowTerminal(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	c.statusBarHeightFn = func() int { return 24 }
+	c.terminalWidthFn = func() int { return 5 }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+	c.OnContent("- abcdefgh")
+	if c.provisionalRows != 0 {
+		t.Fatalf("provisional rows = %d, want 0 when hanging indent overflows width-1", c.provisionalRows)
+	}
+	if screen := strings.Join(terminalScreen(out.String()), "\n"); strings.Contains(screen, "abcdefgh") {
+		t.Fatalf("overflowing preview shown:\nscreen %q\nraw %q", screen, out.String())
+	}
+
+	c2, out2 := newConsole(mockAgent(t))
+	c2.statusBarHeightFn = func() int { return 24 }
+	c2.terminalWidthFn = func() int { return 8 }
+	c2.spinnerInterval = time.Hour
+	c2.pinStatusBar()
+	out2.Reset()
+	c2.OnContent("aaa bbbb")
+	if c2.provisionalRows == 0 {
+		t.Fatalf("fitting narrow preview not shown:\nscreen %q", terminalScreen(out2.String()))
+	}
+	for _, line := range terminalScreen(out2.String()) {
+		if strings.Contains(line, "CTX") {
+			continue // pinned status bar row, not a preview row
+		}
+		if proseTextWidth(line) > 7 {
+			t.Fatalf("preview row %q wider than 7", line)
+		}
+	}
+	c2.OnContent(" cc\n")
+	lines := terminalScreen(out2.String())
+	screen := strings.Join(lines, "\n")
+	if got := strings.Count(screen, "bbbb"); got != 1 {
+		t.Fatalf("committed word count = %d, want 1:\nscreen %q", got, screen)
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "CTX") {
+			continue
+		}
+		if proseTextWidth(line) > 7 {
+			t.Fatalf("final row %q wider than 7:\nscreen %q", line, screen)
+		}
+	}
+}
+
+// TestOnContentPinnedPreviewGeometryChange verifies a same-region repaint keeps the
+// live preview untouched, while a height change erases it before re-pinning the
+// scroll region and redraws it afterwards at the conversation cursor.
+func TestOnContentPinnedPreviewGeometryChange(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	height := 24
+	c.statusBarHeightFn = func() int { return height }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+	c.OnContent("checking files")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1 before geometry change", c.provisionalRows)
+	}
+
+	mark := out.Len()
+	c.OnStreamPhase(provider.PhaseStreaming, 0)
+	if raw := out.String()[mark:]; strings.Contains(raw, "\x1b[K") {
+		t.Fatalf("same-region repaint erased preview: raw %q", raw)
+	}
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1 after same-region repaint", c.provisionalRows)
+	}
+
+	height = 30
+	mark = out.Len()
+	c.OnStreamPhase(provider.PhaseStreaming, 0)
+	raw := out.String()[mark:]
+	eraseIdx := strings.Index(raw, "\x1b[K")
+	pinIdx := strings.Index(raw, "\x1b[1;29r")
+	if eraseIdx < 0 || pinIdx < 0 || eraseIdx > pinIdx {
+		t.Fatalf("preview not erased before re-pin: erase=%d pin=%d raw %q", eraseIdx, pinIdx, raw)
+	}
+	if !strings.Contains(raw[pinIdx:], "files") {
+		t.Fatalf("preview not redrawn after re-pin: raw %q", raw)
+	}
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1 redrawn after geometry change", c.provisionalRows)
+	}
+	screen := strings.Join(terminalScreen(out.String()), "\n")
+	if got := strings.Count(screen, "checking files"); got != 1 {
+		t.Fatalf("preview after geometry change count = %d, want 1 once:\nscreen %q\nraw %q", got, screen, out.String())
+	}
+
+	c.OnContent(" now\n")
+	screen = strings.Join(terminalScreen(out.String()), "\n")
+	if got := strings.Count(screen, "checking files now"); got != 1 {
+		t.Fatalf("redrawn preview not committed exactly once at final position:\nscreen %q\nraw %q", screen, out.String())
+	}
+}
+
+// TestOnContentPinnedPreviewResizeBeforeOnContent verifies a resize whose geometry
+// refresh runs inside OnContent (after lockOutput erased the preview) does not
+// redraw the old tail: the new chunk commits at the restored cursor, the new tail
+// previews, and the final line appears exactly once at its correct position.
+func TestOnContentPinnedPreviewResizeBeforeOnContent(t *testing.T) {
+	c, out := newConsole(mockAgent(t))
+	height := 24
+	c.statusBarHeightFn = func() int { return height }
+	c.spinnerInterval = time.Hour
+	c.pinStatusBar()
+	out.Reset()
+
+	c.OnContent("checking files")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1 old-tail preview", c.provisionalRows)
+	}
+
+	height = 30 // resize lands immediately before the next OnContent
+	c.OnContent(" more")
+	if c.provisionalRows != 1 {
+		t.Fatalf("provisional rows = %d, want 1 new-tail preview after resize", c.provisionalRows)
+	}
+	screen := strings.Join(terminalScreen(out.String()), "\n")
+	if got := strings.Count(screen, "checking files more"); got != 1 {
+		t.Fatalf("new tail after resize count = %d, want 1 at final position:\nscreen %q\nraw %q", got, screen, out.String())
+	}
+	if strings.Contains(screen, "filesfiles") {
+		t.Fatalf("old tail redrawn by resize refresh duplicated text:\nscreen %q", screen)
+	}
+
+	c.OnContent(" data\n")
+	screen = strings.Join(terminalScreen(out.String()), "\n")
+	if got := strings.Count(screen, "checking files more data"); got != 1 {
+		t.Fatalf("final line count = %d, want 1:\nscreen %q\nraw %q", got, screen, out.String())
+	}
+	if strings.Contains(screen, "filesfiles") || strings.Contains(screen, "moremore") {
+		t.Fatalf("duplicated tail in final line:\nscreen %q", screen)
+	}
+	if c.contentBuffer != "" {
+		t.Fatalf("content buffer = %q, want flushed by newline", c.contentBuffer)
 	}
 }
 

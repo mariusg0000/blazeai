@@ -245,7 +245,6 @@ func parseGoogleSSE(ctx context.Context, reader io.ReadCloser, onContent, onReas
 	}()
 	seenFirstEvent := false
 	hiddenReasoningStarted := false
-	toolPreparingStarted := false
 	hasCandidates := false
 	idle := time.NewTimer(idleTimeout)
 	defer idle.Stop()
@@ -326,12 +325,6 @@ func parseGoogleSSE(ctx context.Context, reader io.ReadCloser, onContent, onReas
 							id, err = googleGeneratedCallID()
 							if err != nil {
 								return result, err
-							}
-						}
-						if !toolPreparingStarted {
-							toolPreparingStarted = true
-							if onPhase != nil {
-								onPhase(PhaseToolPreparing)
 							}
 						}
 						result.ToolCalls = append(result.ToolCalls, tools.ToolCall{

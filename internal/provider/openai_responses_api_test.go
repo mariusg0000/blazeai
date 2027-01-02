@@ -425,8 +425,8 @@ func TestOpenAIResponsesAPIStream(t *testing.T) {
 	if resp.Usage.PromptTokens != 12 || resp.Usage.CompletionTokens != 4 || resp.Usage.TotalTokens != 16 || resp.Usage.CachedTokens != 9 {
 		t.Errorf("Usage = %#v, want 12/4/16 with 9 cached", resp.Usage)
 	}
-	if !slices.Equal(phases, []StreamPhase{PhaseConnecting, PhaseWaitingFirstEvent, PhaseStreaming, PhaseToolPreparing}) {
-		t.Errorf("phases = %v, want connecting, waiting_first_event, streaming, tool_preparing", phases)
+	if !slices.Equal(phases, []StreamPhase{PhaseConnecting, PhaseWaitingFirstEvent, PhaseStreaming}) {
+		t.Errorf("phases = %v, want connecting, waiting_first_event, streaming", phases)
 	}
 }
 

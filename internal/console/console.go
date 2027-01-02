@@ -129,6 +129,8 @@ type Console struct {
 	contentBuffer            string
 	inVerbatimBlock          bool   // inside a fenced verbatim (copyable) block
 	lineFlushed              bool   // the current source line was partly written; its rest is inline text
+	provisionalRows          int    // terminal rows of the previewed, still-buffered content tail; 0 = none shown
+	provisionalStartCol      int    // column the committed renderer resumes at on the preview's first row
 	proseCol                 int    // visible column of the open prose row
 	proseStart               int    // content column of the open prose row
 	proseHang                string // continuation prefix of the current prose block
@@ -215,6 +217,7 @@ func NewConsole(agent *runtime.Agent) *Console {
 func (c *Console) lockOutput() {
 	c.outMu.Lock()
 	c.stopSpinnerLocked()
+	c.eraseProvisionalLocked()
 }
 
 // unlockOutput releases the console output mutex.
@@ -254,7 +257,7 @@ func (c *Console) startSpinnerLocked(label string, timeout time.Duration) {
 func (c *Console) setStatusPhaseLocked(label, tool string, timeout time.Duration) {
 	phase := label
 	switch label {
-	case "Connect", "Wait", "Think", "Working", "Tool", "Ready", "Prepare tool":
+	case "Connect", "Wait", "Think", "Working", "Tool", "Ready":
 	default:
 		phase = "Working"
 	}
@@ -365,6 +368,7 @@ func (c *Console) ensureLineBreakBeforeBlock() {
 // WHAT:  Flushes the current partial Markdown line before non-content output or turn end; content that
 // follows starts a new source line, so its block markers are recognized again.
 func (c *Console) flushPendingContent() {
+	c.eraseProvisionalLocked()
 	if c.contentBuffer != "" {
 		c.renderLine(c.contentBuffer, false)
 		c.contentBuffer = ""
@@ -383,6 +387,93 @@ func (c *Console) closeOutputLine() {
 	}
 	fmt.Fprintln(c.Out)
 	c.lineOpen = false
+}
+
+// eraseProvisionalLocked clears the preview and returns the cursor to the
+// committed start column. Caller holds outMu; no-op when nothing is previewed.
+func (c *Console) eraseProvisionalLocked() {
+	rows := c.provisionalRows
+	if rows <= 0 {
+		return
+	}
+	c.provisionalRows = 0
+	startCol := c.provisionalStartCol
+	c.provisionalStartCol = 0
+	var b strings.Builder
+	if rows > 1 {
+		fmt.Fprintf(&b, "\x1b[%dA", rows-1)
+	}
+	b.WriteString("\r")
+	if startCol > 0 {
+		fmt.Fprintf(&b, "\x1b[%dC", startCol)
+	}
+	b.WriteString("\x1b[K")
+	for i := 1; i < rows; i++ {
+		b.WriteString("\x1b[1B\r\x1b[2K")
+	}
+	if rows > 1 {
+		fmt.Fprintf(&b, "\x1b[%dA", rows-1)
+	}
+	b.WriteString("\r")
+	if startCol > 0 {
+		fmt.Fprintf(&b, "\x1b[%dC", startCol)
+	}
+	fmt.Fprint(c.Out, b.String())
+}
+
+// renderProvisionalLocked previews the buffered tail at its final layout via
+// renderLine into a buffer, restoring committed state; caller holds outMu.
+func (c *Console) renderProvisionalLocked() {
+	if !c.barPinned || c.summaryRows || c.provisionalRows > 0 || c.contentBuffer == "" ||
+		c.inVerbatimBlock || strings.TrimSpace(c.contentBuffer) == "" {
+		return
+	}
+	if !c.lineFlushed && strings.HasPrefix(strings.TrimSpace(c.contentBuffer), "```") {
+		return
+	}
+	for _, r := range c.contentBuffer {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return
+		}
+	}
+	if c.barHeight <= c.barRows {
+		return
+	}
+	startCol := 0
+	if c.lineOpen {
+		startCol = c.proseCol
+	}
+	bulletPending, proseHang, proseCol, proseStart := c.bulletPending, c.proseHang, c.proseCol, c.proseStart
+	lineOpen, lineFlushed, inVerbatimBlock := c.lineOpen, c.lineFlushed, c.inVerbatimBlock
+	realOut := c.Out
+	var buf bytes.Buffer
+	c.Out = &buf
+	c.renderLine(c.contentBuffer, false)
+	c.Out = realOut
+	c.bulletPending, c.proseHang, c.proseCol, c.proseStart = bulletPending, proseHang, proseCol, proseStart
+	c.lineOpen, c.lineFlushed, c.inVerbatimBlock = lineOpen, lineFlushed, inVerbatimBlock
+
+	text := buf.String()
+	rows := strings.Count(text, "\n") + 1
+	if text == "" || rows > c.barHeight-c.barRows {
+		return
+	}
+	limit := c.terminalWidth() - 1
+	if limit < 1 {
+		return
+	}
+	for i, line := range strings.Split(text, "\n") {
+		w := proseTextWidth(line)
+		if i == 0 {
+			w += startCol
+		}
+		if w > limit {
+			return
+		}
+	}
+	fmt.Fprint(c.Out, text)
+	c.provisionalRows = rows
+	c.provisionalStartCol = startCol
 }
 
 // color wraps text with an ANSI color code.
@@ -467,13 +558,6 @@ func (c *Console) buildStatusBar() string {
 	if reasoning != "" {
 		fixed += 3 + visibleWidth([]rune(reasoning))
 	}
-	prepareTool := c.barPinned && c.statusPhase == "Prepare tool"
-	if prepareTool {
-		fixed += 3 + visibleWidth([]rune("Prepare tool"))
-		if fixed > width {
-			return c.color(colorDim, cutDisplay("Prepare tool", width))
-		}
-	}
 	budget := width - fixed
 	if budget < 0 {
 		budget = 0
@@ -518,9 +602,6 @@ func (c *Console) buildStatusBar() string {
 
 	var b strings.Builder
 	dot := colorDim + " · " + colorReset
-	if prepareTool {
-		b.WriteString(colorDim + "Prepare tool" + colorReset + dot)
-	}
 	b.WriteString(colorFgGreen + model + colorReset)
 	if reasoning != "" {
 		b.WriteString(dot + colorFgYellow + reasoning + colorReset)
@@ -603,6 +684,7 @@ func (c *Console) statusBarHeight() int {
 func (c *Console) pinStatusBar() {
 	c.outMu.Lock()
 	defer c.outMu.Unlock()
+	c.eraseProvisionalLocked()
 	height := c.statusBarHeight()
 	if height < 3 {
 		c.barPinned = false
@@ -645,6 +727,8 @@ func (c *Console) refreshPinnedStatusBarLocked() {
 	}
 	lines := c.statusLines(height)
 	if height != c.barHeight || len(lines) != c.barRows {
+		hadPreview := c.provisionalRows > 0
+		c.eraseProvisionalLocked()
 		prev := c.barRows
 		if len(lines) > prev {
 			fmt.Fprint(c.Out, reserveRows(len(lines)-prev))
@@ -652,6 +736,9 @@ func (c *Console) refreshPinnedStatusBarLocked() {
 		c.barHeight = height
 		c.barRows = len(lines)
 		fmt.Fprint(c.Out, statusPinSequence(lines, height, prev))
+		if hadPreview {
+			c.renderProvisionalLocked()
+		}
 		return
 	}
 	fmt.Fprint(c.Out, statusRefreshSequence(lines, height))
@@ -665,6 +752,9 @@ func (c *Console) finishStatusBar() {
 	c.outMu.Lock()
 	defer c.outMu.Unlock()
 	if c.barPinned {
+		if c.provisionalRows > 0 {
+			c.closeOutputLine()
+		}
 		height := c.barHeight
 		rows := c.barRows
 		c.barPinned = false
@@ -1505,14 +1595,6 @@ func (c *Console) OnStreamPhase(phase provider.StreamPhase, timeout time.Duratio
 		c.setStatusPhaseLocked("Think", "", timeout)
 	case provider.PhaseStreaming:
 		c.setStatusPhaseLocked("Working", "", timeout)
-	case provider.PhaseToolPreparing:
-		c.stopSpinnerLocked()
-		c.closeOutputLine()
-		if c.barPinned {
-			c.setStatusPhaseLocked("Prepare tool", "", timeout)
-		} else {
-			c.startSpinnerLocked("Prepare tool", timeout)
-		}
 	}
 }
 
@@ -1540,7 +1622,9 @@ func (c *Console) OnUsage(promptTokens, cachedTokens, uncachedTokens int) {
 
 // OnContent is called for each streaming text chunk from the LLM.
 //
-// WHAT:  Streams LLM text content to the console.
+// WHAT:  Streams LLM text content to the console. On a pinned interactive turn the
+// still-buffered tail of the current line is also previewed (see renderProvisionalLocked)
+// so it stays visible during a pause before the next chunk or tool data.
 // PARAMS: delta — the text chunk from the LLM.
 func (c *Console) OnContent(delta string) {
 	if c.turnAborting.Load() {
@@ -1551,6 +1635,7 @@ func (c *Console) OnContent(delta string) {
 	c.setStatusPhaseLocked("Working", "", c.providerTimeout(provider.PhaseStreaming))
 	c.assistantContentRendered = true
 	c.renderContent(delta)
+	c.renderProvisionalLocked()
 }
 
 // renderContent renders one content chunk; shared by live streaming and session replay.
@@ -3210,6 +3295,8 @@ func (c *Console) resetTurnState() {
 	c.contentBuffer = ""
 	c.inVerbatimBlock = false
 	c.lineFlushed = false
+	c.provisionalRows = 0
+	c.provisionalStartCol = 0
 	c.lineOpen = false
 	c.toolsStarted = false
 	c.lastToolArgs = ""
