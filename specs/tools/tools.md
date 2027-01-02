@@ -38,7 +38,9 @@ Sources: `internal/tools/skill_tools.go`, `internal/tools/compact_tool.go`, `int
 
 ### [X] Model change
 `model_change` is available only to the console and Telegram main agents. Its only argument is the optional string `model`. With no argument, it lists distinct favorites in saved order, omitting unresolvable models and invalid saved efforts. Validation uses local configuration and catalog data, with no network checks. An exact favorite ID selects its saved pair. `user` restores the latest manual pair, even if it is not a favorite. Invalid requests return an error without selecting a substitute. See [activation timing](../runtime/core.md#x-volatile-main-model-selection).
-Sources: `internal/tools/model_change_tool.go`, `prompts/tools/model_change.md`, `internal/runtime/model_change.go`, `internal/runtime/runtime.go` (`NewAgent`)
+
+Skills that switch models define each stage's entry, exact favorite ID, exit, and next stage or restoration. They request the switch alone and wait for success. If it fails, they list eligible favorites, ask for a replacement, and resume the blocked stage after a successful switch. Permanent changes require authorization and a skill reload.
+Sources: `internal/tools/model_change_tool.go`, `prompts/tools/model_change.md`, `internal/runtime/model_change.go`, `internal/runtime/runtime.go` (`NewAgent`), `skills/skill-crud.md`
 
 ## Constraints
 Secrets (API keys in `config.json` 0600, the context-scoped sudo password) never enter session JSON or prompts. See the [sudo approval boundary](../runtime/core.md#x-sudo-pipeline).

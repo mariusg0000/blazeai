@@ -29,11 +29,11 @@ Let the main agent switch model and reasoning effort for skill stages. Keep work
 - Cases: List is read-only; retired and invalid targets cannot be selected; successful switches update both fields without a config write; errors leave both unchanged; subsequent streaming uses the selected provider; background and foreground workers cannot invoke the tool and inherit manual values where applicable.
 - Fixed: No new global prompt instructions. Keep tool description, schema, and replies compact.
 
-### [ ] 3. Encode the coding pilot and verify the feature
-- Acceptance: The user-selected model handles architecture, `task.md`, and the approval wait. After approval Ember implements and fixes; Sol reviews. Repeat as needed. Ember commits after review passes, even without fixes. Restore `user` after the final commit. A failed switch blocks the stage until the user chooses a replacement.
+### [X] 3. Encode the coding pilot and verify the feature
+- Acceptance: The user-selected model handles architecture, `task.md`, and the approval wait. After approval Ember implements, fixes, and makes all commits, including the initial plan commit; Sol reviews. Repeat as needed. Switch back to Ember before committing after review, even without fixes. Restore `user` after the final commit. A failed switch blocks the stage until the user chooses a replacement.
 - Specs: `specs/tools/tools.md` and affected runtime and console sections above.
 
-#### [ ] 3.1 Update skill instructions and verify end to end
+#### [X] 3.1 Update skill instructions and verify end to end
 - Area: `skills/skill-crud.md`, `/home/marius/blazeai/skills/coding-refactor-fix-implement-software/skill.md`, relevant runtime, config, console, and tool tests.
 - Change: Add concise skill-authoring rules for model stages and resumption. Pilot with favorite IDs `openai-gpt/gpt-6.2-sol` and `commandcode/meta/muse-ember-1.1`; leave worker settings untouched. Use existing skill loading; the latest loaded version governs after an authorized edit. Do not publish or deploy.
-- Cases: Planning never switches the model; failed review never runs on Ember; replacement resumes review without repeating implementation; successful review without fixes still switches to Ember for commit; only the final commit restores `user`. Keep tools and prompts concise. Run repository build, formatter check, vet, race tests, and pinned staticcheck.
+- Cases: Planning never switches the model; approval switches to Ember before the plan commit; a failed switch to Sol blocks review on Ember; replacement resumes review without repeating implementation; successful review without fixes still switches to Ember for commit; only the final commit restores `user`. Keep tools and prompts concise. Run repository build, formatter check, vet, race tests, and pinned staticcheck.

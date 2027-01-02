@@ -23,6 +23,8 @@ Name: folder name = skill ID = only description in prompt; must say what skill c
 
 Content: LLM-only text: English, telegraphic, imperative. Start with instructions or data: the name already served as description and trigger; no trigger, "when to use", purpose, or introduction text. Cover: workflow (what to try first), pitfalls, reference data. Keep a line only if removing it changes behavior; one general rule instead of several small ones; positive form, negation only for hard prohibitions; verifiable conditions. No inventories, credentials, logs, changelogs. User-supplied text: rewrite to this style; keep every instruction, value, condition.
 
+Model stages: define entry, exact favorite ID, exit, and next stage or `user`. Call `model_change` alone before entering; wait for success. On failure, stop, list favorites, ask for a replacement, then resume the same stage. Edit permanent choices only with authorization; reload and follow the latest skill.
+
 Location:
 - Global `{APP_HOME}/skills/<name>/skill.md`: reusable across projects; personal tools/preferences.
 - Project `{PROJECT_STORAGE_DIR}/skills/<name>/skill.md`: this codebase; build/deploy/conventions/project paths.
